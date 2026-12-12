@@ -100,14 +100,8 @@ def rep_doc(rep: int, **over: Any) -> dict[str, Any]:
     return doc
 
 
-_TABLES: dict[tuple[Any, ...], tuple[RunSummary, dict[str, Any]]] = {}
-
-
-def cached_rep(**kw: Any) -> tuple[RunSummary, dict[str, Any]]:
-    key = tuple(sorted((k, tuple(v) if isinstance(v, list | tuple) else v) for k, v in kw.items()))
-    if key not in _TABLES:
-        _TABLES[key] = rep_summary_and_table(**kw)
-    return _TABLES[key]
+def _key(kw: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(sorted((k, tuple(v) if isinstance(v, list | tuple) else v) for k, v in kw.items()))
 
 
 def arm(
@@ -130,11 +124,21 @@ def arm(
     summaries: dict[int, RunSummary] = {}
     tables: dict[int, Any] = {}
     direct_tables: dict[int, Any] = {}
+    # Built once per keyword set inside this call only: nothing is kept across tests (the
+    # heap gate), and no table is shared with another arm a test may change.
+    built: dict[tuple[Any, ...], tuple[RunSummary, dict[str, Any]]] = {}
+
+    def rep(**kw: Any) -> tuple[RunSummary, dict[str, Any]]:
+        key = _key(kw)
+        if key not in built:
+            built[key] = rep_summary_and_table(**kw)
+        return built[key]
+
     for r in range(reps):
         if r not in no_result:
             kw = {"ttft_s": ttft_s, "tpot_s": tpot_s, "tokens": tokens, **results.get(r, {})}
-            summaries[r], tables[r] = cached_rep(**kw)
-        direct_tables[r] = cached_rep(**{"ttft_s": 0.295, **direct_results.get(r, {})})[1]
+            summaries[r], tables[r] = rep(**kw)
+        direct_tables[r] = rep(**{"ttft_s": 0.295, **direct_results.get(r, {})})[1]
     return judge.BareArm(
         docs={r: rep_doc(r, **docs.get(r, {})) for r in range(reps)},
         summaries=summaries,

@@ -217,6 +217,10 @@ def test_a_lost_session_is_b_s_test_client_fault_and_buys_the_one_re_run(
     assert any("no bare result: no result block" in f for f in lost["faults"])
     assert "ttft_p95_ms" not in lost and bare["repetitions_with_a_result"] == 2
     assert len(fake.calls) == 6  # the one re-run
+    # The lost session's run is stopped by its id (nothing left draining into D1), and
+    # no other run is.
+    runs = [c["run_id"] for c in box.bare_calls if c["mode"] == "c10-bare"]
+    assert box.bare_stops == [runs[1]]
 
 
 def test_b_is_sent_its_start_in_the_pods_time_and_its_start_is_checked(
@@ -593,6 +597,7 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
         "BARE_LOOP_LAG_ASYM_MS", "BARE_CACHE_FRACTION_GAP", "BARE_NR_THROTTLED_RISE_MAX",
         "BARE_VLLM_TTFT_MEAN_GAP_MS", "BARE_CHUNK_GAP_MS", "BARE_SAMPLER_MIN_LINES_FRACTION",
         "BARE_GUARD_SUMMARY_EVERY_S", "BARE_ROW_ROUNDING_MS", "BARE_START_ALIGN_MAX_S",
+        "BARE_SAMPLER_MAX_GAP_S",
     ]  # fmt: skip
     text = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.py")}
     for name in names:

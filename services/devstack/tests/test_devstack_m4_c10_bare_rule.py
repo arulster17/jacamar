@@ -30,7 +30,7 @@ LAB = load.lab_figures("8b", [REPO])
 
 
 def summary(ttft_s: float, **kw: Any) -> RunSummary:
-    return cases.cached_rep(ttft_s=ttft_s, **kw)[0]
+    return cases.rep_summary_and_table(ttft_s=ttft_s, **kw)[0]
 
 
 def path_rep(path: str, n: int, **over: Any) -> dict[str, Any]:
@@ -233,6 +233,13 @@ CLASS_2 = {
     "too few sampler lines": {
         "docs": {0: {"guard_sampler": cases.window_read(sampler={"s_lines": 8})}}
     },
+    # Enough lines, but one hole longer than 2 s between them: a stall could hide in it.
+    "a hole in the sampler's lines": {
+        "docs": {0: {"guard_sampler": cases.window_read(sampler={"max_gap_s": 2.001})}}
+    },
+    "the sampler's longest gap not read": {
+        "docs": {0: {"guard_sampler": cases.window_read(sampler={"max_gap_s": None})}}
+    },
     "the guard not started before": {
         "docs": {0: {"guard_sampler": cases.window_read(guard={"started_before": None})}}
     },
@@ -294,6 +301,22 @@ def test_the_window_s_guard_summaries_cover_it_at_one_a_minute() -> None:
     assert judged(bare=cases.arm(docs={0: {"guard_sampler": few}}))["verdict"] == judge.NOT_RUN
 
 
+def test_the_sampler_covers_the_window_only_without_a_hole_over_2_s() -> None:
+    """The sampler's longest gap between lines, the window's edges included: 2.0 s (one
+    missed line) covers it, 2.001 s does not, even with every other line there (120 lines
+    in a 120 s window)."""
+    assert judge.BARE_SAMPLER_MAX_GAP_S == 2.0
+
+    def read(gap: float) -> dict[str, Any]:
+        return {**WIDE, "sampler": {**WIDE["sampler"], "max_gap_s": gap}}
+
+    on = judged(bare=cases.arm(docs={0: {"guard_sampler": read(2.0)}}))
+    assert on["verdict"] == "pass", on["gates"]["bare"]
+    over = judged(bare=cases.arm(docs={0: {"guard_sampler": read(2.001)}}))
+    assert over["verdict"] == judge.NOT_RUN
+    assert any("longest gap" in r for r in over["gates"]["bare"]["not_measured"])
+
+
 def test_the_vllm_gap_the_chunk_gap_and_the_loop_lag_limits_hold_on_their_bound() -> None:
     doc = {"engine": {"ttft": {"mean_ms": 185.0}}, "loop_lag_ms": {"p99": 3.0},
            "longest_chunk_gap_ms": 90.0}  # fmt: skip
@@ -304,13 +327,15 @@ def test_the_vllm_gap_the_chunk_gap_and_the_loop_lag_limits_hold_on_their_bound(
 def test_the_same_load_check_compares_each_measured_id_exactly() -> None:
     """For every measured request id, B's scheduled time, prompt tokens and completion
     tokens against the paired direct row's: an identity, no tolerance."""
-    _, d = cases.cached_rep(ttft_s=0.295)
-    _, b = cases.cached_rep(ttft_s=0.290)
+    _, d = cases.rep_summary_and_table(ttft_s=0.295)
+    _, b = cases.rep_summary_and_table(ttft_s=0.290)
     same = judge.same_load(b, d)
     zero = dict.fromkeys(judge.SAME_LOAD_FIELDS, 0)
     assert same == {"readable": True, "compared": 36, "differ": 0, "by_field": zero,
                     "examples": [], "tokens_not_compared": 0}  # fmt: skip
-    _, off = cases.cached_rep(ttft_s=0.290, row_edits=(("r12", "scheduled_ms", 3000.001),))
+    _, off = cases.rep_summary_and_table(
+        ttft_s=0.290, row_edits=(("r12", "scheduled_ms", 3000.001),)
+    )
     got = judge.same_load(off, d)
     assert got["differ"] == 1 and got["examples"] == ["r12"]
     assert got["by_field"]["scheduled_ms"] == 1
@@ -323,11 +348,11 @@ def test_a_direct_request_the_error_limit_allows_is_not_a_bare_arm_reason() -> N
     none to compare; review of 2026-12-12), its scheduled time still is, and the attempt
     passes as it would without B's same-load check. A B row whose scheduled time differs
     on such an id still makes (a) and (c) not measured."""
-    _, d_failed = cases.cached_rep(ttft_s=0.295, fail=5)  # r4 failed on the direct path
-    _, b = cases.cached_rep(ttft_s=0.290)
+    _, d_failed = cases.rep_summary_and_table(ttft_s=0.295, fail=5)  # r4 failed on the direct path
+    _, b = cases.rep_summary_and_table(ttft_s=0.290)
     got = judge.same_load(b, d_failed)
     assert got["differ"] == 0 and got["tokens_not_compared"] == 1 and got["compared"] == 36
-    b_off = cases.cached_rep(ttft_s=0.290, row_edits=(("r4", "scheduled_ms", 1.5),))[1]
+    b_off = cases.rep_summary_and_table(ttft_s=0.290, row_edits=(("r4", "scheduled_ms", 1.5),))[1]
     assert judge.same_load(b_off, d_failed)["by_field"]["scheduled_ms"] == 1
     # In the verdict: D's repetition 0 with r4 failed (its error rate 1 of 108 < 1%).
     one_failed = cases.arm(direct_results={0: {"fail": 5}})
@@ -377,6 +402,17 @@ def test_a_stall_or_compile_sign_in_b_s_window_is_a_product_event(signs: dict[st
         a = judged(bare=cases.arm(docs=docs))
         assert a["verdict"] == "miss"
         assert any("a stall or compile sign in B's window" in p for p in a["product"])
+
+
+def test_a_gateway_or_direct_repetition_without_a_planned_b_one_is_never_a_pass() -> None:
+    """B planned for repetitions 0 and 1 only, G and D clean in 3: repetition 2 of B did
+    not run (class (1)), so B's mean never stands on fewer repetitions than G's and D's;
+    a miss elsewhere stays a miss."""
+    two = cases.arm(reps=2)
+    a = judged(bare=two)
+    assert a["verdict"] == "invalid" and a["rules"]["a"] == a["rules"]["c"] == "invalid"
+    assert any("rep 2 (bare): no B repetition planned" in r for r in a["invalid_reasons"])
+    assert judged(500.0, 295.0, bare=two)["verdict"] == "miss"
 
 
 def test_no_replica_for_b_is_the_pod_missing_a_product_event() -> None:

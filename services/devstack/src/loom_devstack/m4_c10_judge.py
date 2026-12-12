@@ -63,8 +63,9 @@ paired direct window's; its longest all-stream chunk gap above the paired direct
 repetition's; its measured request ids not exactly the paired direct repetition's, or for
 any of them its scheduled time, prompt tokens or completion tokens not the paired direct
 row's; a measured request not ok or short of its tokens; the compile guard or the sampler
-not covering its window), and a B preflight failed for another cause (a non-200, no first
-token, `cache_salt` refused, no cached prompt tokens): (a) and (c) not measured unless a
+not covering its window, this build's reading of "covering" being `_coverage`'s), and a B
+preflight failed for another cause (a non-200, no first token, `cache_salt` refused, no
+cached prompt tokens): (a) and (c) not measured unless a
 miss of them stands; (3) a stall or compile sign in B's window: a product event, a miss.
 B's preflight is judged with this validity at the attempt's end (its test-client causes on
 the attempt that follows it, its other causes on every attempt); the attempt still runs
@@ -193,8 +194,11 @@ BARE_START_LEAD_S = 20.0
 # planned start + warm-up and + duration, while B's client starts on the pod's clock. B's
 # start may be at most this far from that planned start, its lateness on the pod's clock
 # plus half the width of the measured pod-box clock offset's bounds; past it, or with the
-# offset not measured, a test-client fault (class (1)). Copied from the gateway client's
-# `m4_items_load.GATEWAY_START_LATE_MAX_S` (a test pins the two equal), the same reason.
+# offset not measured, a test-client fault (class (1)). The value is copied from the gateway
+# client's `m4_items_load.GATEWAY_START_LATE_MAX_S` (a test pins the two equal), for the same
+# reason (the window's observer anchored to the planned start), but the consequence is not
+# the gateway's: a late gateway client fails C10 (`m4_items_load` raises), while a late or
+# unaligned B is class (1), the attempt invalid with its one re-run unless a miss stands.
 BARE_START_ALIGN_MAX_S = 0.5
 BARE_CPU_AT_LIMIT_PCT = GEN_CPU_AT_LIMIT_PCT  # for BARE_CPU_RUN slices of 5 s in a row
 BARE_CPU_RUN = GEN_CPU_RUN
@@ -224,6 +228,15 @@ BARE_CHUNK_GAP_MS = 50.0
 # `m4_probe.SAMPLER_ON_MIN_LINES_FRACTION`: one line a second, `pod_sampler.EVERY_S`; 0.9
 # is the probe's own choice, not measured) ...
 BARE_SAMPLER_MIN_LINES_FRACTION = 0.9
+# ... and no gap between its `s` lines, the window's edges included
+# (`m4_pod_checks.bare_window_summary`'s `max_gap_s`), is longer than this: the stall sign
+# is read from each line, so a hole in the lines would hide a stall (review of 2026-12-12;
+# the line count alone let one hole of about 21 s pass in an 8B window). Twice the
+# sampler's line period (`pod_sampler.EVERY_S`, 1 s): one missed line passes, two in a row
+# do not. The largest gap the review measured under load: 1.0 s in probe-1's sampler lines
+# (release 2bf3a65) and 1.002-1.005 s in every C10 window of the 2026-12-12 session
+# (e231259). Also not in the package; this build's reading, for the owner's yes ...
+BARE_SAMPLER_MAX_GAP_S = 2.0
 # ... and the compile guard covers it when it started before the window, did not stop in
 # it, and wrote at least one `summary` line per this many seconds of it (copied from
 # `pod_compile_guard.SUMMARY_EVERY_S`, 60 s, that file's own choice).
@@ -976,6 +989,13 @@ def _coverage(gs: Any, rep: int) -> list[str]:
             f"{tag}: the pod sampler wrote {lines} lines in a {w:g} s window (fewer than"
             f" {BARE_SAMPLER_MIN_LINES_FRACTION:g} a second): it does not cover the window"
         )
+    gap = _f(s.get("max_gap_s"))
+    if gap is None or gap > BARE_SAMPLER_MAX_GAP_S:
+        out.append(
+            f"{tag}: the pod sampler's longest gap between lines in the window (its edges"
+            f" included) is {gap} s (more than {BARE_SAMPLER_MAX_GAP_S:g} s, or not read): it"
+            " does not cover the window"
+        )
     g = gs.get("guard") or {}
     want = math.floor(w / BARE_GUARD_SUMMARY_EVERY_S)
     summaries = _f(g.get("summaries_in_window"))
@@ -991,12 +1011,19 @@ def _coverage(gs: Any, rep: int) -> list[str]:
     return out
 
 
-def bare_validity(bare: BareArm, directs: Mapping[int, Mapping[str, Any]]) -> dict[str, Any]:
+def bare_validity(
+    bare: BareArm,
+    directs: Mapping[int, Mapping[str, Any]],
+    path_reps: Iterable[int] = (),
+) -> dict[str, Any]:
     """B's validity, in the package's three classes (proposed, not approved), and B's
     figures for the bounds (`bare_figures`). Returns {"client": class (1) reasons (an
     invalid input), "other": class (2) reasons ((a) and (c) not measured where they would
     pass), "product": class (3) and the pod missing (product events), "figures", "reps"}.
-    `directs` are the direct path's repetition records by repetition (the pairs)."""
+    `directs` are the direct path's repetition records by repetition (the pairs);
+    `path_reps` the gateway path's repetition numbers. A repetition of either path with no
+    B repetition planned is one B did not run (class (1)), so B's mean never stands on
+    fewer repetitions than G's and D's (`m4_items_load.bare_inputs` plans them all)."""
     client: list[str] = []
     other: list[str] = []
     product: list[str] = []
@@ -1005,6 +1032,8 @@ def bare_validity(bare: BareArm, directs: Mapping[int, Mapping[str, Any]]) -> di
     if bare.preflight is not None:  # judged here, at the attempt's end (the package)
         client += [str(x) for x in bare.preflight.get("client") or []]
         other += [str(x) for x in bare.preflight.get("other") or []]
+    for rep_no in sorted((set(directs) | set(path_reps)) - set(bare.planned)):
+        client.append(f"rep {rep_no} (bare): no B repetition planned for it: it did not run")
     for rep_no, bound in zip(sorted(bare.planned), per, strict=True):
         tag = f"rep {rep_no} (bare)"
         doc = bare.docs.get(rep_no)
@@ -1045,6 +1074,9 @@ def bare_validity(bare: BareArm, directs: Mapping[int, Mapping[str, Any]]) -> di
                 )
             bc, dc = _f(doc.get("cached_prompt_fraction")), _f(d.get("cached_prompt_fraction"))
             rec["cached_prompt_fraction"] = {"bare": bc, "direct": dc}
+            # B's share is its bench summary's (a required figure, so never cut alone); None
+            # means no ok B request reported cached prompt tokens: the engine's answer, as
+            # the preflight's "no cached prompt tokens", so class (2), not a client fault.
             if bc is None or dc is None:
                 other.append(f"{tag}: no cached prompt share for B or its paired direct one")
             elif dc - bc > BARE_CACHE_FRACTION_GAP:
@@ -1234,7 +1266,7 @@ def judge_attempt(
     if rate_5xx > MAX_ERROR_RATE:
         product.append(f"gateway 5xx rate {rate_5xx:.4f} > {MAX_ERROR_RATE}")
     # The bare arm's validity (classes (1) to (3)) and its figures for (a) and (c).
-    bv = bare_validity(bare, directs) if bare is not None and not rehearsal else None
+    bv = bare_validity(bare, directs, gws) if bare is not None and not rehearsal else None
     b_fig: dict[str, Any] = bv["figures"] if bv is not None else {"source": None}
     if bv is not None:
         product += bv["product"]

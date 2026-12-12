@@ -2131,6 +2131,14 @@ def bare_session(
     )
 
 
+def _bare_session_ended(payload: str) -> bool:
+    """Whether a bare SSH session's JSON line says it ended with the program's end line."""
+    try:
+        return _last_json(payload).get("ended") == "end"
+    except (AcceptanceError, ValueError):
+        return False
+
+
 def read_bare(status: str, payload: str, run_id: str) -> tuple[dict[str, Any] | None, list[str]]:
     """A bare run's output read back: its result (or None) and its test-client faults
     (the exec failed, the SSH session ended before the end line, the output cut, no
@@ -2367,6 +2375,12 @@ def bare_rep(
         observe_from_unix=start_at.timestamp(),
     )
     keep_engine_pages(ctx, BARE_PATH, rp, obs)
+    if status == "ok" and not _bare_session_ended(payload):
+        # The session ended without its end line (lost from the box's side, say): the pod's
+        # sshd may not have seen it, so the program may still drain into the next
+        # repetition. Stop it by its id before going on (a failed exec is stopped in
+        # `run_generator`; review of 2026-12-12).
+        stop_bare(ctx, run_id, row)
     result, faults = read_bare(status, payload, run_id)
     doc["faults"] += faults
     doc["notes"] = list(obs.errors)
