@@ -764,17 +764,24 @@ Example (values made up):
 **The startup freeze** (`loop_lag.freeze_heap`, on a release with it). Why: in the free
 rehearsal legs of PR #155's CI runs (an x86 GitHub runner with mock pods, not the box) 3
 generation-2 collections took 51.0, 67.0 and 78.7 ms, each on the event loop's thread with
-`gc_thread_cpu_ms` equal to `gc_wall_ms`, each freeing few objects (680, 680, 5,859), and
-each delayed the request then waiting on the loop by about its own length. A full
-collection walks every object that survives it, and most of the gateway's long-lived
-objects are built at startup. So once the app's startup is done (and the database role
+`gc_thread_cpu_ms` equal to `gc_wall_ms`, each freeing few objects (680, 680, 5,859)
+(measured). Computed, not measured, by two readers who estimated each request's receipt
+as `ts` - `latency_ms` (the artifacts held no `created_at` and no C10 records file): each
+delayed the request then waiting on the loop by about its own length (for the third, the
+stall of the 6 requests then mid-stream is not known). A full collection walks every
+object that survives it, and most of the gateway's long-lived objects are probably built
+at startup (INFERRED: a probe on a Windows PC counted 157,441 objects at startup; the heap
+built in service was not measured). The share of a collection spent freeing garbage is
+not known. So once the app's startup is done (and the database role
 check has not failed), before the port binds, the gateway collects once, moves every
 object then alive to CPython's permanent generation (`gc.freeze()`; no collection examines
 it), collects again, and logs one line:
 `{"ts":"2026-12-13T05:40:11.204+00:00","level":"info","logger":"loom_gateway.loop_lag","msg":"gc frozen","gc_frozen":157441,"gc_frozen_before":377,"gc_startup_collected":4120,"gc_startup_collect_ms":38.512,"gc_after_freeze_collect_ms":0.204,"gc_frozen_seq":2}`
 (values made up).
 - `gc_frozen`, `gc_frozen_before`: the permanent generation's size after the freeze and
-  before it (CPython freezes a few hundred objects of its own).
+  before it (`gc_frozen_before` is not zero without any `gc.freeze()`: CPython 3.12 moves
+  objects that have become immortal there during collections, `gcmodule.c` `update_refs`;
+  377 on the PC's CPython 3.12.15 with `-I -S`, not measured on the image).
 - `gc_startup_collected`, `gc_startup_collect_ms`: what the collection before the freeze
   freed and how long it took (it also has its own `gc gen2` line); compare a collection
   in service with this line of the same process, not with another process or runner.
@@ -787,21 +794,29 @@ it), collects again, and logs one line:
   startup. A new process (a restart) starts `gc_seq` at 1 again and logs its own
   `gc frozen` line.
 - "Windows after the freeze" are the `event loop lag` lines whose window started after the
-  `gc frozen` line's `ts` (window start = `ts` - `window_s`). The process's first window
-  started before the freeze and holds both startup collections in its `gc_max_ms` and
-  `lag_max_ms`.
+  `gc frozen` line's `ts` (window start = `ts` - `window_s`). The window the `gc frozen`
+  line falls in (usually the first; a later one when the app's startup took longer than
+  `window_s`, for example a slow database or Redis) started before the freeze and holds
+  both startup collections in its `gc_max_ms` and `lag_max_ms`; so may the windows before
+  it.
 - What the freeze does not cover: objects built while serving (caches, metric children,
   pooled pod connections, the router's statistics) are walked by every full collection as
   before. A frozen object that later becomes cyclic garbage is never freed, nor is what it
-  holds (for example the first TLS transport after a CA reload, or a database connection
-  opened at startup and later recycled): a one-time leak, bounded by the startup heap.
+  holds (for example the TLS transport generation built at startup, once the first CA
+  reload retires it, or a database connection opened at startup and later recycled; later
+  transport generations are built in service, are not frozen and are collected as
+  before): a one-time leak, bounded by the startup heap. It is memory only: the retired
+  transport is closed explicitly (`ReloadingTransport._close_later`) and psycopg_pool
+  closes a connection it recycles, so no socket or file descriptor stays open.
   `gc.get_objects()` and `gc.get_referrers()` no longer return frozen objects (the
   gateway calls neither).
 - After the freeze the collector no longer holds a full collection back for the startup
   heap's size, so full collections in service may come more often than before, each
-  walking only what was built since. On CI, about one in-service collection per run is
-  expected, probably inside C10's gateway repetition (inferred from the generation-1
-  counts of the runs before the freeze, not measured); a collection inside C10 where
+  walking only what was built since. On CI, in the `m4-rehearsal` leg, about one
+  in-service collection per run is expected, probably inside C10's gateway repetition
+  (inferred from the generation-1 counts of that leg's runs before the freeze, not
+  measured; the `m1` and `m2` legs' gateways also freeze, and no estimate covers them:
+  M2's leg runs about 13 minutes, with its idle-stop wait); a collection inside C10 where
   there was none before is not by itself a regression: read its `gc_wall_ms`.
 - Reading a long collection in service: few objects collected (`gc_collected` small)
   means the walk of the heap built in service dominates; many means freeing garbage

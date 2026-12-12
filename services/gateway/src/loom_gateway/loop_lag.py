@@ -54,10 +54,15 @@ figure; not measured on Linux or on the box. Against pauses of 41 to 56 ms it is
 The startup heap is frozen (`freeze_heap`). Measured in the free rehearsal leg of PR #155's
 CI runs (an x86 GitHub runner with mock pods, not the box): 3 generation-2 collections of
 51.0, 67.0 and 78.7 ms, each on the event loop's thread with its CPU time equal to its
-wall time, each freeing few objects (680, 680 and 5,859) and each delaying the request
-then waiting on the loop by about its own length. A full collection walks every object
-that survives it, and most of the gateway's long-lived objects are built at startup
-(imports, the app, pools, clients, the router). So once the app's startup is done, and
+wall time, each freeing few objects (680, 680 and 5,859). COMPUTED, not measured, by two
+readers who estimated each request's receipt as `ts` - `latency_ms` (the artifacts held
+no `created_at` and no C10 records file): each collection delayed the request then
+waiting on the loop by about its own length (for the third, the stall of the 6 requests
+then mid-stream is not known). A full collection walks every object that survives it,
+and most of the gateway's long-lived objects are probably built at startup (imports, the
+app, pools, clients, the router; INFERRED: a probe on a Windows PC counted 157,441 objects
+at startup, and the heap built in service was not measured). Of a collection's length,
+the share spent freeing garbage is not known. So once the app's startup is done, and
 before uvicorn binds the port (`loom_gateway.__main__.GatewayServer`, so no request waits
 on it), `freeze_heap` collects once, moves every object then alive to CPython's permanent
 generation (`gc.freeze()`), which no collection examines, collects again, and logs one
@@ -69,7 +74,8 @@ collection in service. How much of a collection in service the freeze removes on
 is not measured. Not covered: objects built while serving (they are walked as before), and
 a frozen object that later becomes cyclic garbage is never freed (bounded by the startup
 heap, once each). In-process tests start `Gateway` without `GatewayServer`, so they never
-freeze their own process's heap. docs/runbook-platform.md §10 reads the lines.
+call `freeze_heap` (the test plugin `loom_platform.testing_gcfreeze` freezes each pytest
+process once on its own; that is separate). docs/runbook-platform.md §10 reads the lines.
 """
 
 from __future__ import annotations
