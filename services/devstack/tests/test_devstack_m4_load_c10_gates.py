@@ -147,11 +147,13 @@ def neutral_bare() -> judge.BareArm:
 
 
 def facts_attempt(
-    facts: dict[str, bool], g_ttft: float, r_new: int, *, current: bool, bare: Any = DEFAULT
-) -> dict[str, Any]:
+    facts: dict[str, bool], g_ttft: float, r_new: int, *, current: bool, bare: Any = DEFAULT,
+    old_lab: Any = None, old_r_hist: float = 23.5,
+) -> dict[str, Any]:  # fmt: skip
     """One attempt with `facts`, judged by the current rule (`current`, with `bare`, the
-    neutral B by default) or the frozen old one without its Lab-row terms, on the same
-    summaries and connection counts."""
+    neutral B by default) or the frozen old one (without its Lab-row terms, or with
+    `old_lab` as its Lab row; `old_r_hist` its RTT term of (c)), on the same summaries and
+    connection counts."""
     reps = []
     for n in range(3):
         g_invalid: list[str] = []
@@ -185,8 +187,8 @@ def facts_attempt(
                             rehearsal=False,
                             bare=neutral_bare() if bare is DEFAULT else bare)  # fmt: skip
     else:
-        old_rule.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=23.5, raw_rtt=raw, lab=None,
-                               rehearsal=False)  # fmt: skip
+        old_rule.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=old_r_hist, raw_rtt=raw,
+                               lab=old_lab, rehearsal=False)  # fmt: skip
     return a
 
 
@@ -247,13 +249,97 @@ def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms
     assert ("pass", "pass") in pairs and ("miss", "miss") in pairs
 
 
+# The old rule with a Lab row made of B (the owner replaced the Lab row's figures in (a)
+# and (c) by B's plus the allowances, and nothing else): TTFT high = B + the TTFT
+# allowance, TPOT high = B + the TPOT allowance, tok/s low = the tok/s fraction x B. The
+# old (a) is then D <= B + allowance + R_raw and the old (c) G <= B + allowance + R_c +
+# 10 ms: the current rule's own terms, RTT terms included. B near the paths (290 ms), so
+# its terms decide cases: with (b) passing, D 380 misses (a) (380 > 290 + 10 + 21).
+NEAR_B_TTFT_S = 0.290
+
+
+@functools.cache
+def lab_of_b() -> Any:
+    from types import SimpleNamespace
+
+    f, _ = judge.bare_figures(cases.arm(ttft_s=NEAR_B_TTFT_S))
+    assert f["source"] == "measured"
+
+    def fig(mean: float, hi: float, lo: float) -> Any:
+        return SimpleNamespace(mean=mean, hi=hi, lo=lo)
+
+    t, p, k = f["ttft_p95_ms"], f["tpot_p95_ms"], f["output_tok_s"]
+    return SimpleNamespace(
+        ttft_p95_ms=fig(t, t + judge.BARE_TTFT_ALLOWANCE_MS, t),
+        tpot_p95_ms=fig(p, p + judge.BARE_TPOT_ALLOWANCE_MS, p),
+        output_tok_s=fig(k, k, k * judge.BARE_TOK_S_FRACTION),
+    )
+
+
+@functools.cache
+def near_b_verdicts() -> tuple[tuple[dict[str, bool], float, int, str, str], ...]:
+    """Every case judged by the old rule with the Lab row made of B (`lab_of_b`; its RTT
+    term of (c) the interpolated 23.5 ms, as before) and by the current rule against that
+    B (its RTT term at most that: the bucket's lower edge, 10 ms), once per session."""
+    near = cases.arm(ttft_s=NEAR_B_TTFT_S)
+    return tuple(
+        (
+            facts,
+            g,
+            r,
+            facts_attempt(facts, g, r, current=False, old_lab=lab_of_b())["verdict"],
+            facts_attempt(facts, g, r, current=True, bare=near)["verdict"],
+        )
+        for facts, g, r in all_cases()
+    )
+
+
+def test_against_b_the_rule_is_the_old_one_with_a_lab_row_made_of_b() -> None:
+    """Only the Lab-row figures of (a) and (c) are replaced: every combination of raw facts,
+    judged by the frozen old rule with a Lab row made of B and by the current rule against
+    that B, obeys the never-looser relation of the test above, so every other part of (a)
+    and (c) (their RTT terms, (c)'s own 10 ms, the error limits) is never looser either;
+    and B's terms decide some cases ((a) or (c) missed with (b) passing, in both)."""
+    pairs = set()
+    for facts, g, r, old, new in near_b_verdicts():
+        pairs.add((old, new))
+        if new == "pass":
+            assert old == "pass", (facts, g, r)
+        if old == "invalid":
+            assert new != "pass", (facts, g, r)
+        if old == "miss" and new != "miss":
+            assert new == "invalid", (facts, g, r)
+            listed = ("client_saturated", "acceptance_cpu", "stats_missing", "direct_failed")
+            assert any(facts[x] for x in listed), (facts, g, r)
+    assert ("pass", "pass") in pairs and ("miss", "miss") in pairs
+    clean = dict.fromkeys(FACTS, False)
+    for old_r in (23.5, 10.0):  # the same RTT term of (c) on both: the same verdict and gates
+        old = facts_attempt(clean, 385.0, 2, current=False, old_lab=lab_of_b(), old_r_hist=old_r)
+        new = facts_attempt(clean, 385.0, 2, current=True, bare=cases.arm(ttft_s=NEAR_B_TTFT_S))
+        assert old["verdict"] == new["verdict"] == "miss"
+        assert old["gates"]["b"]["pass"] is new["gates"]["b"]["pass"] is True  # (a), (c) decide
+        assert new["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(
+            old["gates"]["a"]["ttft_p95_ms"]["bound"], abs=1e-3
+        )
+    same_r = facts_attempt(clean, 385.0, 2, current=False, old_lab=lab_of_b(), old_r_hist=10.0)
+    new = facts_attempt(clean, 385.0, 2, current=True, bare=cases.arm(ttft_s=NEAR_B_TTFT_S))
+    for k in ("ttft_p95_ms", "tpot_p95_ms", "output_tok_s"):
+        for rule in ("a", "c"):
+            assert new["gates"][rule][k]["bound"] == pytest.approx(
+                same_r["gates"][rule][k]["bound"], abs=1e-3
+            ), (rule, k)
+
+
 @pytest.mark.parametrize("length", [1, 2, 3])
 def test_c10_s_loop_is_never_looser_than_the_old_loop(length: int) -> None:
     """Over every sequence of attempts whose (old, current) verdicts occur above, the
     current loop (one re-run, only after an invalid attempt; a miss is a fail) passes only
     where the old loop (one invalid and one miss re-run, the last valid attempt decides)
     passed on the same attempts."""
-    outcomes = sorted({(old, new) for *_, old, new in case_verdicts()})
+    outcomes = sorted(
+        {(old, new) for *_, old, new in case_verdicts()}
+        | {(old, new) for *_, old, new in near_b_verdicts()}
+    )
     for seq in itertools.product(outcomes, repeat=length):
         old_out, _ = old_rule.old_c10_loop([o for o, _ in seq])
         new_out, used = new_c10_loop([n for _, n in seq])

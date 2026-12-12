@@ -242,7 +242,7 @@ C10_REP_OVERHEAD_S = 30.0  # per repetition, snapshots and setup (§6)
 # Its client runs on the pod over the manager's SSH (`m4_pod_checks pod-bare`), from the
 # poolmgr container, with the direct path's start lead (the package's C10 row).
 BARE_PATH = "bare"
-BARE_START_LEAD_S = DIRECT_START_LEAD_S
+BARE_START_LEAD_S = judge.BARE_START_LEAD_S  # the direct path's 20 s (a test pins it)
 # The SSH session's own limit past start lead + duration + drain: the client's own
 # deadline (`DEADLINE_SLACK_S`) and hard exit (`HARD_KILL_GRACE_S`) come first.
 BARE_SSH_SLACK_S = bare_client.DEADLINE_SLACK_S + bare_client.HARD_KILL_GRACE_S + 5.0
@@ -1363,21 +1363,23 @@ def judge_outcome(
     obs: Observation,
     roles: Sequence[str],
     gateway: bool,
+    send_lag_max_ms: float = SEND_LAG_P99_MS,
 ) -> tuple[dict[str, Any], list[str], list[str], dict[str, Hist]]:
     """A repetition's record, its invalid reasons (the test client fell behind, the
     `acceptance` container at its CPU limit, a missing measurement) and its product
     events (the `gateway` container at its CPU limit: "gateway CPU-bound", a miss, §9
     Q11), on either path. `roles` are the containers watched; `gateway`: the repetition
     went through the gateway, so its RTT and overhead histograms are its own and its
-    docker-stats record must be complete."""
+    docker-stats record must be complete. `send_lag_max_ms`: the send-lag p99 limit (the
+    bare arm's is `m4_c10_judge.BARE_SEND_LAG_P99_MS`)."""
     invalid: list[str] = []
     product: list[str] = []
     if saturated > 0:
         invalid.append(f"client_saturated_count {saturated} > 0")
     if lag_p99 is None:
         invalid.append("no send-lag samples: whether the client fell behind is not measured")
-    elif lag_p99 > SEND_LAG_P99_MS:
-        invalid.append(f"send lag p99 {lag_p99:.1f} ms > {SEND_LAG_P99_MS:.0f} ms")
+    elif lag_p99 > send_lag_max_ms:
+        invalid.append(f"send lag p99 {lag_p99:.1f} ms > {send_lag_max_ms:g} ms")
     cpu: dict[str, dict[str, Any]] = {}
     by_name: dict[str, list[float]] = {}
     mem: dict[str, int] = {}
@@ -1612,6 +1614,7 @@ def run_generator(
     *,
     execute: Callable[[], str] | None = None,
     halt: Callable[[], object] | None = None,
+    observe_from_unix: float | None = None,
 ) -> tuple[str, str, Observation]:
     """A repetition of any arm: the client program (`m4_c10_direct`, mode `c10-<path>`)
     in a thread (a cancelled run never blocks the loop's shutdown), in the poolmgr
@@ -1623,7 +1626,9 @@ def run_generator(
     exec` alone would leave it running in the container or on the pod) before the
     exception goes on or the error is returned. Returns ("ok", stdout) or ("error",
     reason). The bare arm's observer reads only the engine's page, and the bare arm does
-    not hold the timeline's gap sampler (its load is on the pod, not on the box)."""
+    not hold the timeline's gap sampler (its load is on the pod, not on the box).
+    `observe_from_unix`: the observer's planned start on the box's clock, when the data's
+    `start_at_unix` is on another clock (the bare arm's, on the pod's: `bare_rep`)."""
     bare = path == BARE_PATH
     if bare and (execute is None or halt is None):
         raise ValueError("the bare arm's repetition needs its execute and halt")
@@ -1663,10 +1668,9 @@ def run_generator(
 
         threading.Thread(target=work, name=f"c10-{path}", daemon=True).start()
         # The observer's t0 is the client's planned start (`start_at_unix`, the same
-        # clock), not the moment this task starts.
-        left = (
-            dt.datetime.fromtimestamp(float(data["start_at_unix"]), dt.UTC) - ctx.clock.now()
-        ).total_seconds()
+        # clock, or `observe_from_unix` on the box's), not the moment this task starts.
+        anchor = float(data["start_at_unix"] if observe_from_unix is None else observe_from_unix)
+        left = (dt.datetime.fromtimestamp(anchor, dt.UTC) - ctx.clock.now()).total_seconds()
         watch = asyncio.create_task(_observe(ctx, rp, rep, obs, loop.time() + max(0.0, left)))
         try:
             while not done.done():
@@ -2243,6 +2247,67 @@ def bare_window(ctx: SessionCtx, row: PodRow, w0: float, w1: float) -> dict[str,
     return {"read": True, **{k: v for k, v in doc.items() if k != "rc"}}
 
 
+def bare_pod_clock(ctx: SessionCtx, row: PodRow) -> dict[str, Any]:
+    """The pod's clock against the box's (`m4_pod_checks pod-clock` over the manager's
+    pinned SSH, from the poolmgr container): {measured, theta_lo, theta_hi, rtt_ms}, theta
+    = pod - box. Never raises but a stop: a failed read is `{"measured": false, ...}`."""
+    try:
+        doc = items_pod.probe(ctx, "pod-clock", items_pod.target(row), timeout=120)
+    except SessionStop:
+        raise
+    except Exception as e:
+        return {"measured": False, "error": redact(f"{type(e).__name__}: {e}")[:300]}
+    if not isinstance(doc, dict):
+        return {"measured": False, "error": "no JSON object"}
+    if doc.get("measured") is True and not all(
+        isinstance(doc.get(k), int | float) and not isinstance(doc.get(k), bool)
+        for k in ("theta_lo", "theta_hi")
+    ):
+        return {**doc, "measured": False, "error": "no theta bounds"}
+    return doc
+
+
+def bare_start_alignment(
+    clock: dict[str, Any], pod_start: float, box_start: float, t0_unix: Any
+) -> dict[str, Any]:
+    """How far B's load may have started from the planned start that the engine-page
+    observer (on the box's clock) is anchored to: B's lateness on the pod's clock (its
+    t0 - the planned start sent to it, `pod_start`), plus half the width of the measured
+    clock offset's bounds (the planned start went to the pod at the bounds' middle). A
+    test-client fault (class (1)) when that is over `m4_c10_judge.BARE_START_ALIGN_MAX_S`,
+    or when the offset or B's t0 was not read: then B's vLLM TTFT mean may come from a
+    window that misses the end of B's load."""
+    out: dict[str, Any] = {
+        "pod_clock": clock,
+        "planned_box_unix": round(box_start, 3),
+        "planned_pod_unix": round(pod_start, 3),
+        "late_s": None,
+        "align_max_s": None,
+        "bound_s": judge.BARE_START_ALIGN_MAX_S,
+        "faults": [],
+    }
+    if clock.get("measured") is not True:
+        out["faults"].append(
+            "the pod's clock against the box's was not measured: B's start cannot be lined"
+            " up with the window of its vLLM TTFT mean"
+        )
+        return out
+    if not isinstance(t0_unix, int | float) or isinstance(t0_unix, bool):
+        out["faults"].append("the bare client printed no t0_unix: its start cannot be checked")
+        return out
+    late = float(t0_unix) - pod_start
+    half = (float(clock["theta_hi"]) - float(clock["theta_lo"])) / 2
+    worst = abs(late) + abs(half)
+    out.update(late_s=round(late, 3), align_max_s=round(worst, 3))
+    if worst > judge.BARE_START_ALIGN_MAX_S:
+        out["faults"].append(
+            f"B started {late:.3f} s from its planned start on the pod's clock, offset known to"
+            f" +-{abs(half):.3f} s: up to {worst:.3f} s from the window of its vLLM TTFT mean"
+            f" (at most {judge.BARE_START_ALIGN_MAX_S:g} s)"
+        )
+    return out
+
+
 def bare_rep(
     ctx: SessionCtx, rp: RepPlan, rep: dict[str, Any] | None, gpus: int
 ) -> tuple[RunSummary | None, dict[str, Any]]:
@@ -2269,10 +2334,25 @@ def bare_rep(
     except AcceptanceError as e:
         doc["faults"].append(f"the bare arm cannot reach the pod: {e}"[:300])
         return None, doc
+    # B's client starts on the pod's clock; the engine-page observer behind B's vLLM TTFT
+    # mean runs on the box's, from the planned start. So the planned start goes to the pod
+    # in the pod's time (the box's plus the measured offset), and B's start is checked
+    # against it at the end (`bare_start_alignment`).
+    clock = bare_pod_clock(ctx, row)
+    theta = (
+        (float(clock["theta_lo"]) + float(clock["theta_hi"])) / 2
+        if clock.get("measured") is True
+        else 0.0
+    )
     wall0 = ctx.clock.now()
     start_at = wall0 + dt.timedelta(seconds=BARE_START_LEAD_S)
     run_id = new_run_id()
-    data = {"cache_salt": secrets.token_hex(8), **plan_data(ctx, rp, gpus, start_at)}
+    pod_start = start_at.timestamp() + theta
+    data = {
+        "cache_salt": secrets.token_hex(8),
+        **plan_data(ctx, rp, gpus, start_at),
+        "start_at_unix": pod_start,
+    }
     ssh_timeout = BARE_START_LEAD_S + rp.planned_s + BARE_SSH_SLACK_S
     doc["run_id"] = run_id
     status, payload, obs = run_generator(
@@ -2284,6 +2364,7 @@ def bare_rep(
         BARE_PATH,
         execute=lambda: bare_session(ctx, row, "c10-bare", run_id, data, ssh_timeout),
         halt=lambda: stop_bare(ctx, run_id, row),
+        observe_from_unix=start_at.timestamp(),
     )
     keep_engine_pages(ctx, BARE_PATH, rp, obs)
     result, faults = read_bare(status, payload, run_id)
@@ -2292,6 +2373,12 @@ def bare_rep(
     if result is None:
         return None, doc
     missing = [k for k in BARE_REQUIRED if not isinstance(result.get(k), BARE_REQUIRED[k])]
+    if (
+        "longest_chunk_gap_ms" in missing
+        and result.get("longest_chunk_gap_ms") is None
+        and judge.no_first_token(result.get("requests"))
+    ):  # no measured stream had a first token: nothing to measure, not a client fault
+        missing.remove("longest_chunk_gap_ms")  # (B's requests not ok: class (2) already)
     doc["faults"] += [f"the bare client printed no {k}: not measured" for k in missing]
     if "summary" in missing:
         return None, doc
@@ -2309,6 +2396,7 @@ def bare_rep(
         obs=obs,
         roles=(),
         gateway=False,
+        send_lag_max_ms=judge.BARE_SEND_LAG_P99_MS,
     )
     out.pop("cpu", None)  # no docker stats: B runs on the pod
     doc.update(out)
@@ -2318,6 +2406,8 @@ def bare_rep(
     if judge.bare_cpu_at_limit(cpu):
         doc["faults"].append("the bare client sat at its CPU limit")
     t0_unix = result.get("t0_unix")
+    doc["start"] = bare_start_alignment(clock, pod_start, start_at.timestamp(), t0_unix)
+    doc["faults"] += doc["start"]["faults"]
     window = None
     if isinstance(t0_unix, int | float):
         w0, w1 = float(t0_unix) + rp.warmup_s, float(t0_unix) + rp.duration_s
@@ -2554,13 +2644,11 @@ def bare_preflight(ctx: SessionCtx, endpoint: str) -> dict[str, Any]:
     reported (a paid pod: the bare arm never runs on the mock), the pod's python version
     and the client's sha256 recorded. It runs once and is never tried again. Unlike the
     gateway's and the direct path's, a failed check does not fail C10 here: it is recorded
-    by cause (`faults`, `bare_preflight_faults`) and judged with B's validity at the first
-    attempt's end (`m4_c10_judge.BareArm.preflight`): a test-client cause makes that
-    attempt invalid unless a miss stands, any other cause makes (a) and (c) not measured
-    unless a miss of them stands; the attempt still runs G, D and B. Only the attempt that
-    follows the preflight carries it: a re-run attempt's B is judged on its own
-    repetitions, whose own validity checks the same things (each request answered with
-    its tokens, its cached share read, the client's python and sha256)."""
+    by cause (`faults`, `bare_preflight_faults`) and judged with B's validity at the
+    attempt's end (`m4_c10_judge.BareArm.preflight`): a test-client cause makes the first
+    attempt invalid unless a miss stands (only the first attempt carries it), any other
+    cause makes (a) and (c) not measured unless a miss of them stands, on every attempt
+    (`bare_inputs`); the attempt still runs G, D and B."""
     n = PREFLIGHT_STREAMS
     try:
         row = ctx.ready_pod()
@@ -2700,7 +2788,7 @@ def c10_preflight(ctx: SessionCtx, first: RepPlan, key: str, *, bare: bool) -> d
     behaviour, never forgiven by a second try). With `bare`, B's preflight last
     (`bare_preflight`): it also runs once, but a failed check of it does not fail C10
     here; it is recorded by cause (`ctx.shared["c10_bare_preflight"]`) and judged with B's
-    validity at the first attempt's end."""
+    validity at the attempt's end (`bare_inputs`)."""
     endpoint = first.requests[0].endpoint if first.requests else "chat"
     rep = ctx.ready_replica()
     check(rep is not None, f"{ctx.model} has no ready replica for C10's direct path")
@@ -3022,16 +3110,28 @@ def bare_inputs(
 ) -> judge.BareArm:
     """What the verdict reads of B (`m4_c10_judge.BareArm`): its repetition records and
     summaries by repetition, B's and the paired direct repetitions' per-request tables
-    (the records' tables, by run id), each plan's measured requests and, for the first
-    attempt only (the one that follows it), B's preflight faults by cause
-    (`bare_preflight`)."""
+    (the records' tables, by run id), each plan's measured requests and B's preflight
+    faults by cause (`bare_preflight`): its test-client causes on the first attempt only
+    (the one that follows it; on every attempt, an attempt made invalid by them could
+    never be re-run to a pass), its other causes on every attempt (they say the engine
+    answered B's preflight wrongly, which a re-run of the load does not undo; a re-run
+    attempt without them could pass on a B whose preflight failed: review of
+    2026-12-12)."""
     tables = tables_by_run(ctx)
-    pre_faults: dict[str, Any] | None = None
-    if ctx.shared.get("c10_attempt_no") == 0:
-        pre = ctx.shared.get("c10_bare_preflight")
-        pre_faults = pre.get("faults") if isinstance(pre, dict) else None
-        if not isinstance(pre_faults, dict):  # never a pass on a preflight not run
-            pre_faults = {"client": ["B's preflight: no record of it"], "other": []}
+    pre = ctx.shared.get("c10_bare_preflight")
+    recorded = pre.get("faults") if isinstance(pre, dict) else None
+    first = ctx.shared.get("c10_attempt_no") == 0
+    pre_faults: dict[str, Any]
+    if not isinstance(recorded, dict):  # never a pass on a preflight not run
+        no_record = ["B's preflight: no record of it"]
+        pre_faults = (
+            {"client": no_record, "other": []} if first else {"client": [], "other": no_record}
+        )
+    else:
+        pre_faults = {
+            "client": list(recorded.get("client") or []) if first else [],
+            "other": list(recorded.get("other") or []),
+        }
     directs = {d.get("rep"): d for d in attempt["reps"] if d.get("path") == "direct"}
     docs = {int(d["rep"]): d for d in b_docs}
     return judge.BareArm(

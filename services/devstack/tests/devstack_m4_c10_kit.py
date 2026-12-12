@@ -64,7 +64,7 @@ DIRECT = {**PROFILE, "ttft": 0.295, "rtt_ms": [20.0, 21.0, 22.0, 24.0], "cpu": [
 # (`throttle_rise`, in the `bare-window` read that follows the repetition), and how its SSH
 # session ends (`session`: "end", or "eof" for a session lost before the result).
 BARE = {**PROFILE, "ttft": 0.290, "rtt_ms": [], "cpu": [15.0] * 3, "oop_ms": 0.5,
-        "throttle_rise": 0, "session": "end"}  # fmt: skip
+        "throttle_rise": 0, "session": "end", "start_late_s": 0.0}  # fmt: skip
 BARE_PYTHON = "3.12.3"
 
 
@@ -427,6 +427,8 @@ def bare_output(data: dict[str, Any], p: dict[str, Any], sha: str) -> dict[str, 
     lists, its own cgroup's `cpu.stat` at the start and end (information only), the python
     version, the sha256."""
     out = client_output(data, p, "bare")
+    late = float(p.get("start_late_s") or 0.0)  # its t0 on the pod's clock, after its start
+    out.update(t0_unix=data["start_at_unix"] + late, start_late_s=late)
     table = out["requests"]
     f = {k: i for i, k in enumerate(table["fields"])}
     for i, row in enumerate(table["rows"]):
@@ -450,6 +452,9 @@ BARE_PREFLIGHT_OK = {
     "cache_salt": "accepted", "path": "bare", "python": BARE_PYTHON,
     "cgroup_cpu_stat": {"path": "/sys/fs/cgroup/cpu.stat", "nr_throttled": 7},
 }  # fmt: skip
+# `m4_pod_checks pod-clock`: the pod's clock 4 ms either side of the box's.
+BARE_CLOCK_OK = {"measured": True, "rounds": 6, "theta_lo": -0.004, "theta_hi": 0.004,
+                 "rtt_ms": 8.0}  # fmt: skip
 # `m4_pod_checks bare-window`'s read of a window both records cover: "per-second" stands
 # for one sampler line a second of the window, "per-minute" for one guard summary a minute
 # (the fake fills them in from the window it is asked for).
@@ -571,6 +576,10 @@ class Box:
         self.bare_stops: list[str] = []
         self.bare_windows: list[dict[str, Any]] = []
         self.bare_window: dict[str, Any] = dict(BARE_WINDOW_OK)
+        # `m4_pod_checks pod-clock` before each B repetition: the pod's clock against the
+        # box's (theta = pod - box), and how many times it was read.
+        self.bare_clock: dict[str, Any] = dict(BARE_CLOCK_OK)
+        self.bare_clock_reads = 0
         inner = k.runner
 
         def metrics(url: str) -> str:
@@ -703,7 +712,14 @@ class Box:
         k.runner.scripts["c10-direct-stop"] = stop
         k.runner.scripts["pod-bare"] = pod_bare
         k.runner.scripts["pod-bare-stop"] = pod_bare_stop
+
+        def pod_clock(args: list[str], stdin: str) -> str:
+            assert args == ["pod-clock"], args
+            self.bare_clock_reads += 1
+            return json.dumps(self.bare_clock) + "\n"
+
         k.runner.scripts["bare-window"] = bare_window
+        k.runner.scripts["pod-clock"] = pod_clock
         k.runner.scripts["mock-timing"] = self.mock
         # The engine's page: its TTFT counters grow by 10 requests of 250 ms at every read,
         # so every window (a read at each edge) has vLLM's TTFT mean 250 ms (the bare arm's

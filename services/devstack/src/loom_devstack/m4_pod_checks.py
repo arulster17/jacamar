@@ -56,6 +56,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import ssl
@@ -155,7 +156,8 @@ def ssh(
     max_stdout: int = STDOUT_MAX,
 ) -> dict[str, Any]:
     """`script` on the pod as root (`bash -s`); exit 255 = no connection or refused. Its
-    stdout is cut at `max_stdout` characters."""
+    stdout is cut at `max_stdout` characters, silently (a caller that must know asks for
+    one character more than it keeps, as `bare_window` does)."""
     from loom_bench.providers.runpod_ssh import SshTarget, ssh_argv
 
     pod_id = check_pod_id(data.get("pod_id"))
@@ -807,13 +809,48 @@ def pod_bare_stop(
 # `start`, `pause` and `stop` line whatever its time, from the `.1` file then the current
 # one, each line prefixed `G ` (guard) or `S ` (sampler); then `G-files <n>` and `S-files
 # <n>`, the files found. Regular files only, never through a link. Reads only.
-BARE_WINDOW_PY = r"""import os, re, stat, sys
+# Each line is cut down on the pod to the fields `bare_window_summary` reads (`small`): a
+# whole sampler `s` line is about 4 kB (4.0 kB mean, 14.9 kB the largest, measured on the
+# probe pod's podstats.jsonl of 2026-12-11, release 2bf3a65, 2,314 lines), so one 8B
+# window's whole lines were about twice `STDOUT_MAX` and were cut (review of 2026-12-12).
+# Kept: `kind` and `t` of every line; a guard line's `sign`; a sampler line's `paused`,
+# `vllm_t`, `vllm`'s `num_requests_running` and `generation_tokens_total`, each GPU row's
+# `util` (the stall sign, `podlogs._flat_second`), `cg_cpu`'s `nr_throttled`
+# (`engine_throttling`), `new_files` whole, and its `procs` rows whose command is one of
+# argv[4]'s (`podlogs.COMPILER_COMMS`, comma-separated; without argv[4] every row). A line
+# that is not a JSON object is left out, as `_loads` would drop it.
+BARE_WINDOW_PY = r"""import json, os, re, stat, sys
 lo, hi = float(sys.argv[1]), float(sys.argv[2])
 D = sys.argv[3]
+CC = set(sys.argv[4].split(",")) if len(sys.argv) > 4 else None
 T = re.compile(rb'"t":(-?[0-9]+(?:\.[0-9]+)?)')
 K = re.compile(rb'^\{"kind":"([a-z_]+)"')
 KEEP = (b"start", b"pause", b"stop")
 out = sys.stdout
+
+
+def pick(d, keys):
+    return {k: d[k] for k in keys if k in d} if isinstance(d, dict) else d
+
+
+def small(tag, d):
+    o = pick(d, ("kind", "t", "sign") if tag == "G" else ("kind", "t", "paused", "vllm_t"))
+    if tag == "S" and d.get("kind") == "s":
+        if "vllm" in d:
+            o["vllm"] = pick(d["vllm"], ("num_requests_running", "generation_tokens_total"))
+        if "gpu" in d:
+            g = d["gpu"]
+            o["gpu"] = [pick(r, ("util",)) for r in g] if isinstance(g, list) else g
+        if "cg_cpu" in d:
+            o["cg_cpu"] = pick(d["cg_cpu"], ("nr_throttled",))
+        if "new_files" in d:
+            o["new_files"] = d["new_files"]
+        if "procs" in d:
+            p = d["procs"]
+            if CC is not None and isinstance(p, list):
+                p = [x for x in p if isinstance(x, list) and len(x) >= 2 and x[1] in CC]
+            o["procs"] = p
+    return o
 
 
 def scan(tag, paths):
@@ -831,7 +868,13 @@ def scan(tag, paths):
                 k = K.match(line)
                 m = T.search(line)
                 if (k and k.group(1) in KEEP) or (m and lo <= float(m.group(1)) <= hi):
-                    out.write(tag + " " + line.decode("ascii", "replace").rstrip("\n") + "\n")
+                    try:
+                        d = json.loads(line.decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict):
+                        o = json.dumps(small(tag, d), separators=(",", ":"), ensure_ascii=True)
+                        out.write(tag + " " + o + "\n")
     out.write(tag + "-files " + str(n) + "\n")
 
 
@@ -840,19 +883,28 @@ scan("S", [D + "/podstats/podstats.jsonl.1", D + "/podstats/podstats.jsonl"])
 """
 POD_LOG_DIR = "/var/log/loom"  # serve_bootstrap's LOG_DIR (the guard's and sampler's files)
 # Lines read before the window and after it: the stall sign compares a sampler line with the
-# one before it; the guard's next summary and the sampler's next line show they ran past
-# the window's end (the read comes after the repetition's drain).
+# one before it; the guard's next summary (one a minute, `pod_compile_guard.SUMMARY_EVERY_S`)
+# and the sampler's next line (one a second) show they ran past the window's end, and the
+# throttling count needs the sampler's first line at or after it (the read comes after the
+# repetition's drain). 120 s: two of the guard's summary periods, a margin of this build's
+# choosing (it was 900 s before 2026-12-12, which read about 15 minutes of lines more).
 BARE_WINDOW_BEFORE_S = 10.0
-BARE_WINDOW_AFTER_S = 900.0
+BARE_WINDOW_AFTER_S = 120.0
+# The most of the window read's stdout kept. The cut-down lines are about 0.1-0.3 kB each
+# (one a second, plus the guard's), so a window and its margins are tens of kB; past this
+# the read is cut, and a cut read is recorded as such (`cut`, a problem), never read as
+# if whole. A size bound of this build's choosing, not a rule's number.
+BARE_WINDOW_STDOUT_MAX = 8 * 1024 * 1024
 
 
-def bare_window_script(w0: float, w1: float) -> str:
+def bare_window_script(w0: float, w1: float, compiler_comms: Sequence[str] | None = None) -> str:
     lo, hi = w0 - BARE_WINDOW_BEFORE_S, w1 + BARE_WINDOW_AFTER_S
+    comms = "" if compiler_comms is None else " " + shlex.quote(",".join(sorted(compiler_comms)))
     return (
         "set -u\n"
         "py=$(command -v python3 || true)\n"
         '[ -n "$py" ] || { echo "no-python3"; exit 0; }\n'
-        f"\"$py\" -I - {lo:.3f} {hi:.3f} {POD_LOG_DIR} <<'LOOM_BARE_WINDOW_PY'\n"
+        f"\"$py\" -I - {lo:.3f} {hi:.3f} {POD_LOG_DIR}{comms} <<'LOOM_BARE_WINDOW_PY'\n"
         + BARE_WINDOW_PY
         + "LOOM_BARE_WINDOW_PY\n"
     )
@@ -975,15 +1027,31 @@ def _loads(text: str) -> dict[str, Any] | None:
     return doc if isinstance(doc, dict) else None
 
 
-def bare_window(data: dict[str, Any]) -> dict[str, Any]:
+def bare_window(
+    data: dict[str, Any], *, max_stdout: int = BARE_WINDOW_STDOUT_MAX
+) -> dict[str, Any]:
+    """The window's read on the pod, summarized. `ssh` cuts silently, so this asks for one
+    character more than it keeps: a longer stdout was cut, and the summary of the part
+    kept carries `cut` True and a problem (the coverage check then fails, class (2))."""
     w0, w1 = (float(x) for x in data["window"])
-    r = ssh(data, bare_window_script(w0, w1), timeout_s=float(data.get("timeout_s") or 120))
+    podlogs = importlib.import_module("loom_poolmgr.podlogs")
+    script = bare_window_script(w0, w1, sorted(podlogs.COMPILER_COMMS))
+    timeout_s = float(data.get("timeout_s") or 120)
+    r = ssh(data, script, timeout_s=timeout_s, max_stdout=max_stdout + 1)
     out: dict[str, Any] = {"rc": r["rc"]}
     if r["rc"] != 0:
         out["stderr_tail"] = r["stderr_tail"]
         return out
-    podlogs = importlib.import_module("loom_poolmgr.podlogs")
-    out.update(bare_window_summary(r["stdout"], w0, w1, podlogs.compiles_after))
+    stdout = str(r["stdout"])
+    cut = len(stdout) > max_stdout
+    out.update(bare_window_summary(stdout[:max_stdout], w0, w1, podlogs.compiles_after))
+    out["cut"] = cut
+    if cut:
+        out["problems"] = [
+            *out["problems"],
+            f"the read of the guard's and the sampler's lines was cut at {max_stdout}"
+            " characters: the window's lines were not all read",
+        ]
     return out
 
 

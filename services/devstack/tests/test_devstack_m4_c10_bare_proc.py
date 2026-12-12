@@ -2,9 +2,11 @@
 the frame from stdin, the refusals (an old python, a wrong sha256, no frame, a cut one),
 stdin as the lifeline (closed, or a byte on it, stops the run), SIGTERM, the stop mode
 (only that run's process), the hard deadline, the launch lines under `bash -s`, and the
-program on the oldest python it accepts, when the machine has one (GitHub's runners keep
-3.10 and 3.11 in their tool cache; on CI their absence fails the test, so `MIN_PYTHON` is
-always exercised there). Each process is the real program in its own process; the engine
+program on the oldest python it accepts, when the machine has one (the runner's tool
+cache, `python3.10` on the PATH, or `uv python find`: CI's `bench` and `flake-session`
+jobs install 3.10 and 3.11 with `uv python install`, since the runner's tool cache has no
+3.10; on CI a missing `MIN_PYTHON` fails the test, so it is always exercised there). Each
+process is the real program in its own process; the engine
 is the local loopback one (`devstack_m4_c10_bare_stub.Engine`).
 """
 
@@ -313,11 +315,30 @@ def test_bash_never_reads_the_frame_as_commands() -> None:
     assert bare.FRAME_IN.encode() not in proc.err and b"__future__" not in proc.err
 
 
+def _uv_python(tag: str) -> list[str]:
+    """A uv-managed or system interpreter of that version, as `uv python find` sees it
+    (CI installs 3.10 and 3.11 with `uv python install`); never a download from here."""
+    uv = shutil.which("uv")
+    if uv is None:
+        return []
+    try:
+        r = subprocess.run(
+            [uv, "python", "find", "--no-project", "--no-python-downloads", tag],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    path = r.stdout.strip()
+    return [path] if r.returncode == 0 and path and os.path.exists(path) else []
+
+
 def _interpreters(version: tuple[int, int]) -> list[str]:
     tag = f"{version[0]}.{version[1]}"
     found = sorted(glob.glob(f"/opt/hostedtoolcache/Python/{tag}.*/x64/bin/python3"))
     which = shutil.which(f"python{tag}")
-    return [*found, *([which] if which else [])]
+    return [*found, *([which] if which else []), *_uv_python(tag)]
 
 
 @pytest.mark.parametrize("version", [bare.MIN_PYTHON, (3, 11)], ids=lambda v: f"{v[0]}.{v[1]}")

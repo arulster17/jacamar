@@ -215,6 +215,8 @@ FEW_SUMMARIES = {**WIDE, "guard": {**WIDE["guard"], "summaries_in_window": 1}}
 CLASS_2 = {
     "nr_throttled rose": {"docs": {1: {"cgroup": {"nr_throttled_rise": 1}}}},
     "nr_throttled not read": {"docs": {1: {"cgroup": {"nr_throttled_rise": None}}}},
+    # The counter fell: not one continuous counter, so its rise is not known (never 0).
+    "nr_throttled fell": {"docs": {1: {"cgroup": {"nr_throttled_rise": -5}}}},
     # B 0.0 against the direct path's 0.011 (`direct_cached` in the test).
     "cached share below the direct one's": {"docs": {0: {"cached_prompt_fraction": 0.0}}},
     "no cached share": {"docs": {0: {"cached_prompt_fraction": None}}},
@@ -307,12 +309,55 @@ def test_the_same_load_check_compares_each_measured_id_exactly() -> None:
     same = judge.same_load(b, d)
     zero = dict.fromkeys(judge.SAME_LOAD_FIELDS, 0)
     assert same == {"readable": True, "compared": 36, "differ": 0, "by_field": zero,
-                    "examples": []}  # fmt: skip
+                    "examples": [], "tokens_not_compared": 0}  # fmt: skip
     _, off = cases.cached_rep(ttft_s=0.290, row_edits=(("r12", "scheduled_ms", 3000.001),))
     got = judge.same_load(off, d)
     assert got["differ"] == 1 and got["examples"] == ["r12"]
     assert got["by_field"]["scheduled_ms"] == 1
     assert judge.same_load(None, d)["readable"] is False
+
+
+def test_a_direct_request_the_error_limit_allows_is_not_a_bare_arm_reason() -> None:
+    """One measured direct request failed (502, 1 of 108: under the unchanged 1% error
+    limit) while B answered it: its token counts are not compared (the direct path has
+    none to compare; review of 2026-12-12), its scheduled time still is, and the attempt
+    passes as it would without B's same-load check. A B row whose scheduled time differs
+    on such an id still makes (a) and (c) not measured."""
+    _, d_failed = cases.cached_rep(ttft_s=0.295, fail=5)  # r4 failed on the direct path
+    _, b = cases.cached_rep(ttft_s=0.290)
+    got = judge.same_load(b, d_failed)
+    assert got["differ"] == 0 and got["tokens_not_compared"] == 1 and got["compared"] == 36
+    b_off = cases.cached_rep(ttft_s=0.290, row_edits=(("r4", "scheduled_ms", 1.5),))[1]
+    assert judge.same_load(b_off, d_failed)["by_field"]["scheduled_ms"] == 1
+    # In the verdict: D's repetition 0 with r4 failed (its error rate 1 of 108 < 1%).
+    one_failed = cases.arm(direct_results={0: {"fail": 5}})
+    reps = [path_rep(p, n) for n in range(3) for p in ("direct", "gateway")]
+    a = judged(bare=one_failed, reps=reps)
+    assert a["verdict"] == "pass", (a["invalid_reasons"], judge.not_run_reasons(a))
+
+
+def test_a_missing_b_figure_with_b_complete_is_never_a_pass() -> None:
+    """B complete ("measured") with one request token each: its TPOT p95 is None, so the
+    TPOT comparisons of (a) and (c) are not made: "a figure missing", class (1), never a
+    pass (review of 2026-12-12); a miss elsewhere stays a miss."""
+    one_token = cases.arm(tokens=1)
+    a = judged(bare=one_token)
+    assert a["gates"]["bare"]["source"] == "measured"
+    assert a["gates"]["a"]["tpot_p95_ms"]["pass"] is None
+    assert a["verdict"] == "invalid" and a["rules"]["a"] == a["rules"]["c"] == "invalid"
+    assert any("tpot_p95_ms figure missing" in r for r in a["invalid_reasons"])
+    assert judged(500.0, 295.0, bare=one_token)["verdict"] == "miss"
+
+
+def test_no_chunk_gap_when_no_measured_b_stream_had_a_first_token_is_class_2() -> None:
+    """Every measured B request failed: B's client has no chunk gap to measure (None), which
+    is B's other reason (with its failed requests), not its client failing: NOT RUN."""
+    all_failed = cases.arm(results={0: {"fail": 40}}, docs={0: {"longest_chunk_gap_ms": None}})
+    a = judged(bare=all_failed)
+    assert a["verdict"] == judge.NOT_RUN, a["invalid_reasons"]
+    assert any("no measured B stream had a first token" in w
+               for w in a["gates"]["bare"]["not_measured"])  # fmt: skip
+    assert a["gates"]["bare"]["client_faults"] == []
 
 
 @pytest.mark.parametrize(

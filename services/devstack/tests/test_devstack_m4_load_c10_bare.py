@@ -3,7 +3,7 @@ package's C10 row of 2026-12-12, proposed, not approved), on fakes (`devstack_m4
 B's SSH session from the poolmgr container is a fake that reads the launch lines and the
 frame the driver sends): the order G0 D0 B0 | B1 D1 G1 | B2 D2 G2, B's requests and times
 (the paired repetition's, with a fresh salt and the direct path's start lead), B's
-preflight before any load and judged at the first attempt's end, the stop by run id, a
+preflight before any load and judged at the attempt's end, the stop by run id, a
 lost session, what B records for its validity (the engine cgroup's throttling from the pod
 sampler, the longest all-stream chunk gap) and beside the rules, the records file, the
 rehearsal's "no bare arm", and how B's presence, absence and faults change the verdict
@@ -219,6 +219,60 @@ def test_a_lost_session_is_b_s_test_client_fault_and_buys_the_one_re_run(
     assert len(fake.calls) == 6  # the one re-run
 
 
+def test_b_is_sent_its_start_in_the_pods_time_and_its_start_is_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pod's clock 8 s ahead of the box's: B's planned start goes to the pod 8 s later
+    in number, so its load starts with the box's engine-page observer; the check passes."""
+    ctx, _, _, box = setup(tmp_path, monkeypatch)
+    box.bare_clock = {**box.bare_clock, "theta_lo": 7.996, "theta_hi": 8.004}
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    (a,) = res.numbers["attempts"]
+    assert box.bare_clock_reads == 3
+    for doc in a["bare"]["reps"]:
+        start = doc["start"]
+        assert start["faults"] == [] and start["late_s"] == 0.0
+        assert start["align_max_s"] == pytest.approx(0.004, abs=1e-6)
+        assert start["planned_pod_unix"] - start["planned_box_unix"] == pytest.approx(8.0, abs=1e-3)
+    frames = [c["data"]["start_at_unix"] for c in _rep_calls(box)]
+    assert [round(f - d["start"]["planned_box_unix"], 3) for f, d in
+            zip(frames, a["bare"]["reps"], strict=True)] == [8.0] * 3  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("profiles", "clock", "fault"),
+    [
+        ([{"start_late_s": 0.6}, {}], None, "s from the window of its vLLM TTFT mean"),
+        ([{}], {"measured": False}, "the pod's clock against the box's was not measured"),
+        ([{"start_late_s": 0.45}, {}], {"theta_lo": -0.06, "theta_hi": 0.06}, "up to 0.510 s"),
+    ],
+)
+def test_a_b_start_off_its_planned_start_is_b_s_test_client_fault(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    profiles: list[dict[str, Any]],
+    clock: dict[str, Any] | None,
+    fault: str,
+) -> None:
+    """B's start more than 0.5 s from the planned start its vLLM TTFT mean's window is
+    anchored to (its lateness plus half the clock offset's bounds), or the offset not
+    measured: class (1), the attempt invalid (here once: the re-run passes; with the
+    clock never measured, both attempts are invalid: "not measured", a failure)."""
+    ctx, _, _, box = setup(tmp_path, monkeypatch)
+    box.bare_profiles = profiles
+    if clock is not None:
+        box.bare_clock = {**box.bare_clock, **clock}
+    res = run_c10(ctx)
+    first = res.numbers["attempts"][0]
+    assert first["verdict"] == "invalid", first["invalid_reasons"]
+    assert any(fault in r for r in first["invalid_reasons"]), first["invalid_reasons"]
+    if clock == {"measured": False}:
+        assert res.status == "FAIL" and res.numbers["verdict"] == "not measured", res.notes
+    else:
+        assert res.status == "PASS" and len(res.numbers["attempts"]) == 2, res.notes
+
+
 @pytest.mark.parametrize(
     ("change", "fault"),
     [
@@ -309,6 +363,27 @@ def test_a_b_preflight_failed_for_another_cause_makes_a_and_c_not_measured(
     assert a["rules"]["a"] == a["rules"]["c"] == judge.BARE_NOT_MEASURED
     assert any(reason in w for w in a["gates"]["bare"]["not_measured"]), a["gates"]["bare"]
     assert len(fake.calls) == 3 and len(box.direct_calls) == 3 and len(_rep_calls(box)) == 3
+    assert [c["mode"] for c in box.bare_calls].count("c10-bare-preflight") == 1
+
+
+@pytest.mark.parametrize(("change", "reason"), [PREFLIGHT_OTHER[0], PREFLIGHT_OTHER[2]])
+def test_a_b_preflight_failed_for_another_cause_is_carried_into_the_re_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], reason: str
+) -> None:
+    """The first attempt invalid for another reason (B1's session lost): its re-run is
+    judged with the preflight's other cause too, so it is NOT RUN, never a pass on a B
+    whose preflight failed (review of 2026-12-12); the preflight still ran once."""
+    ctx, _, fake, box = setup(tmp_path, monkeypatch)
+    box.bare_preflight.update(change)
+    box.bare_profiles = [{}, {"session": "eof"}, {}]
+    res = run_c10(ctx)
+    assert res.status == "NOT RUN", res.notes
+    first, second = res.numbers["attempts"]
+    assert first["verdict"] == "invalid" and second["verdict"] == judge.NOT_RUN
+    for a in (first, second):
+        assert any(reason in w for w in a["gates"]["bare"]["not_measured"]), a["gates"]["bare"]
+    assert second["rules"]["a"] == second["rules"]["c"] == judge.BARE_NOT_MEASURED
+    assert len(fake.calls) == 6
     assert [c["mode"] for c in box.bare_calls].count("c10-bare-preflight") == 1
 
 
@@ -517,7 +592,7 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
         "BARE_TOK_S_FRACTION", "BARE_SEND_LAG_P99_MS", "BARE_CPU_AT_LIMIT_PCT", "BARE_CPU_RUN",
         "BARE_LOOP_LAG_ASYM_MS", "BARE_CACHE_FRACTION_GAP", "BARE_NR_THROTTLED_RISE_MAX",
         "BARE_VLLM_TTFT_MEAN_GAP_MS", "BARE_CHUNK_GAP_MS", "BARE_SAMPLER_MIN_LINES_FRACTION",
-        "BARE_GUARD_SUMMARY_EVERY_S", "BARE_ROW_ROUNDING_MS",
+        "BARE_GUARD_SUMMARY_EVERY_S", "BARE_ROW_ROUNDING_MS", "BARE_START_ALIGN_MAX_S",
     ]  # fmt: skip
     text = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.py")}
     for name in names:
@@ -537,6 +612,16 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
     assert judge.BARE_TTFT_ALLOWANCE_MS == judge.GATEWAY_BUDGET_MS  # copied, its own name
     assert judge.BARE_TOK_S_FRACTION == 1 - judge.MAX_ERROR_RATE  # copied
     assert judge.BARE_CHUNK_GAP_MS == judge.SEND_LAG_P99_MS  # copied, its own name
+    # The start lead: the judge's value; the driver's name for it only reads it.
+    assert judge.BARE_START_LEAD_S == load.DIRECT_START_LEAD_S == load.BARE_START_LEAD_S
+    assert re.search(r"^BARE_START_LEAD_S = judge\.BARE_START_LEAD_S\b", text["m4_items_load.py"],
+                     re.M)  # fmt: skip
+    assert sorted(f for f, t in text.items() if re.search(r"^BARE_START_LEAD_S\s*=", t, re.M)) == [
+        "m4_c10_judge.py", "m4_items_load.py",
+    ]  # fmt: skip
+    assert judge.BARE_START_ALIGN_MAX_S == load.GATEWAY_START_LATE_MAX_S  # copied
+    # B's send-lag check reads its own name (`judge_outcome`'s `send_lag_max_ms`).
+    assert "send_lag_max_ms=judge.BARE_SEND_LAG_P99_MS" in text["m4_items_load.py"]
 
 
 def test_the_poolmgr_scripts_copies_of_the_clients_markers_are_the_clients() -> None:

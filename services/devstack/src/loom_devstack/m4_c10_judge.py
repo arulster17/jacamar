@@ -53,7 +53,9 @@ B's validity, in the package's three classes (proposed, not approved; `bare_vali
 (1) B's test client fell behind or failed (saturated; no send-lag sample or send lag p99
 over the limit; its CPU at its limit; its loop lag over the paired direct repetition's;
 its program not started or not finished, its SSH session lost, its output cut, a figure
-missing), and a B preflight failed for such a cause: an invalid input, so the attempt is
+missing; and, this build's addition, its start off the planned start that its vLLM TTFT
+window is anchored to, `BARE_START_ALIGN_MAX_S`), and a B preflight failed for such a
+cause (on the attempt that follows it): an invalid input, so the attempt is
 invalid unless a miss stands; (2) B slower or different for another reason (the engine
 cgroup's `cpu.stat` `nr_throttled`, as the pod sampler reads it, rose in its window; its
 cached share below the paired direct one's; vLLM's TTFT mean in its window above the
@@ -64,8 +66,9 @@ row's; a measured request not ok or short of its tokens; the compile guard or th
 not covering its window), and a B preflight failed for another cause (a non-200, no first
 token, `cache_salt` refused, no cached prompt tokens): (a) and (c) not measured unless a
 miss of them stands; (3) a stall or compile sign in B's window: a product event, a miss.
-B's preflight is judged with this validity at the end of the attempt that follows it; the
-attempt still runs G, D and B (`m4_items_load.bare_preflight`). A miss of (a) or (c)
+B's preflight is judged with this validity at the attempt's end (its test-client causes on
+the attempt that follows it, its other causes on every attempt); the attempt still runs
+G, D and B (`m4_items_load.bare_preflight`, `bare_inputs`). A miss of (a) or (c)
 stands when it misses on B's figures as read and, with B incomplete (a repetition without
 a result, a measured request failed, missing or short), still misses with each failed or
 missing B request counted the way that most favours the platform: as never answered, its
@@ -178,9 +181,21 @@ BARE_TPOT_ALLOWANCE_MS = 1.0
 BARE_TOK_S_FRACTION = 0.99
 #
 # B's validity numbers (the package's §2; `bare_validity`). Copied from the direct path's
-# checks (`m4_items_load.bare_rep` applies the send-lag one through `judge_outcome`, which
-# reads SEND_LAG_P99_MS, this same value):
+# checks (`m4_items_load.bare_rep` applies the send-lag one, through `judge_outcome`'s
+# `send_lag_max_ms`):
 BARE_SEND_LAG_P99_MS = SEND_LAG_P99_MS
+# The start lead (the package's "the 20 s start lead"): B's client is sent its planned
+# start this long after the driver starts its SSH session (`m4_items_load.bare_rep`), copied
+# from the direct path's `m4_items_load.DIRECT_START_LEAD_S` (a test pins the two equal).
+BARE_START_LEAD_S = 20.0
+# Not in the package; this build's reading, for the owner's yes like the rest (review of
+# 2026-12-12): B's vLLM TTFT mean comes from engine-page reads on the box's clock at the
+# planned start + warm-up and + duration, while B's client starts on the pod's clock. B's
+# start may be at most this far from that planned start, its lateness on the pod's clock
+# plus half the width of the measured pod-box clock offset's bounds; past it, or with the
+# offset not measured, a test-client fault (class (1)). Copied from the gateway client's
+# `m4_items_load.GATEWAY_START_LATE_MAX_S` (a test pins the two equal), the same reason.
+BARE_START_ALIGN_MAX_S = 0.5
 BARE_CPU_AT_LIMIT_PCT = GEN_CPU_AT_LIMIT_PCT  # for BARE_CPU_RUN slices of 5 s in a row
 BARE_CPU_RUN = GEN_CPU_RUN
 BARE_LOOP_LAG_ASYM_MS = LOOP_LAG_ASYM_MS  # B's loop lag p99 over the paired direct one's
@@ -243,7 +258,9 @@ RULES = {
     f" {BARE_SEND_LAG_P99_MS:g} ms or no sample; its CPU at {BARE_CPU_AT_LIMIT_PCT:g}% for"
     f" {BARE_CPU_RUN} slices of 5 s in a row; loop lag p99 over the paired direct one's +"
     f" {BARE_LOOP_LAG_ASYM_MS:g} ms; its program not started or not finished, its session"
-    " lost, its output cut, a figure missing), or its preflight failed for such a cause ="
+    " lost, its output cut, a figure missing; its start more than"
+    f" {BARE_START_ALIGN_MAX_S:g} s from the planned start its vLLM TTFT window is anchored"
+    " to, or the pod's clock not measured), or its preflight failed for such a cause ="
     " invalid input, unless a miss stands; (2) slower or different for another reason (the"
     " engine cgroup's cpu.stat nr_throttled, as the pod sampler reads it, rose in its"
     f" window; its cached share below the paired direct one's by more than"
@@ -689,8 +706,9 @@ class BareArm:
       -> the completion tokens it must return (its `max_tokens` when it asks for exactly
       that many with `ignore_eos`, else None). Its keys are the B repetitions planned;
     - `preflight`: B's preflight faults by cause (`m4_items_load.bare_preflight`:
-      {"client": [...], "other": [...]}), for the attempt that follows the preflight;
-      None for a later attempt (each preflight runs once)."""
+      {"client": [...], "other": [...]}; each preflight runs once): its client causes for
+      the attempt that follows the preflight only, its other causes for every attempt
+      (`m4_items_load.bare_inputs`); None: none to judge."""
 
     docs: Mapping[int, Mapping[str, Any]]
     summaries: Mapping[int, RunSummary]
@@ -869,19 +887,28 @@ def bare_figures(bare: BareArm) -> tuple[dict[str, Any], list[dict[str, Any]]]:
 
 
 # For each measured request id, B's row must hold what the paired direct row holds (the
-# package's identity check: the same load, so no number).
+# package's identity check: the same load, so no number). The scheduled time on every
+# id; the token counts where both rows are ok. This build's reading, for the package to
+# confirm (review of 2026-12-12): a request the direct path lost has no answer to count,
+# and comparing its counts would make one direct failure that the unchanged 1% error
+# limit allows a reason for (a) and (c) not measured, an error limit of 0 for a pass,
+# where the owner kept the error limits as they are. A failed or short B request is
+# class (2) on its own (`bare_rep_bound`).
 SAME_LOAD_FIELDS = ("scheduled_ms", "prompt_tokens", "completion_tokens")
+SAME_LOAD_IF_BOTH_OK = ("prompt_tokens", "completion_tokens")
 
 
 def same_load(b_table: Any, d_table: Any) -> dict[str, Any]:
     """B's measured rows against the paired direct repetition's, request id by request id:
     `compared` ids found once in each, `differ` those whose `SAME_LOAD_FIELDS` are not all
-    equal (exactly: an identity), `by_field` how many differ in each field, `examples` the
-    first 5 such ids, `readable` False when a table is missing (nothing compared). The ids
-    themselves are `bare_validity`'s other check."""
+    equal (exactly: an identity; `SAME_LOAD_IF_BOTH_OK` only where both rows are ok,
+    `tokens_not_compared` the ids where one is not), `by_field` how many differ in each
+    field, `examples` the first 5 such ids, `readable` False when a table is missing
+    (nothing compared). The ids themselves are `bare_validity`'s other check."""
     b_rows, d_rows = measured_rows(b_table), measured_rows(d_table)
     if b_rows is None or d_rows is None:
-        return {"readable": False, "compared": 0, "differ": 0, "by_field": {}, "examples": []}
+        return {"readable": False, "compared": 0, "differ": 0, "by_field": {}, "examples": [],
+                "tokens_not_compared": 0}  # fmt: skip
     b_by: dict[str, list[dict[str, Any]]] = {}
     d_by: dict[str, list[dict[str, Any]]] = {}
     for rows, by in ((b_rows, b_by), (d_rows, d_by)):
@@ -889,12 +916,16 @@ def same_load(b_table: Any, d_table: Any) -> dict[str, Any]:
             by.setdefault(str(r.get("request_id")), []).append(r)
     by_field = dict.fromkeys(SAME_LOAD_FIELDS, 0)
     examples: list[str] = []
-    compared = differ = 0
+    compared = differ = skipped = 0
     for rid in sorted(set(b_by) & set(d_by)):
         if len(b_by[rid]) != 1 or len(d_by[rid]) != 1:
             continue
         compared += 1
-        bad = [f for f in SAME_LOAD_FIELDS if b_by[rid][0].get(f) != d_by[rid][0].get(f)]
+        b_row, d_row = b_by[rid][0], d_by[rid][0]
+        both_ok = b_row.get("status") == "ok" and d_row.get("status") == "ok"
+        skipped += not both_ok
+        fields = [f for f in SAME_LOAD_FIELDS if both_ok or f not in SAME_LOAD_IF_BOTH_OK]
+        bad = [f for f in fields if b_row.get(f) != d_row.get(f)]
         for f in bad:
             by_field[f] += 1
         if bad:
@@ -902,7 +933,15 @@ def same_load(b_table: Any, d_table: Any) -> dict[str, Any]:
             if len(examples) < 5:
                 examples.append(rid)
     return {"readable": True, "compared": compared, "differ": differ, "by_field": by_field,
-            "examples": examples}  # fmt: skip
+            "examples": examples, "tokens_not_compared": skipped}  # fmt: skip
+
+
+def no_first_token(table: Any) -> bool:
+    """A per-request table whose measured rows (not warm-up) hold no first token: nothing
+    for the longest all-stream chunk gap to measure (`m4_c10_bare.longest_chunk_gap_ms` is
+    None then). False for a table that cannot be read (the figure is then missing)."""
+    rows = measured_rows(table)
+    return rows is not None and not any(_num(r.get("first_token_ms")) for r in rows)
 
 
 def _ids(table: Any) -> list[str] | None:
@@ -1015,7 +1054,11 @@ def bare_validity(bare: BareArm, directs: Mapping[int, Mapping[str, Any]]) -> di
                 )
             bg, dg = _f(doc.get("longest_chunk_gap_ms")), _f(d.get("longest_chunk_gap_ms"))
             rec["longest_chunk_gap_ms"] = {"bare": bg, "direct": dg}
-            if bg is None:
+            if bg is None and no_first_token(bare.tables.get(rep_no)):
+                other.append(  # nothing to measure, not the client failing (review, 12-12)
+                    f"{tag}: no measured B stream had a first token: B's chunk-gap check not made"
+                )
+            elif bg is None:
                 client.append(f"{tag}: no longest all-stream chunk gap from B's client")
             elif dg is None:
                 other.append(
@@ -1064,6 +1107,11 @@ def bare_validity(bare: BareArm, directs: Mapping[int, Mapping[str, Any]]) -> di
             other.append(
                 f"{tag}: the engine cgroup's nr_throttled (the pod sampler's) was not read"
                 " around B's window"
+            )
+        elif rise < 0:  # not one continuous counter (the cgroup recreated?): rise unknown
+            other.append(
+                f"{tag}: the engine cgroup's nr_throttled (the pod sampler's) fell by {-rise:g}"
+                " across B's window: not one counter, so its rise is not known"
             )
         elif rise > BARE_NR_THROTTLED_RISE_MAX:
             other.append(
@@ -1315,14 +1363,28 @@ def judge_attempt(
         gates["c2"] = {"value": None, "pass": False, "gated": not rehearsal,
                        "not_run": c2_missing or ["no figure"]}  # fmt: skip
     c2_measured = "value" in gates["c2"] and gates["c2"]["value"] is not None
+    # B complete ("measured") but one of its figures missing: that comparison of (a) or (c)
+    # was not made (`_bare_check`'s pass None), so it is never a pass: "a figure missing",
+    # class (1) (review of 2026-12-12). With B incomplete ("bounded") an open bound is
+    # B's class (2) reason already, so nothing is added there.
+    if b_fig["source"] == "measured":
+        for key in _FIG_KEYS:
+            if any(
+                isinstance(gates.get(rule), dict) and gates[rule][key].get("pass") is None
+                for rule in ("c", "a")
+            ):
+                b_client.append(
+                    f"B's {key} figure missing: that comparison of (a) and (c) was not made"
+                )
 
-    def against_bare(missed: Sequence[str], path_invalid: Sequence[str]) -> str:
-        """(a) or (c): a miss (its errors, or a comparison against B that misses on B's
-        figures as read and with B's lost requests counted in the platform's favour) is a
-        miss on the path's valid inputs and invalid on its invalid ones, as before,
+    def against_bare(key: str, missed: Sequence[str], path_invalid: Sequence[str]) -> str:
+        """(a) or (c) (`key`): a miss (its errors, or a comparison against B that misses on
+        B's figures as read and with B's lost requests counted in the platform's favour) is
+        a miss on the path's valid inputs and invalid on its invalid ones, as before,
         whatever B's faults; else the path's invalid inputs, then B's test-client causes
-        (invalid), then a bare-arm reason (not run); the rehearsal, with no bare arm,
-        checks the errors only (its labels say so)."""
+        (invalid), then a bare-arm reason (not run); a pass only when each of its three
+        comparisons against B was made and passed; the rehearsal, with no bare arm, checks
+        the errors only (its labels say so)."""
         if missed or path_invalid:
             return judged(missed, path_invalid)
         if rehearsal:
@@ -1331,12 +1393,15 @@ def judge_attempt(
             return "invalid"
         if b_other or b_fig["source"] != "measured":
             return NOT_RUN
+        made = gates.get(key)
+        if not isinstance(made, dict) or any(made[m].get("pass") is not True for m in _FIG_KEYS):
+            return "invalid"  # a comparison not made (never reached: B's reason above)
         return "pass"
 
     rules = {
-        "c": against_bare(c_misses, c_invalid),
+        "c": against_bare("c", c_misses, c_invalid),
         "r": judged(r_misses, r_invalid, r_easier),
-        "a": against_bare(a_misses, d_invalid),
+        "a": against_bare("a", a_misses, d_invalid),
         "b": judged(b_misses, b_invalid + c_invalid + d_unknown_b, b_easier + d_easier_b),
         "c2": (
             judged(c2_misses, b_invalid + c_invalid + d_unknown_b, b_easier + d_easier_b)

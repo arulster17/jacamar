@@ -145,7 +145,8 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     attempt = n["attempts"][0]
     # G0 D0 B0 | B1 D1 G1 | B2 D2 G2 (the bare arm B, the package's order): each plan on all
     # three arms, never two gateway repetitions in a row; without B the gateway and direct
-    # repetitions keep their order G D | D G | D G, each path at the same mean position.
+    # repetitions keep their order G D | D G | D G (G at mean slot 3.67 of 6, D at 3.33: one
+    # slot apart in total, as the sums below show).
     assert attempt["order"] == [
         "gateway 0", "direct 0", "bare 0", "bare 1", "direct 1", "gateway 1",
         "bare 2", "direct 2", "gateway 2",

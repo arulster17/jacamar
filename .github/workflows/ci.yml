@@ -55,6 +55,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --frozen
+      # The bare arm's pod program (`m4_c10_bare`) must run on the oldest pythons it
+      # accepts (its MIN_PYTHON, 3.10, and 3.11): the runner's tool cache has no 3.10, so
+      # uv installs both here, and services/devstack/tests/test_devstack_m4_c10_bare_proc.py
+      # finds them (`uv python find`); on CI a missing MIN_PYTHON fails that test.
+      - run: uv python install 3.10 3.11
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy bench/src
@@ -165,6 +170,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --frozen
+      # The bare arm's pod program (`m4_c10_bare`) must run on the oldest pythons it
+      # accepts (its MIN_PYTHON, 3.10, and 3.11): the runner's tool cache has no 3.10, so
+      # uv installs both here, and services/devstack/tests/test_devstack_m4_c10_bare_proc.py
+      # finds them (`uv python find`); on CI a missing MIN_PYTHON fails that test.
+      - run: uv python install 3.10 3.11
       # 20 runs per test: 10 pytest sessions of `--count 2`, one per job, in parallel.
       # Separate sessions, because pytest-repeat's copies share one module-scoped fixture
       # (an e2e module's whole bench run): each session samples it again.

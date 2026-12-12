@@ -343,6 +343,95 @@ def test_the_pods_window_script_prints_the_lines_in_range(tmp_path: Path) -> Non
     ]
 
 
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="the pod's script needs O_NOFOLLOW")
+def test_the_pods_window_script_keeps_only_the_fields_the_summary_reads(tmp_path: Path) -> None:
+    """A whole sampler line is about 4 kB on a real pod; the script keeps the fields
+    `bare_window_summary` reads (the stall sign's, the throttling count's, the compiler
+    processes named in its last argument, the new files) and drops the rest, so the
+    summary of the cut-down lines is the summary of the whole ones."""
+    (tmp_path / "compile-guard").mkdir()
+    (tmp_path / "podstats").mkdir()
+    guard = [{"kind": "start", "t": 10.0, "pid": 7, "argv": ["x"] * 50},
+             {"kind": "summary", "t": 1004.0, "checked": 900},
+             {"kind": "sign", "t": 1005.0, "sign": "file", "path": "/x"}]  # fmt: skip
+    vllm = {"num_requests_running": 2, "generation_tokens_total": 50, "other": 1}
+    big = {"kind": "s", "t": 1003.0, "vllm_t": 1003.0, "vllm": vllm, "vllm_ms": 3.0,
+           "gpu": [{"i": 0, "util": 0, "mem": 1}], "cg_cpu": {"nr_throttled": 4, "usage_usec": 9},
+           "procs": [[11, "python3", 5.0], [12, "ptxas", 1.0]], "threads": [[1, "a"]] * 200,
+           "new_files": {"n": 1, "newest": [[1003.5, 10, "/root/.cache/k.cubin"]]}}  # fmt: skip
+    (tmp_path / "compile-guard" / "compile-guard.jsonl").write_text(
+        "".join(json.dumps(d, separators=(",", ":")) + "\n" for d in guard)
+    )
+    (tmp_path / "podstats" / "podstats.jsonl").write_text(
+        json.dumps({"kind": "pause", "paused": True, "t": 1001.0}, separators=(",", ":"))
+        + "\n"
+        + json.dumps(big, separators=(",", ":"))
+        + '\nnot json, but "t":1003.5\n'
+    )
+
+    def run(*extra: str) -> list[str]:
+        r = subprocess.run(
+            [sys.executable, "-I", "-", "990", "1010", str(tmp_path), *extra],
+            input=checks.BARE_WINDOW_PY.encode(),
+            capture_output=True,
+            timeout=120,
+        )
+        assert r.returncode == 0, r.stderr
+        return r.stdout.decode().splitlines()
+
+    want_s = {"kind": "s", "t": 1003.0, "vllm_t": 1003.0,
+              "vllm": {"num_requests_running": 2, "generation_tokens_total": 50},
+              "gpu": [{"util": 0}], "cg_cpu": {"nr_throttled": 4},
+              "new_files": big["new_files"], "procs": [[12, "ptxas", 1.0]]}  # fmt: skip
+    lines = run(",".join(sorted(podlogs.COMPILER_COMMS)))
+    assert [json.loads(x[2:]) for x in lines if x[:2] in ("G ", "S ")] == [
+        {"kind": "start", "t": 10.0},
+        {"kind": "summary", "t": 1004.0},
+        {"kind": "sign", "t": 1005.0, "sign": "file"},
+        {"kind": "pause", "t": 1001.0, "paused": True},
+        want_s,
+    ]
+    assert lines[-1] == "S-files 1"
+    # Without the compiler list every process row is kept (nothing a sign needs is lost).
+    whole = json.loads(next(x for x in run() if x.startswith('S {"kind":"s"'))[2:])
+    assert whole["procs"] == big["procs"]
+    # The same summary as the whole lines give.
+    whole_lines = [
+        *("G " + json.dumps(d, separators=(",", ":")) for d in guard),
+        "G-files 1",
+        'S {"kind":"pause","paused":true,"t":1001.0}',
+        "S " + json.dumps(big, separators=(",", ":")),
+        "S-files 1",
+    ]
+    whole_sum = checks.bare_window_summary("\n".join(whole_lines), W0, W1, podlogs.compiles_after)
+    assert whole_sum["signs"]["total"] == 3  # the guard's sign, ptxas, the new file
+    assert checks.bare_window_summary("\n".join(lines), W0, W1, podlogs.compiles_after) == whole_sum
+
+
+def test_a_cut_window_read_is_a_problem_never_read_as_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`ssh` cuts silently; the window read asks for one character more than it keeps, so a
+    cut read says so (`cut`, a problem the coverage check turns into class (2))."""
+    whole = "\n".join([g_line("start", 900.0), *[s_line(1000.0 + i) for i in range(9)],
+                       "G-files 1", "S-files 1"]) + "\n"  # fmt: skip
+    asked: list[int] = []
+
+    def fake_ssh(data: Any, script: str, *, timeout_s: float, max_stdout: int) -> dict[str, Any]:
+        asked.append(max_stdout)
+        return {"rc": 0, "stdout": whole[:max_stdout], "stderr_tail": ""}
+
+    monkeypatch.setattr(checks, "ssh", fake_ssh)
+    data = {"window": [W0, W1]}
+    ok = checks.bare_window(data, max_stdout=len(whole))
+    assert ok["cut"] is False and not any("cut" in p for p in ok["problems"])
+    assert ok["sampler"]["s_lines"] == 9
+    cut = checks.bare_window(data, max_stdout=len(whole) - 1)
+    assert cut["cut"] is True and any("was cut" in p for p in cut["problems"])
+    assert asked == [len(whole) + 1, len(whole)]
+    assert checks.BARE_WINDOW_STDOUT_MAX > checks.STDOUT_MAX
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="bash")
 def test_the_window_script_reads_from_bash_with_its_padding(tmp_path: Path) -> None:
     script = checks.bare_window_script(W0, W1)
