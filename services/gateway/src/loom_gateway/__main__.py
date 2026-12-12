@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import logging
 import socket
+from collections.abc import Callable
 
 import uvicorn
 from prometheus_client import start_http_server
 
 from loom_gateway.app import Gateway, create_app
 from loom_gateway.logs import configure_logging
+from loom_gateway.loop_lag import Gen2Log, freeze_heap
 from loom_gateway.settings import GatewaySettings
 from loom_platform.db import role_gate
 from loom_platform.settings import enforce_environment, redis_policy_problems
@@ -38,16 +40,29 @@ class GatewayServer(uvicorn.Server):
     at start) stops the server the same way, and `main` then exits 2. If it has failed
     by the end of the app's startup (the auth listener's wait), the server never binds
     its port: it goes straight to that shutdown (nothing to drain), so a port taken
-    meanwhile cannot turn the exit into uvicorn's startup failure (3)."""
+    meanwhile cannot turn the exit into uvicorn's startup failure (3).
 
-    def __init__(self, config: uvicorn.Config, gateway: Gateway, grace_s: float) -> None:
+    Between the app's startup and the bind it also freezes the startup heap (`freeze`,
+    default `loop_lag.freeze_heap`; docs/runbook-platform.md §10), unless the server is
+    already exiting (the app's startup failed, the role check failed, or a signal came),
+    so no request waits on it. Tests pass a recorder: a real freeze in a test process would
+    last for the rest of that process."""
+
+    def __init__(
+        self,
+        config: uvicorn.Config,
+        gateway: Gateway,
+        grace_s: float,
+        freeze: Callable[[Gen2Log], object] = freeze_heap,
+    ) -> None:
         super().__init__(config)
         self.gateway = gateway
         self.grace_s = grace_s
+        self.freeze = freeze
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         # uvicorn's startup runs the app's lifespan startup, then binds (exit 3 when the
-        # bind fails). Check the gate between the two.
+        # bind fails). Check the gate, then freeze the startup heap, between the two.
         lifespan = self.lifespan
         app_startup = lifespan.startup
 
@@ -55,6 +70,8 @@ class GatewayServer(uvicorn.Server):
             await app_startup()
             if role_gate.failed and not lifespan.should_exit:
                 raise _GateFailedBeforeBind
+            if not (lifespan.should_exit or self.should_exit):
+                self.freeze(self.gateway.loop_lag.gc.gen2)
 
         lifespan.startup = app_startup_then_gate
         try:
