@@ -1469,8 +1469,9 @@ def bare_rep_record(
     i: int, arm: str, doc: dict[str, Any], raw: dict[str, list[float]] | None, page: Any
 ) -> dict[str, Any]:
     """One repetition of the bare-arm trial: its figures (`rep_figures`) and, for B, its
-    faults, its client (python, sha256), its cgroup's throttling and the guard's and
-    sampler's read of its window. Readings only."""
+    faults, its client (python, sha256), its cgroup's throttling, the guard's and
+    sampler's read of its window and drain (`checked_window`), and its start's alignment
+    record (`start`). Readings only."""
     fig = rep_figures(doc, page, rtt_figures((raw or {}).get("per_request")))
     out: dict[str, Any] = {"index": i, "arm": arm, "run_id": doc.get("run_id"), **fig}
     if arm == load.BARE_PATH:
@@ -1482,6 +1483,11 @@ def bare_rep_record(
             loop_lag_ms=doc.get("loop_lag_ms"),
             measured_tokens=doc.get("measured_tokens"),
             window_clock=doc.get("window_clock"),
+            # B's start against the planned start its vLLM TTFT window is anchored to, and
+            # the window its class (2) and (3) checks read (for the trial's plumbing checks).
+            start=doc.get("start"),
+            checked_window=doc.get("checked_window"),
+            checked_window_from=doc.get("checked_window_from"),
         )
     return out
 

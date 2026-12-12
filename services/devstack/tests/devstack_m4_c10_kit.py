@@ -463,7 +463,8 @@ BARE_WINDOW_OK = {
     "sampler": {"files": 1, "s_lines": "per-second", "first_t": 0.0, "last_t": 0.0,
                 "max_gap_s": 1.0, "next_after_end_t": 1.0},
     "guard": {"files": 1, "started_before": 0.0, "stopped_in_window": False,
-              "summaries_in_window": "per-minute", "next_summary_after_end_t": 1.0},
+              "summaries_in_window": "per-minute", "max_gap_s": "per-minute",
+              "next_summary_after_end_t": 1.0},
     "signs": {"total": 0, "guard_signs": 0, "guard_sign_kinds": [], "stall_seconds": [],
               "compiler_seconds": 0, "files": 0, "files_not_listed": 0},
     "problems": [],
@@ -705,6 +706,8 @@ class Box:
                 doc["sampler"]["s_lines"] = math.ceil(w)
             if (doc.get("guard") or {}).get("summaries_in_window") == "per-minute":
                 doc["guard"]["summaries_in_window"] = math.floor(w / 60.0)
+            if (doc.get("guard") or {}).get("max_gap_s") == "per-minute":
+                doc["guard"]["max_gap_s"] = min(w, 60.0)
             return json.dumps({"rc": 0, "window": data["window"], **doc}) + "\n"
 
         k.runner.scripts["c10-direct"] = direct

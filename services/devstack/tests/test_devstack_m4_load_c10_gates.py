@@ -127,7 +127,18 @@ FACTS = (
     "pod_changed",  # the ready pod changed: old attempt-invalid, new product
     "direct_lag",  # the direct generator's loop lagged: like-for-like, both read it raw
     "direct_failed",  # the direct path failed: invalid in both
+    # A path's error rate over 1% (1 failed of the 36 measured in every repetition): (c)'s
+    # or (a)'s error limit missed, in both (review of 2026-12-12, round 3: without these,
+    # dropping an error-limit miss with B present passed this loop).
+    "gateway_errors",
+    "direct_errors",
 )
+# `summary(fail=5)`: r0-r4 failed, r4 the one measured: 1 of 36 (2.8%) > 1%. Its ok
+# requests carry 410 tokens, so its tok/s (35 x 410 / 9 = 1594.4) stays above 0.99 x B's
+# 1600 and its TTFT and TPOT are the path's: only the error limit can miss on it (with 400
+# tokens the tok/s rule missed too and hid a dropped error-limit miss).
+ERROR_FAIL = 5
+ERROR_TOKENS = 410
 # The gateway path's TTFT p95 and the direct path's: a pass; a gateway inside the old
 # interpolated RTT term only; a (b) miss.
 TTFT_G = (300.0, 385.0, 500.0)
@@ -179,8 +190,7 @@ def facts_attempt(
         a["product_events" if current else "invalid_attempt"] = ["the ready pod changed"]
     # (c)'s RTT term: the old rule's interpolated 23.5 ms; the current one's at most it
     # (here the bucket's lower edge, 10 ms).
-    g_sum = [SUMMARY_CACHE[g_ttft]] * 3
-    d_sum = [] if facts["direct_failed"] else [SUMMARY_CACHE[TTFT_D[g_ttft]]] * 3
+    g_sum, d_sum = fact_summaries(facts, g_ttft)
     raw = judge.rtt_raw([21.0] * 5, [])
     if current:
         judge.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
@@ -192,12 +202,33 @@ def facts_attempt(
     return a
 
 
-SUMMARY_CACHE: dict[float, RunSummary] = {}
+SUMMARY_CACHE: dict[tuple[float, int], RunSummary] = {}
+
+
+def fact_summaries(
+    facts: dict[str, bool], g_ttft: float
+) -> tuple[list[RunSummary], list[RunSummary]]:
+    """The gateway path's and the direct path's 3 summaries for `facts`: the path's error
+    rate over 1% with its `_errors` fact, no direct summaries when the direct path failed."""
+    g_fail = ERROR_FAIL if facts["gateway_errors"] else 0
+    d_fail = ERROR_FAIL if facts["direct_errors"] else 0
+    g_sum = [SUMMARY_CACHE[(g_ttft, g_fail)]] * 3
+    d_sum = [] if facts["direct_failed"] else [SUMMARY_CACHE[(TTFT_D[g_ttft], d_fail)]] * 3
+    return g_sum, d_sum
+
+
+def without_error_facts(facts: dict[str, bool]) -> bool:
+    """A case with neither path over its error limit (the 1,536 combinations the c2 and B
+    loops below cover; the error limits themselves are covered by the never-looser loops)."""
+    return not (facts["gateway_errors"] or facts["direct_errors"])
 
 
 def all_cases() -> list[tuple[dict[str, bool], float, int]]:
     for t in (*TTFT_G, *TTFT_D.values()):
-        SUMMARY_CACHE.setdefault(t, summary(t / 1000))
+        SUMMARY_CACHE.setdefault((t, 0), summary(t / 1000))
+        SUMMARY_CACHE.setdefault(
+            (t, ERROR_FAIL), summary(t / 1000, fail=ERROR_FAIL, tokens=ERROR_TOKENS)
+        )
     return [
         (dict(zip(FACTS, flags, strict=True)), g, r)
         for flags in itertools.product([False, True], repeat=len(FACTS))
@@ -223,7 +254,7 @@ def case_verdicts() -> tuple[tuple[dict[str, bool], float, int, str, str], ...]:
 
 
 def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms() -> None:
-    """Every combination of raw facts (2^8 x 3 TTFTs x 2 reuse counts), judged by the
+    """Every combination of raw facts (2^10 x 3 TTFTs x 2 reuse counts, 6,144), judged by the
     frozen old rule without its Lab-row terms and the current one with B's terms always
     passing, on the same data: a current pass is an old pass; an old invalid is never a
     current pass; an old miss is a current miss unless an input the user listed as
@@ -295,11 +326,13 @@ def near_b_verdicts() -> tuple[tuple[dict[str, bool], float, int, str, str], ...
 
 
 def test_against_b_the_rule_is_the_old_one_with_a_lab_row_made_of_b() -> None:
-    """Only the Lab-row figures of (a) and (c) are replaced: every combination of raw facts,
-    judged by the frozen old rule with a Lab row made of B and by the current rule against
-    that B, obeys the never-looser relation of the test above, so every other part of (a)
-    and (c) (their RTT terms, (c)'s own 10 ms, the error limits) is never looser either;
-    and B's terms decide some cases ((a) or (c) missed with (b) passing, in both)."""
+    """Only the Lab-row figures of (a) and (c) are replaced: every combination of raw facts
+    (6,144, a path's error rate over 1% among them), judged by the frozen old rule with a
+    Lab row made of B and by the current rule against that B, obeys the never-looser
+    relation of the test above, so every other part of (a) and (c) (their RTT terms, (c)'s
+    own 10 ms, the error limits: the `gateway_errors` and `direct_errors` facts) is never
+    looser either; and B's terms decide some cases ((a) or (c) missed with (b) passing, in
+    both)."""
     pairs = set()
     for facts, g, r, old, new in near_b_verdicts():
         pairs.add((old, new))
@@ -312,7 +345,13 @@ def test_against_b_the_rule_is_the_old_one_with_a_lab_row_made_of_b() -> None:
             listed = ("client_saturated", "acceptance_cpu", "stats_missing", "direct_failed")
             assert any(facts[x] for x in listed), (facts, g, r)
     assert ("pass", "pass") in pairs and ("miss", "miss") in pairs
+    # The error facts decide: each path's error rate over 1% alone (else a pass) misses
+    # in both rules.
     clean = dict.fromkeys(FACTS, False)
+    for fact in ("gateway_errors", "direct_errors"):
+        alone = [(old, new) for f, g, r, old, new in near_b_verdicts()
+                 if f == {**clean, fact: True} and g == 300.0 and r == 2]  # fmt: skip
+        assert alone == [("miss", "miss")], (fact, alone)
     for old_r in (23.5, 10.0):  # the same RTT term of (c) on both: the same verdict and gates
         old = facts_attempt(clean, 385.0, 2, current=False, old_lab=lab_of_b(), old_r_hist=old_r)
         new = facts_attempt(clean, 385.0, 2, current=True, bare=cases.arm(ttft_s=NEAR_B_TTFT_S))
@@ -390,6 +429,8 @@ def test_b_only_adds_a_miss_an_invalid_or_a_not_run() -> None:
     variants = _b_variants()
     seen: set[tuple[str, str, str]] = set()
     for facts, g, r, _, clean in case_verdicts():
+        if not without_error_facts(facts):
+            continue
         for name, bare in variants.items():
             got = facts_attempt(facts, g, r, current=True, bare=bare)["verdict"]
             seen.add((name, clean, got))
@@ -993,6 +1034,8 @@ def test_c2_only_adds_a_miss_or_a_not_run_never_an_invalid() -> None:
     only where it already was; without c2's data a pass becomes not run and nothing else
     changes. So D3 adds no invalid trigger and loosens nothing."""
     for facts, g, r, _, with_pass in case_verdicts():
+        if not without_error_facts(facts):
+            continue
         missed = c2_facts_attempt(facts, g, r, oop_g=50.0)["verdict"]
         assert missed != "pass", (facts, g, r)
         if missed == "invalid":
@@ -1016,8 +1059,7 @@ def c2_facts_attempt(
     b: dict[str, Any] = {"reps": reps}
     if "product_events" in a:
         b["product_events"] = a["product_events"]
-    g_sum = [SUMMARY_CACHE[g]] * 3
-    d_sum = [] if facts["direct_failed"] else [SUMMARY_CACHE[TTFT_D[g]]] * 3
+    g_sum, d_sum = fact_summaries(facts, g)
     raw = judge.rtt_raw([21.0] * 5, [])
     judge.judge_attempt(b, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
                         rehearsal=False, bare=neutral_bare())  # fmt: skip

@@ -165,7 +165,11 @@ TITLES = {
     "c7": "Cold start recorded (wake, stages, ready before bootstrap_timeout_s)",
     "c8": "Gateway-to-pod RTT recorded",
     "c9": "GPU metrics recorded (nvidia-smi and the RunPod API)",
-    "c10": "Load test against the same-pod bare arm (TTFT, TPOT, tokens/s, errors)",
+    # The package's C10 row title (proposed in the package of 2026-12-12, NOT approved).
+    "c10": (
+        "Load test against the bare engine on the same pod, and against the pod itself, per"
+        " model (§9 Q3, Q10, item 28)"
+    ),
     "c11": "Gateway p50 added overhead < 10 ms against the real pod",
     "c12": "No prompt text in any log (pod and containers)",
     "c13": "Pod setup (README 1-3)",

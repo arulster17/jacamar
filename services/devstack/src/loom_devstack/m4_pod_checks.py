@@ -952,8 +952,9 @@ def bare_window_summary(
 ) -> dict[str, Any]:
     """`BARE_WINDOW_PY`'s lines read: the sampler's `s` lines in [w0, w1] (count, first,
     last, the largest gap with the window's edges) and its first line after w1; the guard
-    started before w0 and not stopped up to w1, its `summary` lines in the window and its
-    first one after w1; the signs in (w0, w1] (`compiles_after`): the guard's `sign`
+    started before w0 and not stopped up to w1, its `summary` lines in the window (count,
+    the largest gap between them with the window's edges) and its first one after w1; the
+    signs in (w0, w1] (`compiles_after`): the guard's `sign`
     lines, the sampler's stall seconds and compiler processes, the files written; and the
     engine cgroup's `nr_throttled` over the window (`engine_throttling`)."""
     guard: list[str] = []
@@ -982,6 +983,8 @@ def bare_window_summary(
     stops = [t for d in g_docs if d.get("kind") == "stop" and (t := _t(d)) is not None]
     stopped = began is not None and any(began <= t <= w1 for t in stops)
     summaries = [t for d in g_docs if d.get("kind") == "summary" and (t := _t(d)) is not None]
+    s_edges = [w0, *sorted(t for t in summaries if w0 <= t <= w1), w1]
+    g_gaps = [b - a for a, b in itertools.pairwise(s_edges)]
     c = compiles_after(w0, g_docs, s_docs, "", until=w1)
     if not files["G"]:
         problems.append("no compile guard file on the pod")
@@ -1003,6 +1006,7 @@ def bare_window_summary(
             "started_before": began,
             "stopped_in_window": stopped,
             "summaries_in_window": sum(1 for t in summaries if w0 <= t <= w1),
+            "max_gap_s": round(max(g_gaps), 3) if g_gaps else None,
             "next_summary_after_end_t": min((t for t in summaries if t > w1), default=None),
         },
         "signs": {
@@ -1017,6 +1021,18 @@ def bare_window_summary(
         "engine_cgroup": engine_throttling(s_docs, w0, w1),
         "problems": problems,
     }
+
+
+def window_lines(stdout: str) -> dict[str, list[str]]:
+    """The cut-down guard (`G`) and sampler (`S`) lines a window read printed, as the
+    checks read them (each a JSON object cut to the fields the checks use), for C10's
+    records file (`m4_items_load.bare_window_read`)."""
+    out: dict[str, list[str]] = {"G": [], "S": []}
+    for line in stdout.splitlines():
+        head, _, rest = line.partition(" ")
+        if head in out:
+            out[head].append(rest)
+    return out
 
 
 def _loads(text: str) -> dict[str, Any] | None:
@@ -1045,6 +1061,7 @@ def bare_window(
     stdout = str(r["stdout"])
     cut = len(stdout) > max_stdout
     out.update(bare_window_summary(stdout[:max_stdout], w0, w1, podlogs.compiles_after))
+    out["lines"] = window_lines(stdout[:max_stdout])
     out["cut"] = cut
     if cut:
         out["problems"] = [

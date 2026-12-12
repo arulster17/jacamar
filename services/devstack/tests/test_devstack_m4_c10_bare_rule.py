@@ -210,7 +210,7 @@ def test_b_s_test_client_makes_a_would_be_pass_invalid_and_never_a_miss_anything
 
 
 WIDE = cases.window_read(window=[0.0, 120.0], sampler={"s_lines": 120},
-                         guard={"summaries_in_window": 2})  # fmt: skip
+                         guard={"summaries_in_window": 2, "max_gap_s": 60.0})  # fmt: skip
 FEW_SUMMARIES = {**WIDE, "guard": {**WIDE["guard"], "summaries_in_window": 1}}
 CLASS_2 = {
     "nr_throttled rose": {"docs": {1: {"cgroup": {"nr_throttled_rise": 1}}}},
@@ -247,6 +247,13 @@ CLASS_2 = {
         "docs": {0: {"guard_sampler": cases.window_read(guard={"stopped_in_window": True})}}
     },
     "too few guard summaries": {"docs": {0: {"guard_sampler": FEW_SUMMARIES}}},
+    # Enough summaries, but a hole longer than 120 s between them: its own signs could hide.
+    "a hole in the guard's summaries": {
+        "docs": {0: {"guard_sampler": cases.window_read(guard={"max_gap_s": 120.001})}}
+    },
+    "the guard's longest gap not read": {
+        "docs": {0: {"guard_sampler": cases.window_read(guard={"max_gap_s": None})}}
+    },
     # The paired direct repetitions' chunk gap is 40 ms (`path_rep`).
     "chunk gap above the direct one's + 50 ms": {"docs": {1: {"longest_chunk_gap_ms": 90.001}}},
     "no chunk gap for the paired direct one": {"direct": {"longest_chunk_gap_ms": None}},
@@ -317,6 +324,21 @@ def test_the_sampler_covers_the_window_only_without_a_hole_over_2_s() -> None:
     assert any("longest gap" in r for r in over["gates"]["bare"]["not_measured"])
 
 
+def test_the_guard_covers_the_window_only_without_a_hole_over_120_s() -> None:
+    """The guard's longest gap between summary lines, the window's edges included: 120 s
+    (twice its 60 s period) covers it, 120.001 s does not, even with enough summaries."""
+    assert judge.BARE_GUARD_MAX_GAP_S == 2 * judge.BARE_GUARD_SUMMARY_EVERY_S == 120.0
+
+    def read(gap: float) -> dict[str, Any]:
+        return {**WIDE, "guard": {**WIDE["guard"], "max_gap_s": gap}}
+
+    on = judged(bare=cases.arm(docs={0: {"guard_sampler": read(120.0)}}))
+    assert on["verdict"] == "pass", on["gates"]["bare"]
+    over = judged(bare=cases.arm(docs={0: {"guard_sampler": read(120.001)}}))
+    assert over["verdict"] == judge.NOT_RUN
+    assert any("compile guard's longest gap" in r for r in over["gates"]["bare"]["not_measured"])
+
+
 def test_the_vllm_gap_the_chunk_gap_and_the_loop_lag_limits_hold_on_their_bound() -> None:
     doc = {"engine": {"ttft": {"mean_ms": 185.0}}, "loop_lag_ms": {"p99": 3.0},
            "longest_chunk_gap_ms": 90.0}  # fmt: skip
@@ -332,7 +354,7 @@ def test_the_same_load_check_compares_each_measured_id_exactly() -> None:
     same = judge.same_load(b, d)
     zero = dict.fromkeys(judge.SAME_LOAD_FIELDS, 0)
     assert same == {"readable": True, "compared": 36, "differ": 0, "by_field": zero,
-                    "examples": [], "tokens_not_compared": 0}  # fmt: skip
+                    "examples": []}  # fmt: skip
     _, off = cases.rep_summary_and_table(
         ttft_s=0.290, row_edits=(("r12", "scheduled_ms", 3000.001),)
     )
@@ -342,23 +364,27 @@ def test_the_same_load_check_compares_each_measured_id_exactly() -> None:
     assert judge.same_load(None, d)["readable"] is False
 
 
-def test_a_direct_request_the_error_limit_allows_is_not_a_bare_arm_reason() -> None:
+def test_a_direct_request_that_failed_still_has_its_tokens_compared() -> None:
     """One measured direct request failed (502, 1 of 108: under the unchanged 1% error
-    limit) while B answered it: its token counts are not compared (the direct path has
-    none to compare; review of 2026-12-12), its scheduled time still is, and the attempt
-    passes as it would without B's same-load check. A B row whose scheduled time differs
-    on such an id still makes (a) and (c) not measured."""
+    limit) while B answered it: its prompt and completion tokens are compared too, as the
+    package words the identity (every measured request id; P1), so they differ from B's
+    and (a) and (c) are not measured (C10 NOT RUN, never a pass): a pass of them needs
+    every paired direct request answered as B's was. The build's earlier reading (token
+    counts only where both rows are ok) is gone."""
     _, d_failed = cases.rep_summary_and_table(ttft_s=0.295, fail=5)  # r4 failed on the direct path
     _, b = cases.rep_summary_and_table(ttft_s=0.290)
     got = judge.same_load(b, d_failed)
-    assert got["differ"] == 0 and got["tokens_not_compared"] == 1 and got["compared"] == 36
-    b_off = cases.rep_summary_and_table(ttft_s=0.290, row_edits=(("r4", "scheduled_ms", 1.5),))[1]
-    assert judge.same_load(b_off, d_failed)["by_field"]["scheduled_ms"] == 1
+    assert got["compared"] == 36 and got["differ"] == 1 and got["examples"] == ["r4"]
+    assert got["by_field"]["completion_tokens"] == 1 and "tokens_not_compared" not in got
     # In the verdict: D's repetition 0 with r4 failed (its error rate 1 of 108 < 1%).
     one_failed = cases.arm(direct_results={0: {"fail": 5}})
     reps = [path_rep(p, n) for n in range(3) for p in ("direct", "gateway")]
     a = judged(bare=one_failed, reps=reps)
-    assert a["verdict"] == "pass", (a["invalid_reasons"], judge.not_run_reasons(a))
+    assert a["verdict"] == judge.NOT_RUN, (a["invalid_reasons"], judge.not_run_reasons(a))
+    assert a["rules"]["a"] == a["rules"]["c"] == judge.BARE_NOT_MEASURED
+    assert any("differ from the paired direct rows" in w
+               for w in a["gates"]["bare"]["not_measured"])  # fmt: skip
+    assert judged(500.0, 295.0, bare=one_failed, reps=reps)["verdict"] == "miss"
 
 
 def test_a_missing_b_figure_with_b_complete_is_never_a_pass() -> None:
@@ -402,6 +428,29 @@ def test_a_stall_or_compile_sign_in_b_s_window_is_a_product_event(signs: dict[st
         a = judged(bare=cases.arm(docs=docs))
         assert a["verdict"] == "miss"
         assert any("a stall or compile sign in B's window" in p for p in a["product"])
+
+
+@pytest.mark.parametrize(
+    "signs",
+    [
+        {"total": 1, "stall_seconds": [104.0]},
+        {"total": 1, "guard_signs": 1, "guard_sign_kinds": ["autotune"]},
+    ],
+)
+def test_a_sign_in_a_b_window_without_a_result_is_still_a_product_event(
+    signs: dict[str, Any],
+) -> None:
+    """P3 (i): the signs are read in every B window, whether or not that repetition
+    printed a result (the window then from the driver's planned start), and a sign there
+    is a product event, judged before any invalid-input reason: a miss, never the invalid
+    attempt (with a re-run that could pass) that B's lost result alone gives."""
+    lost = {"faults": ["no bare result: no result block"]}
+    gs = cases.window_read(signs=signs, window_from="planned")
+    a = judged(bare=cases.arm(no_result=[1], docs={1: {**lost, "guard_sampler": gs}}))
+    assert a["verdict"] == "miss", (a["invalid_reasons"], a["product"])
+    assert any("rep 1 (bare): a stall or compile sign in B's window" in p for p in a["product"])
+    quiet = judged(bare=cases.arm(no_result=[1], docs={1: lost}))
+    assert quiet["verdict"] == "invalid" and quiet["product"] == []
 
 
 def test_a_gateway_or_direct_repetition_without_a_planned_b_one_is_never_a_pass() -> None:
@@ -451,11 +500,21 @@ def test_a_complete_b_repetition_is_its_summary_and_an_incomplete_one_favours_th
     # r5..r39 ok (TTFT 295..329 ms), and one slowest: rank 33.25 of 36 values.
     assert one["ttft_p95_ms"] == pytest.approx(290.0 + 5 + 33.25 + 0.001, abs=1e-6)
     assert one["output_tok_s"] == pytest.approx(35 * 400 / cases.WINDOW_S)
+    # A short request (ok, 200 of its 400 tokens) is answered: never counted as never
+    # answered (P3 (ii)); with none lost, the summary's own figures, which count it.
     s2, t2 = cases.rep_summary_and_table(ttft_s=0.290, short=["r12"])
     short = judge.bare_rep_bound(s2, t2, planned)
-    assert short["incomplete"] == 1
-    assert short["output_tok_s"] == pytest.approx(35 * 400 / cases.WINDOW_S)  # no tokens for it
-    assert short["output_tok_s"] < s2.throughput.output_tok_s
+    assert (short["incomplete"], short["short"], short["complete"]) == (0, 1, 35)
+    assert (short["ttft_p95_ms"], short["tpot_p95_ms"], short["output_tok_s"]) == (
+        s2.ttft_ms.p95, s2.tpot_ms.p95, s2.throughput.output_tok_s,
+    )  # fmt: skip
+    assert short["output_tok_s"] == pytest.approx((35 * 400 + 200) / cases.WINDOW_S)
+    # A short one beside a failed one: its measured TTFT and its 200 tokens count.
+    s3, t3 = cases.rep_summary_and_table(ttft_s=0.290, spread_s=0.001, fail=5, short=["r12"])
+    both = judge.bare_rep_bound(s3, t3, planned)
+    assert (both["incomplete"], both["short"], both["complete"]) == (1, 1, 34)
+    assert both["output_tok_s"] == pytest.approx((34 * 400 + 200) / cases.WINDOW_S)
+    assert both["ttft_p95_ms"] == pytest.approx(290.0 + 5 + 33.25 + 0.001, abs=1e-6)
     gone = judge.bare_rep_bound(None, None, planned)
     assert gone["ttft_p95_ms"] is None and gone["output_tok_s"] == 0.0
 
@@ -506,6 +565,23 @@ def test_a_b_repetition_without_a_result_bounds_nothing() -> None:
     assert a["gates"]["a"]["output_tok_s"]["bound"] is None
     assert a["rules"]["a"] == "invalid"
     assert judged(300.0, 295.0, bare=b)["verdict"] == "invalid"
+
+
+def test_short_b_requests_never_open_the_bound_so_a_miss_on_b_s_figures_stands() -> None:
+    """P3 (ii): two short requests in every B repetition (ok, half their tokens). Counted as
+    never answered they would open B's TTFT bound (2 of 36 reach the p95) and turn the
+    miss below into NOT RUN; counted with their measured times, as the package's "each
+    failed or missing B request" says, the miss on B's figures stands. With no miss, the
+    short requests are B's class (2) reason on their own: NOT RUN."""
+    b = cases.arm(results={r: {"short": ["r12", "r20"]} for r in range(3)}, want=400)
+    a = judged(d_ms=321.5, bare=b)  # D 321.5 > B 290 + 10 + R_raw 21
+    assert a["gates"]["bare"]["source"] == "measured"
+    assert a["verdict"] == "miss" and a["rules"]["a"] == "miss"
+    assert "(a) direct TTFT p95 321.5 > 321.000" in a["misses"]
+    on = judged(bare=b)
+    assert on["verdict"] == judge.NOT_RUN
+    assert any("2 of 36 measured requests short of their tokens" in w
+               for w in on["gates"]["bare"]["not_measured"])  # fmt: skip
 
 
 # ---------------------------------------------------------------------------- verdict order

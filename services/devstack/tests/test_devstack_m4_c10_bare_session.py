@@ -251,6 +251,9 @@ def test_the_window_summary_reads_coverage_and_signs() -> None:
     g = out["guard"]
     assert g["started_before"] == 900.0 and g["stopped_in_window"] is False
     assert g["summaries_in_window"] == 1 and g["next_summary_after_end_t"] == 1050.0
+    # The guard's longest gap between summaries in the window, its edges included:
+    # [1000, 1004, 1008] gives 4 s (`m4_c10_judge.BARE_GUARD_MAX_GAP_S` judges it).
+    assert g["max_gap_s"] == 4.0
     signs = out["signs"]
     assert signs["guard_signs"] == 1 and signs["guard_sign_kinds"] == ["file"]
     assert signs["stall_seconds"] == [1005.0] and signs["total"] == 2
@@ -295,6 +298,7 @@ def test_the_engine_cgroups_throttling_brackets_the_window() -> None:
 def test_a_window_without_records_says_so() -> None:
     out = checks.bare_window_summary("G-files 0\nS-files 0\n", W0, W1, podlogs.compiles_after)
     assert out["sampler"]["s_lines"] == 0 and out["sampler"]["max_gap_s"] == W1 - W0
+    assert out["guard"]["max_gap_s"] == W1 - W0  # no summary in it: the whole window
     assert out["guard"]["started_before"] is None
     assert out["problems"] == ["no compile guard file on the pod", "no pod sampler file on the pod"]
     stopped = "\n".join([g_line("start", 900.0), g_line("stop", 1002.0), "G-files 1", "S-files 1"])
@@ -426,6 +430,11 @@ def test_a_cut_window_read_is_a_problem_never_read_as_whole(
     ok = checks.bare_window(data, max_stdout=len(whole))
     assert ok["cut"] is False and not any("cut" in p for p in ok["problems"])
     assert ok["sampler"]["s_lines"] == 9
+    # The cut-down lines as read, for C10's records file (`m4_items_load.bare_window_read`).
+    assert ok["lines"] == {
+        "G": [g_line("start", 900.0)[2:]],
+        "S": [s_line(1000.0 + i)[2:] for i in range(9)],
+    }
     cut = checks.bare_window(data, max_stdout=len(whole) - 1)
     assert cut["cut"] is True and any("was cut" in p for p in cut["problems"])
     assert asked == [len(whole) + 1, len(whole)]

@@ -237,6 +237,12 @@ GATEWAY_START_LATE_MAX_S = 0.5
 DIRECT_EXEC_SLACK_S = 90.0  # the exec's timeout past start lead + duration + drain
 STOP_JOIN_S = 15.0  # after stopping a repetition's generator, wait this long for its exec
 C10_REP_OVERHEAD_S = 30.0  # per repetition, snapshots and setup (§6)
+# The C10 step's time for every arm's preflight (§6; the 30 s in `m4_acceptance.STEPS`'
+# c10 step beside `attempt_planned_s`). A re-run's budget check asks for the step's whole
+# length, the attempt plus these 30 s (8B 3255 s, 70B 2850 s, the package's re-run row),
+# though the preflights run once: no money check below the package's row (review of
+# 2026-12-12; the stricter of the two readings, proposed in the package, NOT approved).
+C10_PREFLIGHTS_S = 30.0
 # C10's same-pod bare arm B (`m4_c10_bare`, the owner's decision of 2026-12-12T18:42Z; its
 # allowances and validity numbers, proposed and not approved, are `m4_c10_judge`'s only).
 # Its client runs on the pod over the manager's SSH (`m4_pod_checks pod-bare`), from the
@@ -2241,7 +2247,9 @@ def cgroup_record(stat: Any) -> dict[str, Any]:
 def bare_window(ctx: SessionCtx, row: PodRow, w0: float, w1: float) -> dict[str, Any]:
     """The compile guard's and the pod sampler's lines around B's window (the pod's clock,
     `m4_pod_checks bare-window`): whether each covers it, and the compile and stall signs
-    in it. Never raises but a stop: a failed read is `{"read": false, "error": ...}`."""
+    in it. Never raises but a stop: a failed read is `{"read": false, "error": ...}`. The
+    cut-down lines the read returns (`lines`) are not kept in the read: `bare_window_read`
+    puts them in the records file."""
     data = {**items_pod.target(row), "window": [w0, w1], "timeout_s": BARE_WINDOW_TIMEOUT_S}
     try:
         doc = items_pod.probe(ctx, "bare-window", data, timeout=BARE_WINDOW_TIMEOUT_S + 60)
@@ -2253,6 +2261,59 @@ def bare_window(ctx: SessionCtx, row: PodRow, w0: float, w1: float) -> dict[str,
         rc = doc.get("rc") if isinstance(doc, dict) else None
         return {"read": False, "error": f"ssh exit {rc}"}
     return {"read": True, **{k: v for k, v in doc.items() if k != "rc"}}
+
+
+def bare_check_window(
+    rp: RepPlan, pod_start: float, theta: float, call_end_box: float, t0_unix: Any
+) -> tuple[float, float, str]:
+    """B's window for its class (2) and (3) checks, on the pod's clock (P3 (i) and (iii),
+    proposed in the package, NOT approved): from B's warm-up's end to its drain's end
+    (t0 + warm-up, t0 + duration + the drain timeout), since B's measured requests keep
+    streaming into the drain and are aborted at its end; with no start time from B (no
+    result, or none in it), from the driver's own planned start (`pod_start`, on the
+    pod's clock) to the later of the planned drain's end and the end of the driver's call
+    (`call_end_box` on the box's clock, moved to the pod's by `theta`), so the signs are
+    read whether or not B printed anything. Returns (start, end, "t0" or "planned")."""
+    if isinstance(t0_unix, int | float) and not isinstance(t0_unix, bool):
+        t0 = float(t0_unix)
+        return t0 + rp.warmup_s, t0 + rp.duration_s + rp.drain_timeout_s, "t0"
+    end = max(pod_start + rp.planned_s, call_end_box + theta)
+    return pod_start, end, "planned"
+
+
+def bare_window_read(
+    ctx: SessionCtx,
+    row: PodRow,
+    rp: RepPlan,
+    run_id: str,
+    window: tuple[float, float, str],
+    theta: float,
+) -> dict[str, Any]:
+    """`bare_window` over B's check window (`bare_check_window`), made only once the pod's
+    clock is `m4_c10_judge.BARE_WINDOW_READ_AFTER_S` past its end (the sampler's first
+    line at or after it must exist: the throttling bracket's end, the cover's last edge;
+    `ctx.sleep` until then). The read's cut-down guard and sampler lines go to the records
+    file (`c10_bare_lines`), not into the report."""
+    w0, w1, source = window
+    left = w1 + judge.BARE_WINDOW_READ_AFTER_S - (ctx.clock.now().timestamp() + theta)
+    if left > 0:
+        ctx.sleep(left)
+    gs = bare_window(ctx, row, w0, w1)
+    lines = gs.pop("lines", None)
+    gs["window_from"] = source
+    ctx.shared.setdefault("c10_bare_lines", []).append(
+        {
+            "attempt": ctx.shared.get("c10_attempt_no", 0),
+            "rep": rp.rep,
+            "run_id": run_id,
+            "clock": "pod",
+            "window": [w0, w1],
+            "window_from": source,
+            "read": gs.get("read"),
+            "lines": lines,
+        }
+    )
+    return gs
 
 
 def bare_pod_clock(ctx: SessionCtx, row: PodRow) -> dict[str, Any]:
@@ -2328,16 +2389,26 @@ def bare_rep(
     `nr_throttled` (as the pod sampler reads it) at its window's start and end (`cgroup`;
     the client's own cgroup read, `client_cgroup`, is information only);
     vLLM's TTFT mean over its window (the engine's page at the window's edges); the guard's
-    and the sampler's lines in its window and whether they cover it; its request ids (the
-    records file). A lost SSH session, a cut output, a missing figure: B's test-client
-    faults (`faults`), recorded as they are (no replica ready: `m4_c10_judge.BARE_NO_REPLICA`,
-    a product event). The verdict classifies them (`m4_c10_judge.bare_validity`)."""
+    and the sampler's read over its window and drain (`bare_check_window`; read for every
+    repetition the driver started, a result or not) and whether they cover it, their
+    cut-down lines in the records file; its request ids (the records file). A lost SSH
+    session, a cut output, a missing figure: B's test-client faults (`faults`), recorded as
+    they are (no replica ready, or none in serving_pods: `m4_c10_judge.BARE_NO_REPLICA`, a
+    product event). The verdict classifies them (`m4_c10_judge.bare_validity`)."""
     doc: dict[str, Any] = {"rep": rp.rep, "seed": rp.seed, "path": BARE_PATH, "faults": []}
     if rep is None:
         doc["faults"].append(judge.BARE_NO_REPLICA)  # the pod missing: a product event
         return None, doc
     try:
         row = ctx.ready_pod()
+    except AcceptanceError as e:
+        # No ready replica by now, or none of it in serving_pods: the pod missing, a product
+        # event (the stricter of the two readings, proposed in the package, NOT approved;
+        # only a pod without an SSH endpoint is B's test client, below).
+        doc["faults"].append(judge.BARE_NO_REPLICA)
+        doc["no_replica"] = redact(str(e))[:300]
+        return None, doc
+    try:
         items_pod.target(row)
     except AcceptanceError as e:
         doc["faults"].append(f"the bare arm cannot reach the pod: {e}"[:300])
@@ -2374,6 +2445,7 @@ def bare_rep(
         halt=lambda: stop_bare(ctx, run_id, row),
         observe_from_unix=start_at.timestamp(),
     )
+    call_end = ctx.clock.now().timestamp()
     keep_engine_pages(ctx, BARE_PATH, rp, obs)
     if status == "ok" and not _bare_session_ended(payload):
         # The session ended without its end line (lost from the box's side, say): the pod's
@@ -2384,6 +2456,29 @@ def bare_rep(
     result, faults = read_bare(status, payload, run_id)
     doc["faults"] += faults
     doc["notes"] = list(obs.errors)
+    # The guard's and sampler's lines over B's window and drain, read for every B
+    # repetition the driver started, whether or not it printed a result or a start time
+    # (P3 (i), (iii)): a stall or compile sign there is a product event, judged before any
+    # invalid-input reason (`m4_c10_judge.bare_validity`).
+    check = bare_check_window(
+        rp, pod_start, theta, call_end, None if result is None else result.get("t0_unix")
+    )
+    doc["checked_window"] = [
+        dt.datetime.fromtimestamp(check[0], dt.UTC).isoformat(),
+        dt.datetime.fromtimestamp(check[1], dt.UTC).isoformat(),
+    ]
+    doc["checked_window_from"] = check[2]
+    doc["guard_sampler"] = bare_window_read(ctx, row, rp, run_id, check, theta)
+    # B's throttling input (the package of 2026-12-12): the engine cgroup's `cpu.stat`
+    # `nr_throttled` as the pod sampler reads it, over B's window and drain
+    # (`m4_pod_checks.engine_throttling`); not read: None, never 0.
+    gs = doc["guard_sampler"]
+    engine_cg = gs.get("engine_cgroup") if gs.get("read") is True else None
+    doc["cgroup"] = (
+        dict(engine_cg)
+        if isinstance(engine_cg, dict)
+        else {"nr_throttled_rise": None, "why": "the pod sampler's lines were not read"}
+    )
     if result is None:
         return None, doc
     missing = [k for k in BARE_REQUIRED if not isinstance(result.get(k), BARE_REQUIRED[k])]
@@ -2455,21 +2550,6 @@ def bare_rep(
         measured_tokens=_short_of_tokens(table, rp),
         salted=True,
         **_client_record(result, cpu),
-    )
-    doc["guard_sampler"] = (
-        bare_window(ctx, row, window[0], window[1])
-        if window is not None
-        else {"read": False, "error": "no window: the bare client printed no t0_unix"}
-    )
-    # B's throttling input (the package of 2026-12-12): the engine cgroup's `cpu.stat`
-    # `nr_throttled` as the pod sampler reads it, over B's window
-    # (`m4_pod_checks.engine_throttling`); not read: None, never 0.
-    gs = doc["guard_sampler"]
-    engine_cg = gs.get("engine_cgroup") if gs.get("read") is True else None
-    doc["cgroup"] = (
-        dict(engine_cg)
-        if isinstance(engine_cg, dict)
-        else {"nr_throttled_rise": None, "why": "the pod sampler's lines were not read"}
     )
     if window is not None:
         ctx.shared.setdefault("c10_bare_windows", []).append((doc["window"][0], doc["window"][1]))
@@ -3125,25 +3205,24 @@ def bare_inputs(
     """What the verdict reads of B (`m4_c10_judge.BareArm`): its repetition records and
     summaries by repetition, B's and the paired direct repetitions' per-request tables
     (the records' tables, by run id), each plan's measured requests and B's preflight
-    faults by cause (`bare_preflight`): its test-client causes on the first attempt only
-    (the one that follows it; on every attempt, an attempt made invalid by them could
-    never be re-run to a pass), its other causes on every attempt (they say the engine
-    answered B's preflight wrongly, which a re-run of the load does not undo; a re-run
-    attempt without them could pass on a B whose preflight failed: review of
-    2026-12-12)."""
+    faults by cause (`bare_preflight`), each on every attempt of the item: its other
+    causes (they say the engine answered B's preflight wrongly, which a re-run of the load
+    does not undo; review of 2026-12-12) and its test-client causes too. Proposed in the
+    package, NOT approved: of the two readings of which attempt carries B's one preflight
+    (the attempt that follows it only, or every attempt), the stricter, every attempt
+    (P2), so a re-run never runs without the checks only the preflight makes (that the
+    engine honoured `cache_salt`, say). Its cost: an attempt made invalid by a B
+    preflight's test-client cause can never be re-run to a pass, so C10 is then "not
+    measured", a failure, after its one re-run (which still runs: `c10_outcome`)."""
     tables = tables_by_run(ctx)
     pre = ctx.shared.get("c10_bare_preflight")
     recorded = pre.get("faults") if isinstance(pre, dict) else None
-    first = ctx.shared.get("c10_attempt_no") == 0
     pre_faults: dict[str, Any]
     if not isinstance(recorded, dict):  # never a pass on a preflight not run
-        no_record = ["B's preflight: no record of it"]
-        pre_faults = (
-            {"client": no_record, "other": []} if first else {"client": [], "other": no_record}
-        )
+        pre_faults = {"client": ["B's preflight: no record of it"], "other": []}
     else:
         pre_faults = {
-            "client": list(recorded.get("client") or []) if first else [],
+            "client": list(recorded.get("client") or []),
             "other": list(recorded.get("other") or []),
         }
     directs = {d.get("rep"): d for d in attempt["reps"] if d.get("path") == "direct"}
@@ -3340,6 +3419,11 @@ def write_records(ctx: SessionCtx, timeline: StatsTimeline) -> dict[str, Any]:
             else "no bare repetition ran"
         ),
         "repetitions": reps,
+        # Each bare repetition's compile guard's and pod sampler's lines over its check
+        # window (`bare_window_read`), as the checks read them: each line cut to the fields
+        # the checks use (`m4_pod_checks.BARE_WINDOW_PY`; the whole files stay in the
+        # pod-log archive), on the pod's clock.
+        "bare_window_lines": list(ctx.shared.get("c10_bare_lines") or []),
         "stats_timeline": timeline.to_json(),
     }
     data = gzip.compress(json.dumps(doc, default=str).encode(), mtime=0)
@@ -3384,6 +3468,7 @@ def c10(ctx: SessionCtx, res: ItemResult) -> None:
     ctx.shared["c10_requests"] = []
     ctx.shared["c10_attempt_no"] = -1
     ctx.shared["c10_bare_preflight"] = None
+    ctx.shared["c10_bare_lines"] = []
     stop = threading.Event()
     period = DEPS.timeline_period_s
     sampler = None
@@ -3491,7 +3576,7 @@ def _c10_measure(
     # §9 Q11: a miss is a fail; only an invalid attempt is re-run (INVALID_RERUNS, once),
     # and the verdict is the first valid attempt's (MISS_RERUNS = 0: never best of two).
     reason = "first"
-    planned = attempt_planned_s(plans, bare=bare)
+    planned = attempt_planned_s(plans, bare=bare) + C10_PREFLIGHTS_S
     while True:
         if attempts:
             ctx.require_budget("c10 re-run", planned)

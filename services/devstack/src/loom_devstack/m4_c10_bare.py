@@ -66,11 +66,14 @@ id> <gzip bytes> <sha256 of the gzip bytes>`, the gzip of the JSON result in bas
 `LOOM-C10-BARE-END <run id>`; or one `LOOM-C10-BARE-REFUSED <reason>` line. A repetition
 (`c10-bare`) holds all of it, the READY line included, until its window and drain end (or
 its stop), so nothing crosses the SSH session while it measures (the package of
-2026-12-12). A stopped run's result is `{"stopped": true, "why": ...}`. Never a prompt,
-never the salt; a failure prints only its exception's type.
+2026-12-12). A stopped run's result is `{"stopped": true, "why": ...}`. The client never
+prints a prompt or the salt itself, but a request's error keeps up to `MAX_ERROR_CHARS` of
+the engine's own error text, which may echo request fields; a failure of the client
+prints only its exception's type.
 
 The per-repetition result also holds `longest_chunk_gap_ms` (`longest_chunk_gap_ms`, as
-`m4_c10_direct` reports it for the gateway and direct repetitions).
+`m4_c10_direct` reports it for the gateway and direct repetitions, but over B's window and
+drain, `chunk_gap_window`).
 
 Changes after the trial pod (the package of 2026-12-12, proposed, not approved): this module
 and the judge's B parts change only to fix a fault the trial's plumbing checks found, each
@@ -1232,6 +1235,16 @@ async def open_loop(d: dict[str, Any], client: Client) -> dict[str, Any]:
     return {"records": records, "saturated": saturated, "meta": meta}
 
 
+def chunk_gap_window(warmup: float, duration: float, drain: float) -> tuple[float, float]:
+    """The span (s from t0) of B's longest all-stream chunk gap: from the end of its warm-up
+    to the end of its drain, where its measured requests are aborted (proposed in the
+    package of 2026-12-12, NOT approved: the review of 2026-12-12, round 3, found a pause
+    in the drain unseen). The paired direct repetition's figure stays over its measured
+    window, (warm-up, duration) (`m4_c10_direct`): the stricter reading, since a longer
+    direct span could only raise the direct figure B's is compared with."""
+    return (warmup, duration + drain)
+
+
 def outcome(
     d: dict[str, Any], ran: dict[str, Any], cpu: list[tuple[float, float]]
 ) -> dict[str, Any]:
@@ -1239,6 +1252,7 @@ def outcome(
     records: list[Record] = ran["records"]
     meta = ran["meta"]
     duration, warmup = float(d["duration_s"]), float(d["warmup_s"])
+    drain = float(d["drain_timeout_s"])
     summary = summarize(records, window_s=duration - warmup, gpus=int(d["gpus"]))
     measured = [r for r in records if not r.warmup]
     lags = [r.queue_delay_s * 1000 for r in measured if r.queue_delay_s is not None]
@@ -1263,8 +1277,11 @@ def outcome(
         "cpu_pct": [round(p, 1) for t, p in cpu if warmup <= t < duration],
         "cpu_t": [round(t, 3) for t, p in cpu if warmup <= t < duration],
         "cached_prompt_fraction": summary["cached_prompt_fraction"],
+        # Over the measured window and the drain (`chunk_gap_window`): B's measured
+        # requests keep streaming into the drain, so a pause there is seen.
         "longest_chunk_gap_ms": longest_chunk_gap_ms(
-            [(r.first_token_at_s, r.itl_s, r.finished_at_s) for r in measured], (warmup, duration)
+            [(r.first_token_at_s, r.itl_s, r.finished_at_s) for r in measured],
+            chunk_gap_window(warmup, duration, drain),
         ),
         "errors": _errors(measured),
         "path": PATH,

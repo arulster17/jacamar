@@ -538,6 +538,32 @@ def test_the_longest_all_stream_chunk_gap(gap: Any) -> None:
     assert gap([(-1.0, [3.0], 2.0)], (0.0, 1.0)) == pytest.approx(1000.0)
 
 
+def test_b_s_chunk_gap_runs_over_its_window_and_its_drain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P3 (iii): B's measured requests keep streaming into the drain, so B's longest
+    all-stream chunk gap is taken from the end of its warm-up to the end of its drain (a
+    pause there is seen), not only over its measured window; the direct client's call is
+    unchanged (its figure stays over its measured window)."""
+    assert bare.chunk_gap_window(2.0, 10.0, 3.0) == (2.0, 13.0)
+    # A stream that waits 1.5 s in the drain (10.5 to 12.0): seen only with the drain.
+    paused = [(8.0, [0.1] * 25, 12.0), (9.0, [0.05] * 10, 9.5)]
+    assert bare.longest_chunk_gap_ms(paused, (2.0, 10.0)) < 600.0
+    assert bare.longest_chunk_gap_ms(paused, bare.chunk_gap_window(2.0, 10.0, 3.0)) == (
+        pytest.approx(1500.0)
+    )
+    seen: list[tuple[float, float]] = []
+    real = bare.longest_chunk_gap_ms
+
+    def spy(streams: Any, window: tuple[float, float]) -> float | None:
+        seen.append(window)
+        return real(streams, window)
+
+    monkeypatch.setattr(bare, "longest_chunk_gap_ms", spy)
+    with Engine(scripted) as eng:
+        d = rep_data(eng.port)
+        bare.run_mode("c10-bare", d, sha256="abc")
+    assert seen == [(d["warmup_s"], d["duration_s"] + d["drain_timeout_s"])]
+
+
 def test_both_clients_chunk_gap_functions_are_the_same() -> None:
     """`m4_c10_bare` cannot import `m4_c10_direct` (nor the other way round): the copies
     give the same figure on the same streams."""

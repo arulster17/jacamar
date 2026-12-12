@@ -18,6 +18,7 @@ import gzip
 import itertools
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,7 @@ from loom_devstack import m4_c10_judge as judge
 from loom_devstack import m4_items_load as load
 from loom_devstack import m4_pod_checks as checks
 from loom_devstack import m4_requests
-from loom_devstack.acceptance import ItemResult
+from loom_devstack.acceptance import AcceptanceError, ItemResult
 from loom_devstack.m4_session import SessionStop
 
 SRC = Path(load.__file__).parent
@@ -158,10 +159,16 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
     assert b0["longest_chunk_gap_ms"] == 40.0
     assert b0["measured_tokens"] == {"not_ok": 0, "short": 0}
     assert b0["guard_sampler"]["read"] is True and b0["guard_sampler"]["signs"]["total"] == 0
-    # The guard's and sampler's read is of B's own window, on the pod's clock.
+    # The guard's and sampler's read is of B's own window and its drain, on the pod's clock
+    # (P3 (iii): from t0 + warm-up 2 s to t0 + duration 10 s + drain 2 s).
     w = box.bare_windows[0]["window"]
     t0 = next(r["t0_unix"] for r in ctx.shared["c10_requests"] if r["run_id"] == b0["run_id"])
-    assert w == [t0 + 2.0, t0 + 10.0]
+    assert w == [t0 + 2.0, t0 + 12.0]
+    assert b0["checked_window_from"] == "t0" and b0["guard_sampler"]["window_from"] == "t0"
+    assert b0["window"] == [
+        dt.datetime.fromtimestamp(t0 + 2.0, dt.UTC).isoformat(),
+        dt.datetime.fromtimestamp(t0 + 10.0, dt.UTC).isoformat(),
+    ]  # the measured window, as before (vLLM's TTFT mean, CPU and lags stay on it)
     pairs = {p["rep"]: p for p in bare["pairs"]}
     assert set(pairs) == {0, 1, 2}
     p0 = pairs[0]
@@ -221,6 +228,155 @@ def test_a_lost_session_is_b_s_test_client_fault_and_buys_the_one_re_run(
     # no other run is.
     runs = [c["run_id"] for c in box.bare_calls if c["mode"] == "c10-bare"]
     assert box.bare_stops == [runs[1]]
+
+
+STALL = {"total": 1, "guard_signs": 0, "guard_sign_kinds": [], "stall_seconds": [1.0],
+         "compiler_seconds": 0, "files": 0, "files_not_listed": 0}  # fmt: skip
+
+
+def _sign_in_read(k: Any, read_no: int) -> list[dict[str, Any]]:
+    """The `bare-window` fake with a stall second in its `read_no`-th read (from 1); returns
+    the list of every read's data."""
+    real = k.runner.scripts["bare-window"]
+    seen: list[dict[str, Any]] = []
+
+    def bare_window(args: list[str], stdin: str) -> str:
+        doc = json.loads(real(args, stdin))
+        seen.append(doc)
+        if len(seen) == read_no:
+            doc["signs"] = dict(STALL)
+        return json.dumps(doc) + "\n"
+
+    k.runner.scripts["bare-window"] = bare_window
+    return seen
+
+
+def test_a_sign_in_a_lost_b_repetitions_window_is_a_miss_not_a_re_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P3 (i): B1's SSH session lost before its result, so no start time from B; its window
+    is still read, from the driver's own planned start (on the pod's clock) to the later
+    of the planned drain's end and the call's end, and a stall second there is a product
+    event, judged before B's lost result: a miss, never the invalid attempt (and its
+    re-run that could pass) that the lost result alone gives."""
+    ctx, k, fake, box = setup(tmp_path, monkeypatch)
+    box.bare_profiles = [{}, {"session": "eof"}, {}]
+    reads = _sign_in_read(k, 2)
+    res = run_c10(ctx)
+    assert res.status == "FAIL" and res.numbers["verdict"] == "miss", res.notes
+    (attempt,) = res.numbers["attempts"]
+    assert attempt["verdict"] == "miss"
+    assert any("rep 1 (bare): a stall or compile sign in B's window" in p
+               for p in attempt["product"])  # fmt: skip
+    lost = attempt["bare"]["reps"][1]
+    assert lost["checked_window_from"] == "planned"
+    assert lost["guard_sampler"]["read"] is True
+    assert lost["guard_sampler"]["window_from"] == "planned"
+    planned = _rep_calls(box)[1]["data"]["start_at_unix"]
+    w0, w1 = box.bare_windows[1]["window"]
+    assert w0 == pytest.approx(planned, abs=1e-6)  # the driver's planned start
+    assert w1 >= planned + 10.0 + 2.0 - 1e-6  # at least the planned drain's end
+    assert len(reads) == 3 and len(fake.calls) == 3  # no re-run
+
+
+def test_a_sign_in_a_b_window_without_a_start_time_is_a_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P3 (i): B0 printed a result without `t0_unix` (a test-client fault on its own); its
+    window is read over the driver's planned window, and a stall second there is a miss."""
+    ctx, k, fake, _ = setup(tmp_path, monkeypatch)
+    real = k.runner.scripts["pod-bare"]
+    first = {"n": 0}
+
+    def pod_bare(args: list[str], stdin: str) -> str:
+        doc = json.loads(real(args, stdin))
+        read = bare_client.read_output(doc["stdout"], args[1])
+        if read["result"] is not None and "summary" in read["result"]:
+            first["n"] += 1
+            if first["n"] == 1:
+                result = {**read["result"], "t0_unix": None}
+                ready = doc["stdout"].splitlines()[0]
+                doc["stdout"] = ready + "\n" + bare_client.pack_result(args[1], result)
+        return json.dumps(doc) + "\n"
+
+    k.runner.scripts["pod-bare"] = pod_bare
+    _sign_in_read(k, 1)
+    res = run_c10(ctx)
+    assert res.status == "FAIL" and res.numbers["verdict"] == "miss", res.notes
+    (attempt,) = res.numbers["attempts"]
+    assert any("rep 0 (bare): a stall or compile sign in B's window" in p
+               for p in attempt["product"])  # fmt: skip
+    b0 = attempt["bare"]["reps"][0]
+    assert b0["checked_window_from"] == "planned"
+    assert any("printed no t0_unix" in f for f in b0["faults"])
+    assert len(fake.calls) == 3
+
+
+def test_the_window_is_read_once_the_pods_clock_is_past_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read waits until the pod's clock is `BARE_WINDOW_READ_AFTER_S` past the window's
+    end (the drain's), so the sampler's first line at or after it can exist: a missing end
+    line is then never a race."""
+    ctx, k, _, box = setup(tmp_path, monkeypatch)
+    box.bare_clock = {**box.bare_clock, "theta_lo": 4.996, "theta_hi": 5.004}
+    real = k.runner.scripts["bare-window"]
+    at: list[float] = []
+
+    def bare_window(args: list[str], stdin: str) -> str:
+        at.append(ctx.clock.now().timestamp() + 5.0)  # the pod's clock at the read
+        return str(real(args, stdin))
+
+    k.runner.scripts["bare-window"] = bare_window
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    assert judge.BARE_WINDOW_READ_AFTER_S == judge.BARE_SAMPLER_MAX_GAP_S == 2.0
+    assert len(at) == 3
+    for t, read in zip(at, box.bare_windows, strict=True):
+        assert t >= read["window"][1] + judge.BARE_WINDOW_READ_AFTER_S - 1e-6
+
+
+def test_no_serving_pods_row_for_b_is_the_pod_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `serving_pods` row for the ready replica when a B repetition starts: the pod
+    missing, a product event (a miss), the stricter of the two readings; only a pod
+    without an SSH endpoint is B's test client."""
+    ctx, _, fake, _ = setup(tmp_path, monkeypatch)
+    real = ctx.ready_pod
+
+    def ready_pod() -> Any:
+        if sys._getframe(1).f_code.co_name == "bare_rep":
+            raise AcceptanceError("no serving_pods row for the ready replica pod1")
+        return real()
+
+    monkeypatch.setattr(ctx, "ready_pod", ready_pod)
+    res = run_c10(ctx)
+    assert res.status == "FAIL" and res.numbers["verdict"] == "miss", res.notes
+    (attempt,) = res.numbers["attempts"]
+    assert any("pod changed or missing" in p for p in attempt["product"])
+    assert attempt["bare"]["reps"][0]["faults"] == [judge.BARE_NO_REPLICA]
+    assert len(fake.calls) == 3
+
+
+def test_the_records_file_keeps_each_b_windows_cut_down_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard's and the sampler's lines of each B window as the checks read them go to
+    the records file (not the report), with the window they cover."""
+    ctx, _, _, box = setup(tmp_path, monkeypatch)
+    box.bare_window["lines"] = {"G": ['{"kind":"summary","t":1.0}'],
+                                "S": ['{"kind":"s","t":1.0}']}  # fmt: skip
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    for doc in res.numbers["attempts"][0]["bare"]["reps"]:
+        assert "lines" not in doc["guard_sampler"]
+    rec = res.numbers["records_file"]
+    doc = json.loads(gzip.decompress((ctx.acceptance_dir / rec["file"]).read_bytes()))
+    kept = doc["bare_window_lines"]
+    assert len(kept) == 3 and [k["rep"] for k in kept] == [0, 1, 2]
+    assert all(k["lines"] == box.bare_window["lines"] and k["clock"] == "pod" for k in kept)
+    assert [k["window"] for k in kept] == [w["window"] for w in box.bare_windows]
 
 
 def test_b_is_sent_its_start_in_the_pods_time_and_its_start_is_checked(
@@ -336,8 +492,9 @@ def test_a_client_that_is_not_this_releases_is_a_fault(
     assert any("not this release's" in f for f in pre["faults"]["client"])
     first, second = res.numbers["attempts"]
     assert first["verdict"] == second["verdict"] == "invalid"
+    # B's preflight's test-client causes count on every attempt (the stricter reading).
     assert any(r.startswith("B's preflight:") for r in first["invalid_reasons"])
-    assert not any(r.startswith("B's preflight:") for r in second["invalid_reasons"])
+    assert any(r.startswith("B's preflight:") for r in second["invalid_reasons"])
     assert len(fake.calls) == 6  # G ran in both attempts
 
 
@@ -402,20 +559,21 @@ def test_a_miss_stands_whatever_b_s_preflight_said(
         assert res.status == "FAIL" and res.numbers["verdict"] == "miss", (name, res.notes)
 
 
-def test_a_b_preflight_failed_for_a_test_client_cause_makes_the_first_attempt_invalid(
+def test_a_b_preflight_failed_for_a_test_client_cause_makes_every_attempt_invalid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The python version not recorded: a test-client cause, so the attempt that follows
-    the preflight is invalid (it still ran G, D and B) and C10 runs its one re-run, judged
-    on its own B repetitions."""
+    """The python version not recorded: a test-client cause. B's one preflight counts on
+    every attempt (of the two readings of which attempt carries it, the stricter; proposed
+    in the package, NOT approved), so the re-run cannot pass either: both attempts invalid
+    (each still ran G, D and B), C10 "not measured", a failure."""
     ctx, _, fake, box = setup(tmp_path, monkeypatch)
     box.bare_preflight.update({"python": None})
     res = run_c10(ctx)
-    assert res.status == "PASS", res.notes
-    assert [a["verdict"] for a in res.numbers["attempts"]] == ["invalid", "pass"]
-    first = res.numbers["attempts"][0]
-    assert first["rules"]["a"] == first["rules"]["c"] == "invalid"
-    assert any("python version or the client's sha256" in r for r in first["invalid_reasons"])
+    assert res.status == "FAIL" and res.numbers["verdict"] == "not measured", res.notes
+    assert [a["verdict"] for a in res.numbers["attempts"]] == ["invalid", "invalid"]
+    for attempt in res.numbers["attempts"]:
+        assert attempt["rules"]["a"] == attempt["rules"]["c"] == "invalid"
+        assert any("python version or the client's sha256" in r for r in attempt["invalid_reasons"])
     assert len(fake.calls) == 6 and len(_rep_calls(box)) == 6
     assert [c["mode"] for c in box.bare_calls].count("c10-bare-preflight") == 1
 
@@ -545,8 +703,13 @@ def test_an_invalid_attempts_re_run_budget_holds_b(
     res = run_c10(ctx)
     assert res.status == "PASS", res.notes
     plans = load.plan_reps(m4_requests.load_set(Path(ctx.args.requests_dir), "8b"), rehearsal=False)
-    assert asked == [("c10 re-run", load.attempt_planned_s(plans, bare=True))]
-    assert asked[0][1] == 3 * (3 * (10 + 2 + 30) + 2 * 20)
+    # The step's whole length: the attempt plus the preflights' 30 s (the package's re-run
+    # row), though the preflights run once: no money check below that row.
+    assert load.C10_PREFLIGHTS_S == 30.0
+    assert asked == [
+        ("c10 re-run", load.attempt_planned_s(plans, bare=True) + load.C10_PREFLIGHTS_S)
+    ]
+    assert asked[0][1] == 3 * (3 * (10 + 2 + 30) + 2 * 20) + 30
     assert len(_rep_calls(box)) == 6  # B ran in both attempts
 
 
