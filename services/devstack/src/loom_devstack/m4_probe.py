@@ -13,6 +13,27 @@ repetition runner and the pod-log copy).
 
     loom-m4-acceptance probe [--cap-usd 2.50] [--time-box-min 90] [--rep 2]
         [--skip-gateway-rep] [--skip-sweep] [--skip-sampler-ab] [--skip-pod-logs]
+    loom-m4-acceptance probe --bare-trial [--cap-usd 2.50] [--time-box-min 90] [--rep 2]
+        [--skip-pod-logs]
+
+The bare-arm trial (`--bare-trial`). The owner's decision of 2026-12-12T18:42Z judges C10's
+rules (a) and (c) against a bare-engine arm B on the same pod (`m4_c10_bare`, a loopback
+client on the pod), and says, in the owner's words: "Yes to one trial pod for the arm, cap
+2.50 of M4 money." The trial checks only that the arm works. It is never a C10 run, never
+a pass or a FAIL, and its numbers never set or move an allowance, a validity number or any
+other value. In this mode the probe runs, on one paid 8B pod, within the probe's own money
+plan below (its cap, $2.50 at most, its time box, M4's own rule): C7's wake; every arm's
+C10 preflight once (the gateway's, the direct path's and B's, `m4_items_load.c10_preflight`
+with the bare arm); then `BARE_TRIAL_ORDER`, paired direct and bare repetitions of the one
+fixed repetition (`--rep`), each with a fresh `cache_salt` and B with the direct path's
+start lead and the pod sampler on; then the pod-log copy (unless skipped). It stores the
+repetitions' per-request rows (`c10/c10-probe-<UTC>.json.gz`, B's as path `bare`) and
+prints readings only (each repetition's figures, B's faults, each pair's B-against-D
+record, `m4_items_load.bare_pair`). No gateway repetition, no sweep, no sampler
+comparison. What the owner must have decided before it runs: the yes on the bare-arm
+package of 2026-12-12 (no release carries this code before it: the code waits for that
+yes); the wake window's case below (no answer on record covers it); and, as for every
+paid start, the go for this run. A second trial pod needs a new yes.
 
 On the box it runs only through `loom-deploy acceptance --driver m4 -- probe ...`, which
 refuses it in any serving mode but m4-8b and names its report `m4-probe-<UTC>.json`.
@@ -273,6 +294,18 @@ ENGINE_METRICS: dict[str, str] = {
 REP_PLANNED_S = load.LAB_WINDOW[PROBE_SET][0] + load.LAB_WINDOW[PROBE_SET][2]  # 255 + 60
 WAKE_PLANNED_S = 420.0  # the 8B's C7 step (m4_acceptance.STEPS["8b"])
 PATHS_PREFLIGHT_S = 120.0  # both paths' 3 streams, the log join (an estimate)
+# The bare-arm trial (`--bare-trial`): B's preflight on top of the paths' (its SSH session
+# and 3 streams; an estimate, not measured), and two pairs of the one repetition, D B | B D
+# (each arm at the same mean position). Each repetition is planned as C10 plans it: the
+# window and drain, `C10_REP_OVERHEAD_S` and the 20 s start lead (both arms use it).
+BARE_PREFLIGHT_S = 60.0
+BARE_TRIAL_ORDER: tuple[str, ...] = ("direct", "bare", "bare", "direct")
+BARE_TRIAL_REP_S = REP_PLANNED_S + load.C10_REP_OVERHEAD_S + load.BARE_START_LEAD_S
+BARE_TRIAL_NOTE = (
+    "The bare-arm trial (the owner's yes of 2026-12-12T18:42Z: one trial pod, cap 2.50): it"
+    " checks only that the arm works. Never a C10 run, never a pass or a FAIL; its numbers"
+    " never set or move any value."
+)
 # The sweep's load and one batch begun at its end (a batch waits at most its timeout).
 SWEEP_PLANNED_S = SWEEP_LOAD_S + SWEEP_TIMEOUT_S
 SWITCH_PLANNED_S = 30.0  # two SSH calls per repetition, 15 s each at most (SWITCH_WAIT_S)
@@ -330,9 +363,17 @@ class ProbePlan:
     sweep: bool = True
     sampler_ab: bool = True
     pod_logs: bool = True
+    # The bare-arm trial: its own steps only (module docstring).
+    bare_trial: bool = False
 
     def steps(self) -> list[ProbeStep]:
         out = [ProbeStep("wake", WAKE_PLANNED_S, creates=True)]
+        if self.bare_trial:
+            out.append(ProbeStep("paths_preflight", PATHS_PREFLIGHT_S + BARE_PREFLIGHT_S))
+            out.append(ProbeStep("bare_pairs", len(BARE_TRIAL_ORDER) * BARE_TRIAL_REP_S))
+            if self.pod_logs:
+                out.append(ProbeStep("pod_logs", POD_LOGS_PLANNED_S))
+            return out
         if self.gateway_rep or self.sampler_ab:
             out.append(ProbeStep("paths_preflight", PATHS_PREFLIGHT_S))
         if self.gateway_rep:
@@ -365,6 +406,8 @@ class ProbePlan:
                 for s in self.steps()
             ],
             "planned_s": self.planned_s,
+            "bare_trial": self.bare_trial,
+            "bare_trial_order": list(BARE_TRIAL_ORDER) if self.bare_trial else None,
             "sampler_order": list(SAMPLER_ORDER),
             "sweep_sizes": list(SWEEP_SIZES),
             "sweep_load_s": SWEEP_LOAD_S,
@@ -374,14 +417,18 @@ class ProbePlan:
 
 
 def plan_of(args: argparse.Namespace) -> ProbePlan:
+    """The plan the arguments ask for. `--bare-trial` runs the trial's steps only (the
+    gateway repetition, the sweep and the sampler comparison are not part of it)."""
+    trial = bool(getattr(args, "bare_trial", False))
     return ProbePlan(
         cap_micros=usd_micros(args.cap_usd),
         time_box_s=float(args.time_box_min) * 60.0,
         rep=int(args.rep),
-        gateway_rep=not args.skip_gateway_rep,
-        sweep=not args.skip_sweep,
-        sampler_ab=not args.skip_sampler_ab,
+        gateway_rep=not args.skip_gateway_rep and not trial,
+        sweep=not args.skip_sweep and not trial,
+        sampler_ab=not args.skip_sampler_ab and not trial,
         pod_logs=not args.skip_pod_logs,
+        bare_trial=trial,
     )
 
 
@@ -1258,9 +1305,10 @@ def step_wake(ctx: SessionCtx, plan: ProbePlan, out: dict[str, Any], report: Any
 def step_paths_preflight(
     ctx: SessionCtx, plan: ProbePlan, out: dict[str, Any], report: Any
 ) -> None:
-    """Both paths' C10 preflight (3 streams each), once, as C10 runs it."""
+    """Both paths' C10 preflight (3 streams each), once, as C10 runs it; in the bare-arm
+    trial B's preflight too."""
     assert ctx.tenant is not None
-    out.update(load.c10_preflight(ctx, _rep_plan(ctx, plan), ctx.tenant.key))
+    out.update(load.c10_preflight(ctx, _rep_plan(ctx, plan), ctx.tenant.key, bare=plan.bare_trial))
 
 
 def step_gateway_rep(ctx: SessionCtx, plan: ProbePlan, out: dict[str, Any], report: Any) -> None:
@@ -1416,6 +1464,79 @@ def step_sampler_ab(ctx: SessionCtx, plan: ProbePlan, out: dict[str, Any], repor
             out["resumed"] = sampler_switch(ctx, row, "on", "set")
 
 
+def bare_rep_record(
+    i: int, arm: str, doc: dict[str, Any], raw: dict[str, list[float]] | None, page: Any
+) -> dict[str, Any]:
+    """One repetition of the bare-arm trial: its figures (`rep_figures`) and, for B, its
+    faults, its client (python, sha256), its cgroup's throttling and the guard's and
+    sampler's read of its window. Readings only."""
+    fig = rep_figures(doc, page, rtt_figures((raw or {}).get("per_request")))
+    out: dict[str, Any] = {"index": i, "arm": arm, "run_id": doc.get("run_id"), **fig}
+    if arm == load.BARE_PATH:
+        out.update(
+            faults=list(doc.get("faults") or []),
+            client=doc.get("client"),
+            cgroup=doc.get("cgroup"),
+            guard_sampler=doc.get("guard_sampler"),
+            loop_lag_ms=doc.get("loop_lag_ms"),
+            measured_tokens=doc.get("measured_tokens"),
+            window_clock=doc.get("window_clock"),
+        )
+    return out
+
+
+def step_bare_pairs(ctx: SessionCtx, plan: ProbePlan, out: dict[str, Any], report: Any) -> None:
+    """The bare-arm trial's repetitions (`BARE_TRIAL_ORDER`): the one fixed repetition on
+    the direct path and on B in turn, then each pair's B-against-D record
+    (`m4_items_load.bare_pair`) and both arms' combined figures. Readings only: no rule
+    reads them, and nothing here is C10's verdict."""
+    rp = _rep_plan(ctx, plan)
+    gpus = _gpus(ctx)
+    reps: list[dict[str, Any]] = []
+    docs: list[dict[str, Any]] = []
+    sums: dict[str, list[Any]] = {"direct": [], load.BARE_PATH: []}
+    out.update(note=BARE_TRIAL_NOTE, order=list(BARE_TRIAL_ORDER), reps=reps)
+    try:
+        for i, arm in enumerate(BARE_TRIAL_ORDER):
+            ctx.checkpoint()
+            raw: dict[str, list[float]] | None = None
+            if arm == "direct":
+                summary, doc, raw = load.direct_rep(ctx, rp, ctx.ready_replica(), gpus)
+            else:
+                summary, doc = load.bare_rep(ctx, rp, ctx.ready_replica(), gpus)
+            if summary is not None:
+                sums[arm].append(summary)
+            docs.append(doc)
+            reps.append(bare_rep_record(i, arm, doc, raw, _last_page(ctx, arm)))
+    finally:
+        tables = load.tables_by_run(ctx)
+        pairs = []
+        for a, b in pairs_of_trial(BARE_TRIAL_ORDER):
+            if b >= len(docs):
+                break
+            d_doc, b_doc = (
+                (docs[a], docs[b]) if BARE_TRIAL_ORDER[a] == "direct" else (docs[b], docs[a])
+            )
+            pairs.append(load.bare_pair(d_doc, b_doc, tables))
+        out["pairs"] = pairs
+        figs = {k: judge.path_figures(v) if v else None for k, v in sums.items()}
+        out["combined"] = {
+            "direct": figs["direct"],
+            "bare": figs[load.BARE_PATH],
+            "beside": load.bare_beside_rules({}, figs["direct"], figs[load.BARE_PATH], None)["a"],
+        }
+
+
+def pairs_of_trial(order: Sequence[str]) -> list[tuple[int, int]]:
+    """Consecutive pairs of the trial's order; each must hold one direct and one bare."""
+    out = []
+    for i in range(0, len(order) - 1, 2):
+        if sorted((order[i], order[i + 1])) != sorted(("direct", load.BARE_PATH)):
+            raise ValueError(f"pair {i},{i + 1} of {list(order)} is not one direct and one bare")
+        out.append((i, i + 1))
+    return out
+
+
 def new_evidence() -> dict[str, Any]:
     """The report's `pod_evidence`: the pod-log copies made (or failed), in order, and
     which copy each kind of file the report's `cause_a`, `records`, `plugin`, `warmup`
@@ -1538,6 +1659,8 @@ STEPS: dict[str, StepFn] = {
     "sampler_ab": step_sampler_ab,
     "pod_logs": step_pod_logs,
 }
+# The bare-arm trial's own step (`--bare-trial`); its other steps are `STEPS`'.
+TRIAL_STEPS: dict[str, StepFn] = {"bare_pairs": step_bare_pairs}
 
 
 # ---------------------------------------------------------------------------- the run
@@ -1550,7 +1673,7 @@ class ProbeTable:
     preflight: Callable[[SessionCtx, ProbePlan, dict[str, Any]], None] = probe_preflight
     setup: Callable[[SessionCtx], None] = drv.box_setup
     finish: Callable[[SessionCtx], None] = drv.box_finish
-    steps: dict[str, StepFn] = field(default_factory=lambda: dict(STEPS))
+    steps: dict[str, StepFn] = field(default_factory=lambda: {**STEPS, **TRIAL_STEPS})
 
 
 def new_report(ctx: SessionCtx, plan: ProbePlan) -> dict[str, Any]:
@@ -1565,6 +1688,7 @@ def new_report(ctx: SessionCtx, plan: ProbePlan) -> dict[str, Any]:
         "started_at": None,
         "ended_at": None,
         "plan": plan.to_json(),
+        "bare_trial": BARE_TRIAL_NOTE if plan.bare_trial else None,
         "money": None,
         "preflight": None,
         "manual": [],
@@ -1707,6 +1831,7 @@ def run_probe(
         c10_rtt=[],
         c10_direct_rtt=[],
         c10_gateway_rtt_raw=[],
+        c10_bare_windows=[],
         c10_oop_values={"gateway": [], "direct": []},
     )
     try:

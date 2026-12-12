@@ -70,6 +70,9 @@ from loom_bench.stats import log_mean_ci, percentile
 
 GATEWAY_BUDGET_MS = 10.0  # §9 Q3's "+10 ms": the gateway's overhead budget, (b) and (c)
 MAX_ERROR_RATE = 0.01
+# §5's invalid-run rule: a test client whose send lag p99 is over this fell behind (read
+# by `m4_items_load.SEND_LAG_P99_MS`; here so that the bare arm's copy below is this one).
+SEND_LAG_P99_MS = 50.0
 # (r): a gateway window may open this many more new upstream connections than the paired
 # direct window: max(5, 2% of the requests). A pool that reuses its connections opens new
 # ones only when concurrency rises above its size or an idle one expires, the same on
@@ -104,6 +107,30 @@ GEN_CPU_RUN = 3
 # the same scripted stream, report TTFT p95 within this many ms (the note's proposal,
 # direct-path appendix.md:86; not measured).
 BARE_CLIENT_AGREE_MS = 0.5
+#
+# The allowances of rules (a) and (c) against B (the package's §2, A1-A3). No rule reads
+# them yet: the verdict is today's until the owner's yes, and the pass limits wait for it.
+# A1, TTFT, in (a) and in (c): copied from §9 Q3's 10 ms gateway budget (the value of
+# GATEWAY_BUDGET_MS; a name of its own, so moving one never moves the other).
+BARE_TTFT_ALLOWANCE_MS = 10.0
+# A2, TPOT on both paths: computed, about 4 x 0.237 ms (the same-pod cross-path noise of a
+# 3-repetition difference, 2026-12-10 and 2026-12-12), rounded up.
+BARE_TPOT_ALLOWANCE_MS = 1.0
+# A3, tok/s on both paths: at least this share of B's; copied from the 1% error limit.
+BARE_TOK_S_FRACTION = 0.99
+#
+# B's validity numbers (the package's §2). Copied from the direct path's checks:
+BARE_SEND_LAG_P99_MS = SEND_LAG_P99_MS
+BARE_CPU_AT_LIMIT_PCT = GEN_CPU_AT_LIMIT_PCT  # for BARE_CPU_RUN slices of 5 s in a row
+BARE_CPU_RUN = GEN_CPU_RUN
+BARE_LOOP_LAG_ASYM_MS = LOOP_LAG_ASYM_MS  # B's loop lag p99 over the paired direct one's
+BARE_CACHE_FRACTION_GAP = CACHE_FRACTION_GAP  # B's cached share under the paired direct one's
+# No tolerance: any rise of the pod cgroup's `nr_throttled` in B's window.
+BARE_NR_THROTTLED_RISE_MAX = 0
+# New: vLLM's own TTFT mean in B's window at most this far above the paired direct
+# window's (the largest stored stop-free same-pod gap between two arms' vLLM TTFT means,
+# 178.418 - 174.824 = 3.594 ms on 2026-12-09, rounded up).
+BARE_VLLM_TTFT_MEAN_GAP_MS = 5.0
 
 KNOWN_DIFFERENCES = (
     "known configuration differences, not measured causes:",

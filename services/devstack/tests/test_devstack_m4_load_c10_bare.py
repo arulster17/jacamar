@@ -1,0 +1,451 @@
+"""C10's same-pod bare arm B in the driver (the owner's decision of 2026-12-12T18:42Z; the
+draft package's C10 row), on fakes (`devstack_m4_c10_kit`: B's SSH session from the
+poolmgr container is a fake that reads the launch lines and the frame the driver sends):
+the order G D B | B D G | B D G, B's requests and times (the paired repetition's, with a
+fresh salt and the direct path's start lead), B's preflight before any load, the stop by
+run id, a lost session, what B records for its validity and beside the rules, the
+records file, the rehearsal's "no bare arm", and B's presence or absence changing no
+verdict (the rules against B wait for the owner's yes; this stage only carries B's data).
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import gzip
+import itertools
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+from devstack_m4_c10_kit import KEY, TOKEN, parse_bare_stdin, run_c10, setup
+
+from loom_devstack import m4_c10_bare as bare_client
+from loom_devstack import m4_c10_judge as judge
+from loom_devstack import m4_items_load as load
+from loom_devstack import m4_pod_checks as checks
+from loom_devstack import m4_requests
+from loom_devstack.acceptance import ItemResult
+from loom_devstack.m4_session import SessionStop
+
+SRC = Path(load.__file__).parent
+
+
+def _rep_calls(box: Any) -> list[dict[str, Any]]:
+    return [c for c in box.bare_calls if c["mode"] == "c10-bare"]
+
+
+def test_the_order_puts_b_in_every_plan_and_never_two_gateway_reps_in_a_row() -> None:
+    assert load.c10_order(True) == load.C10_ORDER == (
+        ("gateway", "direct", "bare"), ("bare", "direct", "gateway"), ("bare", "direct", "gateway"),
+    )  # fmt: skip
+    assert load.c10_order(False) == load.C10_ORDER_TWO_PATHS
+    for order in (load.C10_ORDER, load.C10_ORDER_TWO_PATHS):
+        flat = [p for plan in order for p in plan]
+        assert all(not (a == b == "gateway") for a, b in itertools.pairwise(flat))
+    # Without B, the gateway and direct repetitions are in the order they were before it.
+    assert tuple(tuple(p for p in plan if p != "bare") for plan in load.C10_ORDER) == (
+        load.C10_ORDER_TWO_PATHS
+    )
+
+
+def test_b_runs_the_paired_requests_at_the_same_times_with_its_own_salt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, k, _, box = setup(tmp_path, monkeypatch)
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    reps = _rep_calls(box)
+    assert len(reps) == 3 and len(box.direct_calls) == 3
+    # The program sent is this release's file, byte for byte (its sha256 in the frame).
+    sha = load.bare_sha256()
+    assert all(c["sha256"] == sha for c in box.bare_calls)
+    salts = {c["data"]["cache_salt"] for c in reps} | {
+        c["data"]["cache_salt"] for c in box.direct_calls
+    }
+    assert len(salts) == 6  # every repetition its own
+    for b in reps:
+        d = next(
+            c["data"] for c in box.direct_calls if c["data"]["requests"] == b["data"]["requests"]
+        )
+        assert b["data"]["arrivals"] == d["arrivals"]
+        for key in ("duration_s", "warmup_s", "drain_timeout_s", "max_inflight", "model"):
+            assert b["data"][key] == d[key]
+        # Loopback only: no URL, no pod token, no key in B's data.
+        assert not {"url", "server_name", "token", "api_key", "base_url"} & set(b["data"])
+    # The direct path's start lead (20 s from the call, on the fake clock).
+    starts = [c["data"]["start_at_unix"] for c in reps]
+    assert load.BARE_START_LEAD_S == load.DIRECT_START_LEAD_S == 20.0
+    assert all(s > ctx.clock.start.timestamp() for s in starts)
+    # The SSH session's limits: past start lead + window + drain, the client's own
+    # deadline and hard exit first, then the docker exec's.
+    wire = reps[0]["wire"]
+    assert wire["timeout_s"] == 20.0 + 12.0 + load.BARE_SSH_SLACK_S
+    assert load.BARE_SSH_SLACK_S > bare_client.DEADLINE_SLACK_S + bare_client.HARD_KILL_GRACE_S
+    assert wire["host"] == "198.51.100.7" and wire["port"] == 40022 and wire["pod_id"] == "pod1"
+    # Nothing secret in an argv, nothing secret in B's stdin.
+    assert all(KEY not in a and TOKEN not in a for argv in k.runner.calls for a in argv)
+    for c in box.bare_calls:
+        raw = base64.b64decode(c["wire"]["stdin_b64"])
+        assert KEY.encode() not in raw and TOKEN.encode() not in raw
+    # The pod sampler is never paused: no SSH call to the pod but B's own.
+    assert not any(a and a[0] == "pod-ssh" for a in k.runner.script_calls)
+
+
+def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, k, _, box = setup(tmp_path, monkeypatch)
+    box.bare_profiles = [{"throttle_rise": 0}, {"throttle_rise": 3}, {}]
+    seen = {"n": 0}
+
+    def engine(args: list[str], stdin: str) -> str:  # every window: 10 requests, 250 ms each
+        seen["n"] += 1
+        n = seen["n"]
+        return (
+            f'vllm:time_to_first_token_seconds_bucket{{le="0.5"}} {10 * n}\n'
+            f'vllm:time_to_first_token_seconds_bucket{{le="+Inf"}} {10 * n}\n'
+            f"vllm:time_to_first_token_seconds_count {10 * n}\n"
+            f"vllm:time_to_first_token_seconds_sum {2.5 * n}\n"
+        )
+
+    k.runner.scripts["engine-metrics"] = engine
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    n = res.numbers
+    assert n["bare_arm"]["run"] is True and n["bare_arm"]["client_sha256"] == load.bare_sha256()
+    pre = n["preflight"]["bare"]
+    assert pre["python"] == "3.12.3" and pre["sha256"] == load.bare_sha256()
+    assert pre["statuses"] == [200] * 3 and pre["cache_salt"] == "accepted"
+    attempt = n["attempts"][0]
+    # B never enters the verdict's inputs: its repetitions are not in `reps`.
+    assert {r["path"] for r in attempt["reps"]} == {"gateway", "direct"}
+    bare = attempt["bare"]
+    assert bare["run"] is True and len(bare["reps"]) == 3 and bare["faults"] == []
+    assert bare["repetitions_with_a_result"] == 3 and bare["pods"] == ["pod1"] * 3
+    b0 = bare["reps"][0]
+    assert b0["path"] == "bare" and b0["faults"] == [] and b0["run_id"].startswith("c10-")
+    assert b0["ttft_p95_ms"] == pytest.approx(290.0) and b0["window_clock"] == "pod"
+    assert b0["client"] == {
+        "python": "3.12.3",
+        "sha256": load.bare_sha256(),
+        "sha256_matches": True,
+    }
+    assert b0["send_lag_p99_ms"] == 0.0 and b0["loop_lag_ms"]["p99"] == 2.0
+    assert b0["cpu_pct"] and len(b0["cpu_pct"]) == len(b0["cpu_t"])
+    assert "cpu" not in b0  # no docker stats for B: its load runs on the pod
+    assert b0["engine"]["ttft"]["mean_ms"] == pytest.approx(250.0)
+    assert (
+        b0["cgroup"]["nr_throttled_rise"] == 0
+        and bare["reps"][1]["cgroup"]["nr_throttled_rise"] == 3
+    )
+    assert b0["measured_tokens"] == {"not_ok": 0, "short": 0}
+    assert b0["guard_sampler"]["read"] is True and b0["guard_sampler"]["signs"]["total"] == 0
+    # The guard's and sampler's read is of B's own window, on the pod's clock.
+    w = box.bare_windows[0]["window"]
+    t0 = next(r["t0_unix"] for r in ctx.shared["c10_requests"] if r["run_id"] == b0["run_id"])
+    assert w == [t0 + 2.0, t0 + 10.0]
+    pairs = {p["rep"]: p for p in bare["pairs"]}
+    assert set(pairs) == {0, 1, 2}
+    p0 = pairs[0]
+    assert p0["request_ids"]["same"] is True and p0["request_ids"]["only_bare"] == []
+    assert p0["engine_ttft_mean_ms"] == {"bare": 250.0, "direct": 250.0, "bare_minus_direct": 0.0}
+    assert p0["cached_prompt_fraction"]["direct_minus_bare"] == 0.0
+    assert p0["loop_lag_p99_ms"]["bare_minus_direct"] == 0.0
+    assert pairs[1]["nr_throttled_rise"] == 3
+    # Beside the rules: D - B and G - B of the combined figures, and each arm on the Lab row.
+    beside = bare["beside_rules"]
+    assert beside["gated"] is False
+    assert beside["a"]["ttft_p95_ms"] == {"direct": 295.0, "bare": 290.0, "direct_minus_bare": 5.0}
+    assert beside["c"]["ttft_p95_ms"] == {
+        "gateway": 300.0,
+        "bare": 290.0,
+        "gateway_minus_bare": 10.0,
+    }
+    assert beside["a"]["tpot_p95_ms"]["direct_minus_bare"] == 0.0
+    lab = beside["lab"]
+    assert set(lab) == {"bare", "direct", "gateway"}
+    assert lab["bare"]["ttft_p95_ms"]["lab_hi"] == pytest.approx(360.854)
+    assert lab["bare"]["ttft_p95_ms"]["minus_lab_mean"] == pytest.approx(290.0 - 338.9468, abs=0.01)
+    assert bare["estimates"]["ttft_p95_ms"]["n"] == 3
+    # B's windows are kept apart from C8's and C9's.
+    assert len(ctx.shared["c10_windows"]) == 6 and len(ctx.shared["c10_bare_windows"]) == 3
+
+
+def test_a_lost_session_is_a_recorded_fault_and_changes_no_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, _, fake, box = setup(tmp_path, monkeypatch)
+    box.bare_profiles = [{}, {"session": "eof"}, {}]
+    res = run_c10(ctx)
+    assert res.status == "PASS" and len(res.numbers["attempts"]) == 1, res.notes
+    bare = res.numbers["attempts"][0]["bare"]
+    lost = bare["reps"][1]
+    assert any(
+        f.startswith("the bare arm's SSH session ended before its result (eof")
+        for f in lost["faults"]
+    )
+    assert any("no bare result: no result block" in f for f in lost["faults"])
+    assert "ttft_p95_ms" not in lost and bare["repetitions_with_a_result"] == 2
+    assert len(fake.calls) == 3  # never re-run for a B fault (that rule is the owner's yes)
+
+
+@pytest.mark.parametrize(
+    ("change", "fault"),
+    [
+        ({"cgroup_cpu_stat": None}, "printed no cgroup_cpu_stat"),
+        ({"send_lag_p99_ms": None}, "no send-lag samples"),
+        ({"client_saturated_count": 2}, "client_saturated_count 2 > 0"),
+        ({"cpu_t": []}, "missing generator CPU slices"),
+        ({"stopped": True, "why": "stdin closed"}, "the bare run was stopped (stdin closed)"),
+    ],
+)
+def test_a_missing_or_bad_b_figure_is_a_fault_never_a_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], fault: str
+) -> None:
+    ctx, k, _, _ = setup(tmp_path, monkeypatch)
+    real = k.runner.scripts["pod-bare"]
+
+    def pod_bare(args: list[str], stdin: str) -> str:
+        doc = json.loads(real(args, stdin))
+        read = bare_client.read_output(doc["stdout"], args[1])
+        if read["result"] is not None and "summary" in read["result"]:
+            result = {**read["result"], **change}
+            ready = doc["stdout"].splitlines()[0]
+            doc["stdout"] = ready + "\n" + bare_client.pack_result(args[1], result)
+        return json.dumps(doc) + "\n"
+
+    k.runner.scripts["pod-bare"] = pod_bare
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes  # the verdict is today's rule's
+    faults = res.numbers["attempts"][0]["bare"]["faults"]
+    assert any(fault in f for f in faults), faults
+
+
+def test_a_client_that_is_not_this_releases_is_a_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, k, _, _ = setup(tmp_path, monkeypatch)
+    real = k.runner.scripts["pod-bare"]
+
+    def pod_bare(args: list[str], stdin: str) -> str:
+        doc = json.loads(real(args, stdin))
+        doc["stdout"] = re.sub(r"[0-9a-f]{64}", "0" * 64, doc["stdout"], count=1)
+        return json.dumps(doc) + "\n"
+
+    k.runner.scripts["pod-bare"] = pod_bare
+    res = run_c10(ctx)
+    # The preflight's own sha256 check fails C10 before any load.
+    assert res.status == "FAIL" and any("bare arm preflight failed" in n for n in res.notes)
+    assert "attempts" not in res.numbers
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"ok": 2, "statuses": [200, 502, 200]}, "bare arm preflight failed: HTTP [200, 502, 200]"),
+        ({"first_token_read": 2}, "read a first token on 2 of 3"),
+        ({"cache_salt": "refused", "ok": 0, "statuses": [400] * 3}, "refuses cache_salt"),
+        ({"cache_salt": "unknown"}, "cache_salt unknown, not accepted"),
+        ({"cached_read": 0}, "no cached prompt tokens on the bare arm"),
+        ({"python": None}, "python version or the client's sha256"),
+    ],
+)
+def test_b_s_preflight_fails_c10_before_any_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], message: str
+) -> None:
+    ctx, _, fake, box = setup(tmp_path, monkeypatch)
+    box.bare_preflight.update(change)
+    res = run_c10(ctx)
+    assert res.status == "FAIL" and any(message in n for n in res.notes), res.notes
+    assert fake.calls == [] and box.direct_calls == [] and _rep_calls(box) == []
+    assert "attempts" not in res.numbers
+    assert [c["mode"] for c in box.bare_calls] == ["c10-bare-preflight"]  # never tried again
+
+
+def test_a_lost_preflight_session_stops_its_run_by_id_and_fails_c10(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, k, fake, box = setup(tmp_path, monkeypatch)
+
+    def lost(args: list[str], stdin: str) -> str:
+        rid = args[1]
+        out = f"{bare_client.READY} {rid} 3.12.3 {load.bare_sha256()}\n"
+        return json.dumps({"rc": 255, "ended": "eof", "stdout": out, "cut": False,
+                           "stderr_tail": "Connection closed"}) + "\n"  # fmt: skip
+
+    k.runner.scripts["pod-bare"] = lost
+    res = run_c10(ctx)
+    assert res.status == "FAIL" and any("ended before its result (eof" in n for n in res.notes)
+    assert len(box.bare_stops) == 1 and fake.calls == []
+
+
+def test_a_signal_during_b_stops_its_run_by_id_and_the_stop_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A signal during a bare repetition: the driver runs the stop by run id (the SSH
+    session in the poolmgr container ends, the stop program runs on the pod), waits for
+    the session, and the stop goes on."""
+    ctx, _, fake, box = setup(tmp_path, monkeypatch)
+
+    def hang(data: dict[str, Any]) -> None:
+        ctx.stop_signal = "SIGTERM"
+        ctx.stop_event.set()
+        assert box.released.wait(10), "the bare stop never ran"
+
+    box.bare_hook = hang
+    with pytest.raises(SessionStop, match="SIGTERM"):
+        load.c10(ctx, ItemResult("c10", ""))
+    (run,) = _rep_calls(box)
+    assert box.bare_stops == [run["run_id"]] and run["run_id"].startswith("c10-")
+    assert len(fake.calls) == 1 and len(box.direct_calls) == 1  # G0 and D0 ran before B0
+    stop = ctx.shared["c10_bare_stops"][0]
+    assert stop["run_id"] == run["run_id"] and stop["local"]["signalled"] == 1
+
+
+def test_the_stop_sends_the_stop_program_and_no_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, k, _, box = setup(tmp_path, monkeypatch)
+    doc = load.stop_bare(ctx, "c10-0123456789abcdef", ctx.ready_pod())
+    assert doc is not None and box.bare_stops == ["c10-0123456789abcdef"]
+    argv = next(a for a in k.runner.script_calls if a[0] == "pod-bare-stop")
+    assert argv == ["pod-bare-stop", "c10-0123456789abcdef"]
+    stdin = next(s for s, c in zip(k.runner.stdins, k.runner.calls, strict=True)
+                 if c[6:7] == ["pod-bare-stop"])  # fmt: skip
+    assert stdin is not None
+    data = json.loads(json.loads(stdin.split("loads(", 1)[1].split(")\n", 1)[0]))
+    mode, rid, src, frame = parse_bare_stdin(base64.b64decode(data["stdin_b64"]))
+    assert (mode, rid, frame) == ("c10-bare-stop", "c10-0123456789abcdef", {})
+    assert src == bare_client.source_bytes()
+
+
+def test_b_s_presence_or_faults_change_no_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This stage carries B's data only: the verdict, every rule, gate and bound are the
+    same with B, with B lost in every repetition, and with no B at all (the rules against
+    B wait for the owner's yes on the package)."""
+
+    def verdict_view(**kw: Any) -> list[Any]:
+        sub = tmp_path / kw.pop("name")
+        bare_on = kw.pop("bare_on", True)
+        ctx, _, _, box = setup(sub, monkeypatch, *kw.pop("profiles", ()))
+        box.direct_profiles = kw.pop("direct", [{}])
+        box.bare_profiles = kw.pop("bare", [{}])
+        if not bare_on:
+            monkeypatch.setattr(load, "bare_arm", lambda ctx: False)
+        res = run_c10(ctx)
+        monkeypatch.setattr(load, "bare_arm", lambda ctx: not ctx.rehearsal)
+        keys = ("verdict", "rules", "gates", "bounds", "misses", "invalid_reasons", "product",
+                "estimates", "pairs")  # fmt: skip
+        attempts = [{k: a.get(k) for k in keys} for a in res.numbers.get("attempts") or []]
+        return json.loads(json.dumps([res.status, res.numbers.get("verdict"), attempts]))
+
+    for name, profiles, direct in (
+        ("pass", (), [{}]),
+        ("miss", ({"ttft": 0.5},), [{}]),
+        ("invalid", ({"saturated": 1}, {}, {}, {}), [{}]),
+    ):
+        base = verdict_view(name=f"{name}-b", profiles=profiles, direct=direct)
+        lost = verdict_view(
+            name=f"{name}-lost", profiles=profiles, direct=direct, bare=[{"session": "eof"}]
+        )
+        none = verdict_view(name=f"{name}-none", profiles=profiles, direct=direct, bare_on=False)
+        assert base == lost == none, name
+    assert base[0] == "PASS"  # the invalid attempt's re-run passed
+
+
+def test_an_invalid_attempts_re_run_budget_holds_b(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, _, _, box = setup(tmp_path, monkeypatch, {"saturated": 1}, {}, {}, {})
+    asked: list[tuple[str, float]] = []
+    real = ctx.require_budget
+
+    def spy(label: str, planned_s: float, **kw: Any) -> None:
+        asked.append((label, planned_s))
+        real(label, planned_s, **kw)
+
+    monkeypatch.setattr(ctx, "require_budget", spy)
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    plans = load.plan_reps(m4_requests.load_set(Path(ctx.args.requests_dir), "8b"), rehearsal=False)
+    assert asked == [("c10 re-run", load.attempt_planned_s(plans, bare=True))]
+    assert asked[0][1] == 3 * (3 * (10 + 2 + 30) + 2 * 20)
+    assert len(_rep_calls(box)) == 6  # B ran in both attempts
+
+
+def test_the_rehearsal_has_no_bare_arm_and_tries_no_ssh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, k, _, box = setup(tmp_path, monkeypatch, phase="rehearse", lab_root=str(tmp_path / "no"))
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    assert box.bare_calls == [] and box.bare_windows == [] and box.bare_stops == []
+    assert not any(
+        a and a[0].startswith(("pod-bare", "bare-window")) for a in k.runner.script_calls
+    )
+    assert res.numbers["bare_arm"] == {"run": False, "why": load.NO_BARE_ARM}
+    assert "bare" not in res.numbers["preflight"]
+    attempt = res.numbers["attempts"][0]
+    assert attempt["bare"] == {"run": False, "why": load.NO_BARE_ARM}
+    assert "bare" not in " ".join(attempt["order"])
+    assert any("no bare arm" in n and "no SSH was tried" in n for n in res.notes)
+    rec = res.numbers["records_file"]
+    doc = json.loads(gzip.decompress((ctx.acceptance_dir / rec["file"]).read_bytes()))
+    assert doc["bare_arm"] == load.NO_BARE_ARM
+    assert {r["path"] for r in doc["repetitions"]} == {"gateway", "direct"}
+
+
+def test_a_paid_c10_s_records_say_the_arm_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, _, _, _ = setup(tmp_path, monkeypatch)
+    res = run_c10(ctx)
+    doc = json.loads(
+        gzip.decompress((ctx.acceptance_dir / res.numbers["records_file"]["file"]).read_bytes())
+    )
+    assert doc["bare_arm"] == "on"
+    bare = [r for r in doc["repetitions"] if r["path"] == "bare"]
+    assert [r["rep"] for r in bare] == [0, 1, 2] and all(r["clock"] == "pod" for r in bare)
+    when = [dt.datetime.fromtimestamp(r["t0_unix"], dt.UTC) for r in bare]
+    assert when == sorted(when)
+
+
+def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge() -> None:
+    """The proposed allowances and B's new validity numbers live only in `m4_c10_judge`
+    (one place, under the block that says they are proposed and not approved); no other
+    source file assigns them."""
+    names = [
+        "BARE_CLIENT_AGREE_MS", "BARE_TTFT_ALLOWANCE_MS", "BARE_TPOT_ALLOWANCE_MS",
+        "BARE_TOK_S_FRACTION", "BARE_SEND_LAG_P99_MS", "BARE_CPU_AT_LIMIT_PCT", "BARE_CPU_RUN",
+        "BARE_LOOP_LAG_ASYM_MS", "BARE_CACHE_FRACTION_GAP", "BARE_NR_THROTTLED_RISE_MAX",
+        "BARE_VLLM_TTFT_MEAN_GAP_MS",
+    ]  # fmt: skip
+    text = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.py")}
+    for name in names:
+        where = [f for f, t in text.items() if re.search(rf"^{name}\s*=", t, re.M)]
+        assert where == ["m4_c10_judge.py"], (name, where)
+    judge_text = text["m4_c10_judge.py"]
+    block = judge_text[judge_text.index("# C10's same-pod bare arm B") :]
+    assert "PROPOSED in the package of 2026-12-12, NOT APPROVED" in block
+    assert "never moved after a run" in block
+    # The copied validity numbers are the direct path's own, by reference.
+    assert judge.BARE_SEND_LAG_P99_MS == judge.SEND_LAG_P99_MS == load.SEND_LAG_P99_MS == 50.0
+    assert judge.BARE_LOOP_LAG_ASYM_MS == judge.LOOP_LAG_ASYM_MS
+    assert judge.BARE_CACHE_FRACTION_GAP == judge.CACHE_FRACTION_GAP
+    assert (judge.BARE_CPU_AT_LIMIT_PCT, judge.BARE_CPU_RUN) == (
+        judge.GEN_CPU_AT_LIMIT_PCT, judge.GEN_CPU_RUN,
+    )  # fmt: skip
+    assert judge.BARE_TTFT_ALLOWANCE_MS == judge.GATEWAY_BUDGET_MS  # copied, its own name
+    assert judge.BARE_TOK_S_FRACTION == 1 - judge.MAX_ERROR_RATE  # copied
+
+
+def test_the_poolmgr_scripts_copies_of_the_clients_markers_are_the_clients() -> None:
+    assert checks.BARE_END == bare_client.END
+    assert checks.BARE_RUN_ID_RE.pattern == bare_client.RUN_ID.pattern
+    assert checks.BARE_STOP_GRACE_S == load.BARE_STOP_GRACE_S
+    assert re.match(bare_client.RUN_ID, load.new_run_id())

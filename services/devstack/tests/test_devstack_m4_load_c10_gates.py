@@ -1014,7 +1014,11 @@ def _c10_verdict(
     ]
     view = {"status": res.status, "verdict": n.get("verdict"), "rules": n.get("rules"),
             "attempts": attempts}  # fmt: skip
-    stored = [list(r["table"]["fields"]) for r in ctx.shared.get("c10_requests") or []]
+    # The gateway and direct clients' tables (the bare arm's rows always hold min_rtt_ms:
+    # None, loopback; they are not those clients' rows).
+    reps = ctx.shared.get("c10_requests") or []
+    stored = [list(r["table"]["fields"]) for r in reps if r["path"] != load.BARE_PATH]
+    assert all(r["table"]["fields"][-1] == "min_rtt_ms" for r in reps if r["path"] == "bare")
     return json.loads(json.dumps(view, sort_keys=True, default=str)), stored
 
 

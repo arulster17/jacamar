@@ -143,12 +143,16 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert n["lab"]["ttft_p95_ms"]["hi"] == pytest.approx(360.854)
     assert set(n["rules"]) == {"a", "b", "c", "c2", "r", "order"}
     attempt = n["attempts"][0]
-    # G D | D G | D G: each plan on both paths, each path at the same mean position (the
-    # engine's drift shared), and never two gateway repetitions in a row.
+    # G D B | B D G | B D G (the bare arm B, the draft package's order): each plan on all
+    # three arms, never two gateway repetitions in a row; without B the gateway and direct
+    # repetitions keep their order G D | D G | D G, each path at the same mean position.
     assert attempt["order"] == [
-        "gateway 0", "direct 0", "direct 1", "gateway 1", "direct 2", "gateway 2",
+        "gateway 0", "direct 0", "bare 0", "bare 1", "direct 1", "gateway 1",
+        "bare 2", "direct 2", "gateway 2",
     ]  # fmt: skip
-    paths = [o.split()[0] for o in attempt["order"]]
+    every = [o.split()[0] for o in attempt["order"]]
+    assert all(not (a == b == "gateway") for a, b in itertools.pairwise(every))
+    paths = [p for p in every if p != "bare"]
     assert all(not (a == b == "gateway") for a, b in itertools.pairwise(paths))
     assert (
         sum(i for i, p in enumerate(paths) if p == "gateway")
@@ -296,10 +300,11 @@ def test_c10_a_miss_is_a_fail_and_never_re_run(
     assert len(fake.calls) == 3 and len(box.direct_calls) == 3
     assert [b["step"] for b in ctx.report.budget] == []  # no re-run, no re-run budget
     assert load.MISS_RERUNS == 0 and load.INVALID_RERUNS == 1
-    # An (invalid) re-run's budget covers both paths: 3 x (2 x (10 + 2 + 30) + 20) s.
-    assert load.attempt_planned_s(load.plan_reps(
-        m4_requests.load_set(Path(ctx.args.requests_dir), "8b"), rehearsal=False
-    )) == 3 * (2 * (10 + 2 + 30) + 20)  # fmt: skip
+    # An (invalid) re-run's budget covers every arm: 3 x (2 x (10 + 2 + 30) + 20) s for
+    # the two paths, and B's 3 x (10 + 2 + 30 + 20) s.
+    plans = load.plan_reps(m4_requests.load_set(Path(ctx.args.requests_dir), "8b"), rehearsal=False)
+    assert load.attempt_planned_s(plans, bare=False) == 3 * (2 * (10 + 2 + 30) + 20)
+    assert load.attempt_planned_s(plans, bare=True) == 3 * (3 * (10 + 2 + 30) + 2 * 20)
 
 
 def test_c10_fails_on_the_first_miss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

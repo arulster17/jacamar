@@ -2,16 +2,19 @@
 set in the `loom-m4-requests/1` format, fakes of both paths' client program
 (`m4_c10_direct`: a repetition with its per-request rows, the preflight, the stop; the
 gateway path's as the driver's local process, the direct path's piped into the poolmgr
-container; records built from a profile, no network, no clock), a fake gateway metrics
-page (RTT, overhead, new upstream connections, the client certificate's expiry), the
-gateway's log (by default a request line per gateway row, so rule c2 can join them) and
-`docker stats`.
+container; records built from a profile, no network, no clock), a fake of the bare arm B
+(`m4_pod_checks pod-bare`, `pod-bare-stop` and `bare-window` in the poolmgr container: it
+reads the launch lines and the frame the driver sends, checks the program's sha256 and
+answers as `m4_c10_bare` would, from a profile), a fake gateway metrics page (RTT,
+overhead, new upstream connections, the client certificate's expiry), the gateway's log
+(by default a request line per gateway row, so rule c2 can join them) and `docker stats`.
 
 Not a test module (no `test_` prefix); `test_devstack_m4_load_c10*.py` use it.
 """
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -29,6 +32,7 @@ from loom_bench.loadgen.arrivals import poisson
 from loom_bench.metrics.summary import summarize_run
 from loom_bench.records import RequestRecord, RequestStatus
 from loom_devstack import deploy
+from loom_devstack import m4_c10_bare as bare_client
 from loom_devstack import m4_c10_direct as client
 from loom_devstack import m4_items_load as load
 from loom_devstack.acceptance import AcceptanceError, ItemResult
@@ -54,6 +58,12 @@ PROFILE = {
 }  # fmt: skip
 DIRECT = {**PROFILE, "ttft": 0.295, "rtt_ms": [20.0, 21.0, 22.0, 24.0], "cpu": [30.0] * 3,
           "oop_ms": 3.5}  # fmt: skip
+# The bare arm's profile: a loopback client on the pod (no RTT), the pod cgroup's
+# `nr_throttled` rise over the repetition (`throttle_rise`), and how its SSH session ends
+# (`session`: "end", or "eof" for a session lost before the result).
+BARE = {**PROFILE, "ttft": 0.290, "rtt_ms": [], "cpu": [15.0] * 3, "oop_ms": 0.5,
+        "throttle_rise": 0, "session": "end"}  # fmt: skip
+BARE_PYTHON = "3.12.3"
 
 
 def prompt(rep: int, i: int) -> str:
@@ -378,6 +388,77 @@ def direct_output(data: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
     return client_output(data, p, "direct")
 
 
+def parse_bare_stdin(raw: bytes) -> tuple[str, str, bytes, Any]:
+    """What the pod's `bash -s` would read from the driver (`m4_items_load.bare_stdin`):
+    the launch lines' mode and run id, then the frame's program bytes (checked against
+    the sha256 in its header) and its data."""
+    at = raw.index(b"\n" + bare_client.FRAME_IN.encode() + b" ") + 1
+    mode, rid = raw[:at].rstrip(b"\n").rsplit(b"' ", 1)[1].decode().split()
+    head_end = raw.index(b"\n", at)
+    _, proto, n_src, sha, n_data = raw[at:head_end].decode().split()
+    assert proto == bare_client.PROTOCOL
+    src = raw[head_end + 1 : head_end + 1 + int(n_src)]
+    assert hashlib.sha256(src).hexdigest() == sha
+    body = raw[head_end + 1 + int(n_src) :]
+    assert len(body) == int(n_data)
+    return mode, rid, src, json.loads(body)
+
+
+def session_line(
+    rid: str, result: dict[str, Any], sha: str, *, ended: str = "end"
+) -> dict[str, Any]:
+    """`m4_pod_checks pod-bare`'s JSON line for a run whose program printed `result`: its
+    READY line and result block; a session lost before the end ("eof") has the READY line
+    only."""
+    out = f"{bare_client.READY} {rid} {BARE_PYTHON} {sha}\n"
+    if ended == "end":
+        out += bare_client.pack_result(rid, result)
+    return {"rc": 0 if ended == "end" else 255, "ended": ended, "killed": False,
+            "write_error": None, "stdout": out, "stdout_bytes": len(out), "cut": False,
+            "stderr_tail": "" if ended == "end" else "Connection reset"}  # fmt: skip
+
+
+def bare_output(data: dict[str, Any], p: dict[str, Any], sha: str) -> dict[str, Any]:
+    """What `m4_c10_bare c10-bare` prints, from a profile: the direct client's shape with
+    B's rows (no gateway request id, a new connection per request, min_rtt null), no RTT
+    lists, the cgroup's `cpu.stat` at the start and end, the python version, the sha256."""
+    out = client_output(data, p, "bare")
+    table = out["requests"]
+    f = {k: i for i, k in enumerate(table["fields"])}
+    for i, row in enumerate(table["rows"]):
+        row[f["x_request_id"]] = None
+        row[f["new_conn"]] = True
+        row[f["conn"]] = i
+        row[f["min_rtt_ms"]] = None
+    cg = {"path": "/sys/fs/cgroup/cpu.stat", "nr_throttled": 7, "throttled_usec": 900}
+    end = {**cg, "nr_throttled": 7 + int(p["throttle_rise"]),
+           "throttled_usec": 900 + 1000 * int(p["throttle_rise"])}  # fmt: skip
+    out.update(
+        rtt_per_request_ms=[], rtt_per_connection_ms=[], send_lag_samples=len(table["rows"]),
+        new_connection_requests_in_window=out["requests_in_window"],
+        cgroup_cpu_stat={"start": cg, "end": end}, python=BARE_PYTHON, sha256=sha,
+    )  # fmt: skip
+    return out
+
+
+BARE_PREFLIGHT_OK = {
+    "statuses": [200, 200, 200], "ok": 3, "first_token_read": 3, "cached_read": 3,
+    "ttft_ms": [20.0, 21.0, 22.0], "new_connections": 3, "requests": 3, "errors": [],
+    "cache_salt": "accepted", "path": "bare", "python": BARE_PYTHON,
+    "cgroup_cpu_stat": {"path": "/sys/fs/cgroup/cpu.stat", "nr_throttled": 7},
+}  # fmt: skip
+BARE_WINDOW_OK = {
+    "clock": "pod",
+    "sampler": {"files": 1, "s_lines": 8, "first_t": 0.0, "last_t": 0.0, "max_gap_s": 1.0,
+                "next_after_end_t": 1.0},
+    "guard": {"files": 1, "started_before": 0.0, "stopped_in_window": False,
+              "summaries_in_window": 0, "next_summary_after_end_t": 1.0},
+    "signs": {"total": 0, "guard_signs": 0, "guard_sign_kinds": [], "stall_seconds": [],
+              "compiler_seconds": 0, "files": 0, "files_not_listed": 0},
+    "problems": [],
+}  # fmt: skip
+
+
 def _data(stdin: str) -> dict[str, Any]:
     """`M4_DATA` from a piped program (`with_data`)."""
     line = next(ln for ln in stdin.splitlines() if ln.startswith("M4_DATA = "))
@@ -474,6 +555,16 @@ class Box:
         self.closed = FakeGatewayPreflight()
         self.local_calls: list[list[str]] = []
         self.mock = FakeMockEngine()
+        # The bare arm (`pod-bare` in the poolmgr container): each call's mode, run id,
+        # data and the sha256 the frame carried; its profiles in turn (the last repeats);
+        # its preflight's result; its stops by run id; its windows' reads.
+        self.bare_calls: list[dict[str, Any]] = []
+        self.bare_profiles: list[dict[str, Any]] = [{}]
+        self.bare_hook: Callable[[dict[str, Any]], None] | None = None
+        self.bare_preflight: dict[str, Any] = dict(BARE_PREFLIGHT_OK)
+        self.bare_stops: list[str] = []
+        self.bare_windows: list[dict[str, Any]] = []
+        self.bare_window: dict[str, Any] = dict(BARE_WINDOW_OK)
         inner = k.runner
 
         def metrics(url: str) -> str:
@@ -551,9 +642,45 @@ class Box:
         monkeypatch.setattr(load.DEPS, "local_module", local_module)
         monkeypatch.setattr(load.DEPS, "local_stop", local_stop)
         monkeypatch.setattr(load.DEPS, "timeline_period_s", None)
+
+        def pod_bare(args: list[str], stdin: str) -> str:
+            data = _data(stdin)
+            mode, rid, source, frame = parse_bare_stdin(base64.b64decode(data["stdin_b64"]))
+            assert args[1] == rid and mode in bare_client.RUN_MODES, (args, mode)
+            sha = hashlib.sha256(source).hexdigest()
+            call = {"mode": mode, "run_id": rid, "data": frame, "sha256": sha, "wire": data}
+            self.bare_calls.append(call)
+            if mode == "c10-bare-preflight":
+                result = {**self.bare_preflight, "sha256": sha}
+                return json.dumps(session_line(rid, result, sha)) + "\n"
+            if self.bare_hook is not None:
+                self.bare_hook(frame)
+            n = sum(1 for c in self.bare_calls if c["mode"] == "c10-bare")
+            p = {**BARE, **self.bare_profiles[min(n, len(self.bare_profiles)) - 1]}
+            out = bare_output(frame, p, sha)
+            return json.dumps(session_line(rid, out, sha, ended=p["session"])) + "\n"
+
+        def pod_bare_stop(args: list[str], stdin: str) -> str:
+            data = _data(stdin)
+            mode, rid, _, _ = parse_bare_stdin(base64.b64decode(data["stdin_b64"]))
+            assert mode == bare_client.STOP_MODE and rid == args[1], (mode, rid, args)
+            self.bare_stops.append(rid)
+            self.released.set()
+            local = {"found": 1, "signalled": 1, "still_running": 0}
+            pod = {"rc": 0, "stdout": "", "stderr_tail": ""}
+            return json.dumps({"local": local, "pod": pod}) + "\n"
+
+        def bare_window(args: list[str], stdin: str) -> str:
+            data = _data(stdin)
+            self.bare_windows.append(data)
+            return json.dumps({"rc": 0, "window": data["window"], **self.bare_window}) + "\n"
+
         k.runner.scripts["c10-direct"] = direct
         k.runner.scripts["c10-direct-preflight"] = preflight
         k.runner.scripts["c10-direct-stop"] = stop
+        k.runner.scripts["pod-bare"] = pod_bare
+        k.runner.scripts["pod-bare-stop"] = pod_bare_stop
+        k.runner.scripts["bare-window"] = bare_window
         k.runner.scripts["mock-timing"] = self.mock
         k.runner.scripts["engine-metrics"] = lambda args, stdin: (
             'vllm:time_to_first_token_seconds_bucket{le="0.5"} 10\n'
@@ -572,7 +699,10 @@ def setup(
     write_set(Path(ctx.args.requests_dir), "8b")
     ctx.tenant = Tenant("org-1", KEY)
     ctx.poolmgr.forbidden.add(KEY)
-    k.platform.add_row("pod1", ready=True, gpu_count=1, public_ip="198.51.100.7", proxy_port=40001)
+    k.platform.add_row(
+        "pod1", ready=True, gpu_count=1, public_ip="198.51.100.7", proxy_port=40001,
+        ssh_port=40022,
+    )  # fmt: skip
     k.platform.pools[ctx.model]["replicas"][0]["token"] = TOKEN
     fake = FakeLoad(*profiles)
     monkeypatch.delenv(load.LAB_DIR_ENV, raising=False)

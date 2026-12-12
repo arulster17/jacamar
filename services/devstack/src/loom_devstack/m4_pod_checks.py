@@ -23,6 +23,19 @@ one JSON object of what is not secret: counts, ids, times, sizes, booleans, metr
                               # engine log, proxy log and sampler files into the box's pod-log
                               # archive (`loom_poolmgr.podlogs`, M4 decision D2) -> the
                               # files written (name, bytes, sha256) and the problems
+    python - pod-bare <run id>       # M4_DATA {pod_id, host, port, stdin_b64, timeout_s,
+                              # stop_grace_s}: C10's bare arm (`m4_c10_bare`): the given
+                              # stdin to the pod's `bash -s` over one SSH session whose
+                              # stdin stays open (the program's lifeline) until the run's
+                              # end line -> {rc, ended, stdout, cut, stderr_tail}
+    python - pod-bare-stop <run id>  # M4_DATA {pod_id, host, port, stdin_b64, timeout_s}:
+                              # SIGTERM to this container's `pod-bare <run id>` (its SSH
+                              # session's stdin closes: the pod's program stops), then the
+                              # given stop program on the pod (`c10-bare-stop <run id>`)
+    python - bare-window      # M4_DATA {pod_id, host, port, window, timeout_s}: the compile
+                              # guard's and the pod sampler's lines around a bare window
+                              # (pod clock): whether they cover it, and the compile and
+                              # stall signs in it (`loom_poolmgr.podlogs.compiles_after`)
 
 The pod scripts the driver sends print only what the items record (counts, sizes,
 versions, modes, epochs): their stdout comes back whole, their stderr as a short tail.
@@ -35,17 +48,23 @@ process. Standard library plus what the poolmgr image has (`loom_bench`, `httpx`
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import importlib
+import itertools
 import json
 import os
 import re
 import shutil
+import signal
 import ssl
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -554,9 +573,395 @@ def pod_logs(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# ---------------------------------------------------------------------------- C10's bare arm
+
+# `m4_c10_bare`'s markers and run-id rule, copied (this script is piped alone and imports
+# nothing of the driver's; test_devstack_m4_load_c10_bare.py checks they stay equal).
+BARE_END = "LOOM-C10-BARE-END"
+BARE_RUN_ID_RE = re.compile(r"^[a-z0-9-]{8,64}$")
+# The SSH session's whole stdout is held here and returned in the JSON line: the result
+# block of a repetition (gzip, base64) is a few hundred kB; past this it is cut (`cut`), a
+# test-client fault the driver records, never read around.
+BARE_STDOUT_MAX = 64 * 1024 * 1024
+# After the session's stdin is closed (its end, a stop, the timeout), the SSH client gets
+# this long to end before it is killed: the pod's program stops at once on its lifeline
+# and prints its stopped result.
+BARE_STOP_GRACE_S = 20.0
+BARE_READ_JOIN_S = 5.0
+BARE_POLL_S = 0.2
+
+
+def check_run_id(run_id: object) -> str:
+    if not isinstance(run_id, str) or not BARE_RUN_ID_RE.match(run_id):
+        raise SystemExit(f"m4_pod_checks: bad run id {run_id!r}")
+    return run_id
+
+
+def held_session(
+    argv: Sequence[str],
+    stdin: bytes,
+    end_line: str,
+    timeout_s: float,
+    *,
+    stop: threading.Event | None = None,
+    grace_s: float = BARE_STOP_GRACE_S,
+    max_stdout: int = BARE_STDOUT_MAX,
+) -> dict[str, Any]:
+    """`argv` (the SSH client) with `stdin` written and then kept OPEN, the bare program's
+    lifeline, until its stdout holds the line `end_line` ("end"), it ends ("eof"), `stop`
+    is set ("stopped") or `timeout_s` passes ("timeout"). Then its stdin is closed (a pod
+    program still running stops at once), and after `grace_s` the client is killed. The
+    stdout comes back whole up to `max_stdout` bytes (`cut` past it), the stderr as a
+    short tail. Never raises on what the session does."""
+    proc = subprocess.Popen(
+        list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    chunks: list[bytes] = []
+    size = [0]
+    cut = [False]
+    err = bytearray()
+    found = threading.Event()
+    eof = threading.Event()
+    end = end_line.encode()
+
+    def read_out() -> None:
+        assert proc.stdout is not None
+        try:
+            for line in iter(proc.stdout.readline, b""):
+                if size[0] + len(line) <= max_stdout:
+                    chunks.append(line)
+                    size[0] += len(line)
+                else:
+                    cut[0] = True
+                if line.rstrip(b"\r\n") == end:
+                    found.set()
+        except (OSError, ValueError):
+            pass
+        eof.set()
+
+    def read_err() -> None:
+        assert proc.stderr is not None
+        with contextlib.suppress(OSError, ValueError):
+            for block in iter(lambda: proc.stderr.read(4096), b""):  # type: ignore[union-attr]
+                err.extend(block)
+                del err[: max(0, len(err) - STDERR_TAIL)]
+
+    readers = [
+        threading.Thread(target=read_out, name="bare-out", daemon=True),
+        threading.Thread(target=read_err, name="bare-err", daemon=True),
+    ]
+    for t in readers:
+        t.start()
+    write_error = None
+    try:
+        proc.stdin.write(stdin)
+        proc.stdin.flush()
+    except (OSError, ValueError) as e:  # the session ended before it took its input
+        write_error = type(e).__name__
+    deadline = time.monotonic() + timeout_s
+    ended = None
+    while ended is None:
+        if found.is_set():
+            ended = "end"
+        elif eof.is_set():
+            ended = "eof"
+        elif stop is not None and stop.is_set():
+            ended = "stopped"
+        elif time.monotonic() >= deadline:
+            ended = "timeout"
+        else:
+            found.wait(BARE_POLL_S)
+    with contextlib.suppress(OSError, ValueError):
+        proc.stdin.close()  # the lifeline: a program still running on the pod stops now
+    killed = False
+    try:
+        rc: int | None = proc.wait(timeout=grace_s)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        killed = True
+        rc = proc.wait()
+    for t in readers:
+        t.join(BARE_READ_JOIN_S)
+    return {
+        "rc": rc,
+        "ended": ended,
+        "killed": killed,
+        "write_error": write_error,
+        "stdout": b"".join(chunks).decode("utf-8", "replace"),
+        "stdout_bytes": size[0],
+        "cut": cut[0],
+        "stderr_tail": bytes(err).decode("utf-8", "replace")[-STDERR_TAIL:],
+    }
+
+
+def ssh_target_argv(data: dict[str, Any]) -> list[str]:
+    """The manager's pinned SSH command line to the pod (`ssh`'s, without a script)."""
+    from loom_bench.providers.runpod_ssh import SshTarget, ssh_argv
+
+    pod_id = check_pod_id(data.get("pod_id"))
+    target = SshTarget(
+        host=str(data["host"]),
+        port=int(data["port"]),
+        key_path=manager_key(),
+        known_hosts=known_hosts_of(pod_id),
+    )
+    return strict_argv(ssh_argv(target))
+
+
+def pod_bare(
+    run_id: str,
+    data: dict[str, Any],
+    *,
+    argv: Sequence[str] | None = None,
+    stop: threading.Event | None = None,
+) -> dict[str, Any]:
+    """C10's bare arm on the pod: `held_session` of the driver's stdin (the program's
+    launch lines and its frame, `m4_c10_bare.ssh_script` + `frame_input`) up to the line
+    `LOOM-C10-BARE-END <run id>`. SIGTERM here (`pod-bare-stop`) closes the session's
+    stdin, which stops the pod's program."""
+    rid = check_run_id(run_id)
+    stdin = base64.b64decode(str(data["stdin_b64"]), validate=True)
+    if stop is None:
+        ev = stop = threading.Event()
+        with contextlib.suppress(ValueError):  # not the main thread (tests)
+            signal.signal(signal.SIGTERM, lambda *_: ev.set())
+    return held_session(
+        list(argv) if argv is not None else ssh_target_argv(data),
+        stdin,
+        f"{BARE_END} {rid}",
+        float(data["timeout_s"]),
+        stop=stop,
+        grace_s=float(data.get("stop_grace_s") or BARE_STOP_GRACE_S),
+    )
+
+
+def _proc_argv(pid: int) -> list[str]:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return [a.decode("utf-8", "replace") for a in f.read().split(b"\0")]
+    except OSError:
+        return []
+
+
+def bare_session_pids(run_id: str) -> list[int]:
+    """This container's `python - pod-bare <run id>` processes (never this one)."""
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return []
+    me = os.getpid()
+    out = []
+    for n in names:
+        if not n.isdigit() or int(n) == me:
+            continue
+        argv = _proc_argv(int(n))
+        if "pod-bare" in argv and run_id in argv:
+            out.append(int(n))
+    return out
+
+
+def pod_bare_stop(
+    run_id: str,
+    data: dict[str, Any],
+    *,
+    argv: Sequence[str] | None = None,
+    wait_s: float = BARE_STOP_GRACE_S + 5.0,
+) -> dict[str, Any]:
+    """Stop a bare run by its id, leaving nothing on the pod: SIGTERM to this container's
+    `pod-bare <run id>` (it closes its session's stdin: the pod's program stops and prints
+    its stopped result), then, in any case, the stop program over a second SSH session
+    (`c10-bare-stop <run id>`: SIGTERM, then SIGKILL, to the pod's processes of that run;
+    no file written)."""
+    rid = check_run_id(run_id)
+    pids = bare_session_pids(rid)
+    local = {"found": len(pids), "signalled": 0, "still_running": 0}
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGTERM)
+            local["signalled"] += 1
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end and bare_session_pids(rid):
+        time.sleep(0.2)
+    local["still_running"] = len(bare_session_pids(rid))
+    stdin = base64.b64decode(str(data["stdin_b64"]), validate=True)
+    try:
+        r = subprocess.run(
+            list(argv) if argv is not None else ssh_target_argv(data),
+            input=stdin,
+            capture_output=True,
+            timeout=float(data.get("timeout_s") or 60),
+        )
+        pod = {
+            "rc": r.returncode,
+            "stdout": r.stdout.decode("utf-8", "replace")[:STDOUT_MAX],
+            "stderr_tail": r.stderr.decode("utf-8", "replace")[-STDERR_TAIL:],
+        }
+    except subprocess.TimeoutExpired:
+        pod = {"rc": None, "stdout": "", "stderr_tail": "timed out"}
+    return {"local": local, "pod": pod}
+
+
+# The bare window's records on the pod (`bash -s`, root): the compile guard's and the pod
+# sampler's JSON lines whose time (`"t"`) falls in [lo, hi] (the pod's clock), and every
+# `start`, `pause` and `stop` line whatever its time, from the `.1` file then the current
+# one, each line prefixed `G ` (guard) or `S ` (sampler); then `G-files <n>` and `S-files
+# <n>`, the files found. Regular files only, never through a link. Reads only.
+BARE_WINDOW_PY = r"""import os, re, stat, sys
+lo, hi = float(sys.argv[1]), float(sys.argv[2])
+D = sys.argv[3]
+T = re.compile(rb'"t":(-?[0-9]+(?:\.[0-9]+)?)')
+K = re.compile(rb'^\{"kind":"([a-z_]+)"')
+KEEP = (b"start", b"pause", b"stop")
+out = sys.stdout
+
+
+def scan(tag, paths):
+    n = 0
+    for p in paths:
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            continue
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                continue
+            n += 1
+            for line in f:
+                k = K.match(line)
+                m = T.search(line)
+                if (k and k.group(1) in KEEP) or (m and lo <= float(m.group(1)) <= hi):
+                    out.write(tag + " " + line.decode("ascii", "replace").rstrip("\n") + "\n")
+    out.write(tag + "-files " + str(n) + "\n")
+
+
+scan("G", [D + "/compile-guard/compile-guard.jsonl.1", D + "/compile-guard/compile-guard.jsonl"])
+scan("S", [D + "/podstats/podstats.jsonl.1", D + "/podstats/podstats.jsonl"])
+"""
+POD_LOG_DIR = "/var/log/loom"  # serve_bootstrap's LOG_DIR (the guard's and sampler's files)
+# Lines read before the window and after it: the stall sign compares a sampler line with the
+# one before it; the guard's next summary and the sampler's next line show they ran past
+# the window's end (the read comes after the repetition's drain).
+BARE_WINDOW_BEFORE_S = 10.0
+BARE_WINDOW_AFTER_S = 900.0
+
+
+def bare_window_script(w0: float, w1: float) -> str:
+    lo, hi = w0 - BARE_WINDOW_BEFORE_S, w1 + BARE_WINDOW_AFTER_S
+    return (
+        "set -u\n"
+        "py=$(command -v python3 || true)\n"
+        '[ -n "$py" ] || { echo "no-python3"; exit 0; }\n'
+        f"\"$py\" -I - {lo:.3f} {hi:.3f} {POD_LOG_DIR} <<'LOOM_BARE_WINDOW_PY'\n"
+        + BARE_WINDOW_PY
+        + "LOOM_BARE_WINDOW_PY\n"
+    )
+
+
+def _t(line: dict[str, Any]) -> float | None:
+    t = line.get("t")
+    return float(t) if isinstance(t, int | float) and not isinstance(t, bool) else None
+
+
+def bare_window_summary(
+    stdout: str, w0: float, w1: float, compiles_after: Callable[..., Any]
+) -> dict[str, Any]:
+    """`BARE_WINDOW_PY`'s lines read: the sampler's `s` lines in [w0, w1] (count, first,
+    last, the largest gap with the window's edges) and its first line after w1; the guard
+    started before w0 and not stopped up to w1, its `summary` lines in the window and its
+    first one after w1; and the signs in (w0, w1] (`compiles_after`): the guard's `sign`
+    lines, the sampler's stall seconds and compiler processes, the files written."""
+    guard: list[str] = []
+    stats: list[str] = []
+    files = {"G": 0, "S": 0}
+    problems: list[str] = []
+    for line in stdout.splitlines():
+        head, _, rest = line.partition(" ")
+        if head == "G":
+            guard.append(rest)
+        elif head == "S":
+            stats.append(rest)
+        elif head in ("G-files", "S-files") and rest.strip().isdigit():
+            files[head[0]] = int(rest.strip())
+        elif head == "no-python3":
+            problems.append("no python3 on the pod")
+    g_docs = [d for d in (_loads(x) for x in guard) if d is not None]
+    s_docs = [d for d in (_loads(x) for x in stats) if d is not None]
+    s_in = sorted(t for d in s_docs if d.get("kind") == "s" and (t := _t(d)) is not None
+                  and w0 <= t <= w1)  # fmt: skip
+    after = [t for d in s_docs if d.get("kind") == "s" and (t := _t(d)) is not None and t > w1]
+    edges = [w0, *s_in, w1]
+    gaps = [b - a for a, b in itertools.pairwise(edges)]
+    starts = [t for d in g_docs if d.get("kind") == "start" and (t := _t(d)) is not None]
+    began = max((t for t in starts if t <= w0), default=None)
+    stops = [t for d in g_docs if d.get("kind") == "stop" and (t := _t(d)) is not None]
+    stopped = began is not None and any(began <= t <= w1 for t in stops)
+    summaries = [t for d in g_docs if d.get("kind") == "summary" and (t := _t(d)) is not None]
+    c = compiles_after(w0, g_docs, s_docs, "", until=w1)
+    if not files["G"]:
+        problems.append("no compile guard file on the pod")
+    if not files["S"]:
+        problems.append("no pod sampler file on the pod")
+    return {
+        "window": [w0, w1],
+        "clock": "pod",
+        "sampler": {
+            "files": files["S"],
+            "s_lines": len(s_in),
+            "first_t": s_in[0] if s_in else None,
+            "last_t": s_in[-1] if s_in else None,
+            "max_gap_s": round(max(gaps), 3) if gaps else None,
+            "next_after_end_t": min(after) if after else None,
+        },
+        "guard": {
+            "files": files["G"],
+            "started_before": began,
+            "stopped_in_window": stopped,
+            "summaries_in_window": sum(1 for t in summaries if w0 <= t <= w1),
+            "next_summary_after_end_t": min((t for t in summaries if t > w1), default=None),
+        },
+        "signs": {
+            "total": c.signs,
+            "guard_signs": len(c.guard_signs),
+            "guard_sign_kinds": sorted({str(g.get("sign")) for g in c.guard_signs}),
+            "stall_seconds": [round(t, 3) for t in c.stall_seconds],
+            "compiler_seconds": len(c.compiler_seconds),
+            "files": len(c.files),
+            "files_not_listed": c.files_not_listed,
+        },
+        "problems": problems,
+    }
+
+
+def _loads(text: str) -> dict[str, Any] | None:
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def bare_window(data: dict[str, Any]) -> dict[str, Any]:
+    w0, w1 = (float(x) for x in data["window"])
+    r = ssh(data, bare_window_script(w0, w1), timeout_s=float(data.get("timeout_s") or 120))
+    out: dict[str, Any] = {"rc": r["rc"]}
+    if r["rc"] != 0:
+        out["stderr_tail"] = r["stderr_tail"]
+        return out
+    podlogs = importlib.import_module("loom_poolmgr.podlogs")
+    out.update(bare_window_summary(r["stdout"], w0, w1, podlogs.compiles_after))
+    return out
+
+
 def main(argv: list[str]) -> None:
     cmd = argv[0] if argv else ""
     data: Any = globals().get("M4_DATA")
+    if cmd == "pod-bare":
+        print(json.dumps(pod_bare(argv[1] if len(argv) > 1 else "", data)))
+        return
+    if cmd == "pod-bare-stop":
+        print(json.dumps(pod_bare_stop(argv[1] if len(argv) > 1 else "", data)))
+        return
     if cmd == "pod-ssh":
         out = ssh(data, str(data["script"]), timeout_s=float(data.get("timeout_s") or 60))
     elif cmd == "pod-sshd":
@@ -575,6 +980,8 @@ def main(argv: list[str]) -> None:
         out = pod_clock(data)
     elif cmd == "pod-logs":
         out = pod_logs(data)
+    elif cmd == "bare-window":
+        out = bare_window(data)
     else:
         raise SystemExit(f"m4_pod_checks: unknown command {cmd!r}")
     print(json.dumps(out))
