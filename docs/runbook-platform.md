@@ -669,6 +669,181 @@ against those hashes. The gateway logs one `event loop lag` line every 10 s (`do
 of the gateway, with the request lines). A copy that failed is a note in the item, never
 its failure; it means that pod's evidence was not kept.
 
+**The gateway's garbage-collection lines** (`loom_gateway.loop_lag`; measurement only, no
+gate reads them). Each `event loop lag` line counts the window's collections per
+generation (`gc_collections`), their total and longest pause (`gc_ms`, `gc_max_ms`) and
+`gc_gen2_dropped`. Every generation-2 collection (on the gateway's CPython 3.12, a full
+collection) also gets one `gc gen2` line of its own, written just after the window's
+counts are taken and before the `event loop lag` line of the window it fell in (so its
+`ts` is up to 10 s after the collection; use `gc_start`). The counts and the records are
+taken together with automatic collection held off, so a window's `gc_collections[2]`
+equals its `gc gen2` lines plus its `gc_gen2_dropped`. Two rare exceptions: the recorder
+failed (CPython then prints the exception to the gateway's stderr, and the counts still
+hold the collection), or a collection on another thread ended at the very moment the
+window was taken (its line and its count then fall in neighbouring windows; `gc_seq`
+still shows nothing was lost):
+- `gc_seq`: 1, 2, 3, ... per gateway process. A gap is a collection whose line was
+  dropped (more than 1,000 in one window), and the window line's `gc_gen2_dropped`
+  counts it. A gateway that stops writes its last lines on the way out (with a
+  `gc gen2 dropped` line if any were dropped); one that is killed loses that window's.
+- `gc_start`: when the collection started, UTC to the microsecond, on the same clock as
+  every line's `ts` (the kernel's wall clock). To lay it against a request, use the
+  request's receipt stamp: `created_at` of its usage event (`usage_events.created_at` in
+  Postgres, where `id` is the request line's `request_id`; contracts §7), the wall clock
+  to the microsecond, taken when the gateway's handler started. `pre_dispatch_ms` after
+  it the gateway sent the request on. The `request` line itself has no receipt stamp.
+  Its `ts` minus `latency_ms` is not one: `latency_ms` ends before the settle, but `ts`
+  is taken after it (the settle's Redis round trip, its retry sleeps of 50 and 100 ms
+  after a Redis error, the metrics and the upstream fields, and any pause in that span,
+  a collection included), and both are cut to whole ms. So it is late by the whole
+  settle, not measured, and a collection during the settle makes it late by that
+  collection: a request would then seem to span a collection its client never waited
+  for. Use it only when `created_at` cannot be read, and say so.
+- `gc_wall_ms`: how long the collection took (monotonic clock).
+- `gc_thread_cpu_ms`: CPU time the collecting thread used during it. `gc_process_cpu_ms`:
+  the whole process's CPU time over the same span.
+- `gc_thread_vcsw`, `gc_thread_ivcsw`: that thread's voluntary and involuntary context
+  switches during the collection (null where the kernel does not give them). A voluntary
+  switch is the thread blocking or waiting (for the GIL, for example); an involuntary one
+  is the kernel taking the CPU away from it.
+- Reading them together. The box is a virtual machine, and two kinds of lost time can
+  hide in these fields without any context switch: steal (the hypervisor runs something
+  else on the box's vCPU) and interrupt work (hard and soft interrupts, such as network
+  receive under C10's load, run on whatever thread the CPU was running). Whether the
+  kernel counts either as the thread's CPU time depends on how it was built and on what is
+  on at run time: `CONFIG_PARAVIRT_TIME_ACCOUNTING` with a steal clock from the hypervisor
+  takes steal out of a thread's CPU time, and `CONFIG_IRQ_TIME_ACCOUNTING`, when the
+  accounting is also on at run time, takes interrupt time out; without them, both count
+  as the collecting thread's CPU. Neither has been checked on the box (Amazon Linux 2023,
+  arm64). So:
+  - `gc_thread_cpu_ms` close to `gc_wall_ms` reads as the collection's own work only if
+    there was no steal and no interrupt time on that CPU during it. Without the checks
+    below, record it as "collection work, or steal or interrupt time counted as the
+    thread's CPU; not known which".
+  - Far below it, the thread was off the CPU for the difference (`gc_wall_ms` -
+    `gc_thread_cpu_ms`):
+    - Covered by `gc_process_cpu_ms` - `gc_thread_cpu_ms` (the process kept a CPU busy),
+      with voluntary switches: another gateway thread held the GIL. The gateway has other
+      Python threads: the `/metrics` server's threads, the `asyncio.to_thread` workers of
+      the settle spool and the loop's default executor (DNS lookups). On CPython 3.12 a
+      waiting thread asks for the GIL after 5 ms; the collection's own C code does not
+      hand it over, but the finalizers and weakref callbacks it runs and the hook's own
+      Python code can.
+    - Not covered by the process's CPU time, with involuntary switches: the kernel ran
+      something else on that CPU (the host did not run the process).
+    - Not covered, with 0 voluntary and 0 involuntary switches: the pattern of steal or
+      interrupt time that the kernel took out of the thread's CPU time. The line alone
+      cannot tell the two apart, or prove either.
+  - Anything between (part covered, both kinds of switch) is recorded as it reads, not
+    forced into one cause.
+  - The line alone cannot rule steal or interrupt time out. The box's CloudWatch agent
+    collects no CPU metrics (`deploy/cloudwatch-agent.json`), so they cannot be read after
+    the fact. To know them, read with a Run Command, before and after the rehearsal: the
+    `cpu` line of `/proc/stat` (its `irq`, `softirq` and `steal` columns, totals over the
+    whole rehearsal and all CPUs, not per collection); and once, whether the kernel
+    accounts them apart:
+    - The build: `grep -E 'CONFIG_(PARAVIRT_TIME|IRQ_TIME)_ACCOUNTING'
+      /boot/config-$(uname -r)`. A `=y` there shows only that the kernel was built with
+      the support: necessary, not sufficient. Unless it can be shown that the accounting
+      is on at run time, record interrupt time as not known, whatever the config says.
+    - A steal clock: `journalctl -k -b | grep -i 'stolen time'` (the kernel's messages of
+      the current boot, as journald kept them). The message is printed once, at boot, so
+      do not use `dmesg` for it: its ring buffer may have wrapped since boot. An empty
+      result reads as "no steal clock" only if the output still holds the boot's first
+      kernel lines; an empty result from a wrapped `dmesg`, or from a journal that no
+      longer holds them, is "not known", not "no steal clock".
+    With no steal clock, `/proc/stat`'s steal reads 0 whatever happened, so a 0 there
+    proves nothing. If these were not read, record steal and interrupt time as not known.
+- `gc_main_thread`: whether the collection ran on the event loop's thread.
+- `gc_count_start`: the collector's three counters at the start (`gc.get_count()`);
+  `gc_collected`, `gc_uncollectable`: what the collector says it freed and could not.
+
+Example (values made up):
+`{"ts":"2026-12-13T05:59:02.004+00:00","level":"info","logger":"loom_gateway.loop_lag","msg":"gc gen2","gc_seq":3,"gc_start":"2026-12-13T05:58:54.081412+00:00","gc_wall_ms":47.999,"gc_thread_cpu_ms":47.512,"gc_process_cpu_ms":47.88,"gc_thread_vcsw":0,"gc_thread_ivcsw":2,"gc_main_thread":true,"gc_count_start":[512,9,10],"gc_collected":1834,"gc_uncollectable":0}`.
+
+**The startup freeze** (`loop_lag.freeze_heap`, on a release with it). Why: in the free
+rehearsal legs of PR #155's CI runs (an x86 GitHub runner with mock pods, not the box) 3
+generation-2 collections took 51.0, 67.0 and 78.7 ms, each on the event loop's thread with
+`gc_thread_cpu_ms` equal to `gc_wall_ms`, each freeing few objects (680, 680, 5,859)
+(measured). Computed, not measured, by two readers who estimated each request's receipt
+as `ts` - `latency_ms` (the artifacts held no `created_at` and no C10 records file): each
+delayed the request then waiting on the loop by about its own length (for the third, the
+stall of the 6 requests then mid-stream is not known). A full collection walks every
+object that survives it, and most of the gateway's long-lived objects are probably built
+at startup (INFERRED: a probe on a Windows PC counted 157,441 objects at startup; the heap
+built in service was not measured). The share of a collection spent freeing garbage is
+not known. So once the app's startup is done (and the database role
+check has not failed), before the port binds, the gateway collects once, moves every
+object then alive to CPython's permanent generation (`gc.freeze()`; no collection examines
+it), collects again, and logs one line:
+`{"ts":"2026-12-13T05:40:11.204+00:00","level":"info","logger":"loom_gateway.loop_lag","msg":"gc frozen","gc_frozen":157441,"gc_frozen_before":377,"gc_startup_collected":4120,"gc_startup_collect_ms":38.512,"gc_after_freeze_collect_ms":0.204,"gc_frozen_seq":2}`
+(values made up).
+- `gc_frozen`, `gc_frozen_before`: the permanent generation's size after the freeze and
+  before it (`gc_frozen_before` is not zero without any `gc.freeze()`: CPython 3.12 moves
+  objects that have become immortal there during collections, `gcmodule.c` `update_refs`;
+  377 on the PC's CPython 3.12.15 with `-I -S`, not measured on the image).
+- `gc_startup_collected`, `gc_startup_collect_ms`: what the collection before the freeze
+  freed and how long it took (it also has its own `gc gen2` line); compare a collection
+  in service with this line of the same process, not with another process or runner.
+- `gc_after_freeze_collect_ms`: the collection after the freeze. It walks almost nothing;
+  it is there so the collector's count of long-lived objects (which `gc.freeze()` leaves
+  as it was) becomes the unfrozen heap. Without it the first full collection in service
+  would be held back and then walk everything built since startup at once.
+- `gc_frozen_seq`: the `gc_seq` of the second collection. A `gc gen2` line of the same
+  process with a higher `gc_seq` is a collection in service; one at or below it was at
+  startup. A new process (a restart) starts `gc_seq` at 1 again and logs its own
+  `gc frozen` line.
+- "Windows after the freeze" are the `event loop lag` lines whose window started after the
+  `gc frozen` line's `ts` (window start = `ts` - `window_s`). The window the `gc frozen`
+  line falls in (usually the first; a later one when the app's startup took longer than
+  `window_s`, for example a slow database or Redis) started before the freeze and holds
+  both startup collections in its `gc_max_ms` and `lag_max_ms`. The freeze's two
+  collections run on the loop at once, so no window closes during them; windows before
+  that one may hold other startup work and other startup collections (`gc_seq` at or below
+  `gc_frozen_seq`).
+- A skipped collection: on CPython 3.12 `gc.collect()` does nothing and returns 0 while
+  another thread's collection is still running (`gcmodule.c` `gc_collect_impl`; the
+  metrics listener's thread is already up, and a collection there can give up the GIL in
+  a callback or a finalizer). Not seen; read from CPython's source. Then the `gc frozen`
+  line shows `gc_startup_collected` 0 and `gc_startup_collect_ms` about 0, the freeze also
+  freezes the garbage that collection had not yet freed, and that other collection's
+  `gc gen2` line (`gc_main_thread` false) may carry a `gc_seq` above `gc_frozen_seq`
+  although it ran at startup. With such a `gc frozen` line, read the first `gc gen2` line
+  above `gc_frozen_seq` with `gc_main_thread` false and a `gc_start` before the `gc frozen`
+  line's `ts` as that startup collection, not as one in service.
+- What the freeze does not cover: objects built while serving (caches, metric children,
+  pooled pod connections, the router's statistics) are walked by every full collection as
+  before. A frozen object that later becomes cyclic garbage is never freed, nor is what it
+  holds when it dies, which can include objects built in service (no collection scans the
+  permanent generation, so its references keep their targets alive). Candidates are the
+  TLS transport generation built at startup, once the first CA reload retires it, and a
+  database connection opened at startup and later recycled; whether either ends as cyclic
+  garbage (rather than freed by its reference count, which frees it normally) is not
+  checked. Later transport generations are built in service, are not frozen and are
+  collected as before. So it is a one-time leak per frozen object, of that object and what
+  it holds when it dies (mostly startup objects), not bounded by the startup heap alone;
+  not measured. It is memory only: the retired
+  transport is closed explicitly (`ReloadingTransport._close_later`) and psycopg_pool
+  closes a connection it recycles, so no socket or file descriptor stays open.
+  `gc.get_objects()` and `gc.get_referrers()` no longer return frozen objects (the
+  gateway calls neither).
+- After the freeze the collector no longer holds a full collection back for the startup
+  heap's size, so full collections in service may come more often than before, each
+  walking only what was built since. On CI, in the `m4-rehearsal` leg, about one
+  in-service collection per run is expected, probably inside C10's gateway repetition
+  (inferred from the generation-1 counts of that leg's runs before the freeze, not
+  measured; the `m1`, `m2-pool` and `m2-idle` legs' gateways also freeze, and no estimate
+  covers them: `m2-idle` holds M2's idle-stop wait); a collection inside C10 where
+  there was none before is not by itself a regression: read its `gc_wall_ms`.
+- Reading a long collection in service: few objects collected (`gc_collected` small)
+  means the walk of the heap built in service dominates; many means freeing garbage
+  dominates. Neither is a verdict on the freeze; record what the lines show.
+- How much the freeze removes on the box is not known until a run on the box reads these
+  lines. Whether the gateway pause of 2026-12-12 was a collection stays inferred, not
+  measured: no `gc gen2` lines exist for it, and a later run can show only whether
+  collections pause the box's gateway then, not what caused that pause. No gate reads
+  these lines.
+
 ## 11. Backups, restore drill, teardown (B21, B22)
 
 RDS: automated backups (7 days) and point-in-time recovery. Data volume: daily EBS
