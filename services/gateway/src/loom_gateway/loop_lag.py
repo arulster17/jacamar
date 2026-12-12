@@ -30,10 +30,11 @@ gateway's generation-2 pauses before any fix is named) also gets one `gc gen2` l
 own (`Gen2Log`), logged by this task at the end of the window it fell in, before that
 window's `event loop lag` line: `gc_seq` (1, 2, ... per process; a gap is a counted drop),
 `gc_start` (wall clock, `time.time()`, UTC to the µs: the clock of every line's `ts`),
-`gc_wall_ms` (monotonic), `gc_thread_cpu_ms` (the collecting thread's CPU time over it:
-about equal to `gc_wall_ms` reads collection work, far below it reads the thread off the
-CPU), `gc_process_cpu_ms`, `gc_thread_vcsw` and `gc_thread_ivcsw` (that thread's voluntary
-and involuntary context switches over it; Linux `RUSAGE_THREAD`, null elsewhere),
+`gc_wall_ms` (monotonic), `gc_thread_cpu_ms` (the collecting thread's CPU time over it;
+how to read it against `gc_wall_ms`, steal and interrupt time included: the rule in
+docs/runbook-platform.md §10, "The gateway's garbage-collection lines"),
+`gc_process_cpu_ms`, `gc_thread_vcsw` and `gc_thread_ivcsw` (that thread's voluntary and
+involuntary context switches over it; Linux `RUSAGE_THREAD`, null elsewhere),
 `gc_main_thread`, `gc_count_start` (`gc.get_count()` at the start) and the collector's
 `gc_collected` and `gc_uncollectable`. At most `GEN2_MAX_RECORDS` per window are held;
 the rest are counted in the window line's `gc_gen2_dropped`. On CPython 3.12 (the

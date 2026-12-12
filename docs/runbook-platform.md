@@ -710,11 +710,12 @@ still shows nothing was lost):
   hide in these fields without any context switch: steal (the hypervisor runs something
   else on the box's vCPU) and interrupt work (hard and soft interrupts, such as network
   receive under C10's load, run on whatever thread the CPU was running). Whether the
-  kernel counts either as the thread's CPU time depends on how it was built:
-  `CONFIG_PARAVIRT_TIME_ACCOUNTING` with a steal clock from the hypervisor takes steal
-  out of a thread's CPU time, and `CONFIG_IRQ_TIME_ACCOUNTING` takes interrupt time out;
-  without them, both count as the collecting thread's CPU. Neither has been checked on the
-  box (Amazon Linux 2023, arm64). So:
+  kernel counts either as the thread's CPU time depends on how it was built and on what is
+  on at run time: `CONFIG_PARAVIRT_TIME_ACCOUNTING` with a steal clock from the hypervisor
+  takes steal out of a thread's CPU time, and `CONFIG_IRQ_TIME_ACCOUNTING`, when the
+  accounting is also on at run time, takes interrupt time out; without them, both count
+  as the collecting thread's CPU. Neither has been checked on the box (Amazon Linux 2023,
+  arm64). So:
   - `gc_thread_cpu_ms` close to `gc_wall_ms` reads as the collection's own work only if
     there was no steal and no interrupt time on that CPU during it. Without the checks
     below, record it as "collection work, or steal or interrupt time counted as the
@@ -740,8 +741,17 @@ still shows nothing was lost):
     the fact. To know them, read with a Run Command, before and after the rehearsal: the
     `cpu` line of `/proc/stat` (its `irq`, `softirq` and `steal` columns, totals over the
     whole rehearsal and all CPUs, not per collection); and once, whether the kernel
-    accounts them apart (`grep -E 'CONFIG_(PARAVIRT_TIME|IRQ_TIME)_ACCOUNTING'
-    /boot/config-$(uname -r)`, and `dmesg | grep -i 'stolen time'` for a steal clock).
+    accounts them apart:
+    - The build: `grep -E 'CONFIG_(PARAVIRT_TIME|IRQ_TIME)_ACCOUNTING'
+      /boot/config-$(uname -r)`. A `=y` there shows only that the kernel was built with
+      the support: necessary, not sufficient. Unless it can be shown that the accounting
+      is on at run time, record interrupt time as not known, whatever the config says.
+    - A steal clock: `journalctl -k -b | grep -i 'stolen time'` (the kernel's messages of
+      the current boot, as journald kept them). The message is printed once, at boot, so
+      do not use `dmesg` for it: its ring buffer may have wrapped since boot. An empty
+      result reads as "no steal clock" only if the output still holds the boot's first
+      kernel lines; an empty result from a wrapped `dmesg`, or from a journal that no
+      longer holds them, is "not known", not "no steal clock".
     With no steal clock, `/proc/stat`'s steal reads 0 whatever happened, so a 0 there
     proves nothing. If these were not read, record steal and interrupt time as not known.
 - `gc_main_thread`: whether the collection ran on the event loop's thread.
