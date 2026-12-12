@@ -18,6 +18,7 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import math
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -447,12 +448,15 @@ BARE_PREFLIGHT_OK = {
     "cache_salt": "accepted", "path": "bare", "python": BARE_PYTHON,
     "cgroup_cpu_stat": {"path": "/sys/fs/cgroup/cpu.stat", "nr_throttled": 7},
 }  # fmt: skip
+# `m4_pod_checks bare-window`'s read of a window both records cover: "per-second" stands
+# for one sampler line a second of the window, "per-minute" for one guard summary a minute
+# (the fake fills them in from the window it is asked for).
 BARE_WINDOW_OK = {
     "clock": "pod",
-    "sampler": {"files": 1, "s_lines": 8, "first_t": 0.0, "last_t": 0.0, "max_gap_s": 1.0,
-                "next_after_end_t": 1.0},
+    "sampler": {"files": 1, "s_lines": "per-second", "first_t": 0.0, "last_t": 0.0,
+                "max_gap_s": 1.0, "next_after_end_t": 1.0},
     "guard": {"files": 1, "started_before": 0.0, "stopped_in_window": False,
-              "summaries_in_window": 0, "next_summary_after_end_t": 1.0},
+              "summaries_in_window": "per-minute", "next_summary_after_end_t": 1.0},
     "signs": {"total": 0, "guard_signs": 0, "guard_sign_kinds": [], "stall_seconds": [],
               "compiler_seconds": 0, "files": 0, "files_not_listed": 0},
     "problems": [],
@@ -673,7 +677,13 @@ class Box:
         def bare_window(args: list[str], stdin: str) -> str:
             data = _data(stdin)
             self.bare_windows.append(data)
-            return json.dumps({"rc": 0, "window": data["window"], **self.bare_window}) + "\n"
+            doc = json.loads(json.dumps(self.bare_window))
+            w = float(data["window"][1]) - float(data["window"][0])
+            if (doc.get("sampler") or {}).get("s_lines") == "per-second":
+                doc["sampler"]["s_lines"] = math.ceil(w)
+            if (doc.get("guard") or {}).get("summaries_in_window") == "per-minute":
+                doc["guard"]["summaries_in_window"] = math.floor(w / 60.0)
+            return json.dumps({"rc": 0, "window": data["window"], **doc}) + "\n"
 
         k.runner.scripts["c10-direct"] = direct
         k.runner.scripts["c10-direct-preflight"] = preflight
@@ -682,12 +692,22 @@ class Box:
         k.runner.scripts["pod-bare-stop"] = pod_bare_stop
         k.runner.scripts["bare-window"] = bare_window
         k.runner.scripts["mock-timing"] = self.mock
-        k.runner.scripts["engine-metrics"] = lambda args, stdin: (
-            'vllm:time_to_first_token_seconds_bucket{le="0.5"} 10\n'
-            'vllm:time_to_first_token_seconds_bucket{le="+Inf"} 10\n'
-            "vllm:time_to_first_token_seconds_count 10\n"
-            "vllm:time_to_first_token_seconds_sum 2.5\n"
-        )
+        # The engine's page: its TTFT counters grow by 10 requests of 250 ms at every read,
+        # so every window (a read at each edge) has vLLM's TTFT mean 250 ms (the bare arm's
+        # validity compares B's window's with the paired direct one's).
+        self.engine_reads = 0
+
+        def engine(args: list[str], stdin: str) -> str:
+            self.engine_reads += 1
+            n = self.engine_reads
+            return (
+                f'vllm:time_to_first_token_seconds_bucket{{le="0.5"}} {10 * n}\n'
+                f'vllm:time_to_first_token_seconds_bucket{{le="+Inf"}} {10 * n}\n'
+                f"vllm:time_to_first_token_seconds_count {10 * n}\n"
+                f"vllm:time_to_first_token_seconds_sum {2.5 * n}\n"
+            )
+
+        k.runner.scripts["engine-metrics"] = engine
 
 
 def setup(

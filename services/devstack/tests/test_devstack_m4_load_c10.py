@@ -141,7 +141,7 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert n["verdict"] == "pass" and len(n["attempts"]) == 1
     assert n["rate_req_s"] == pytest.approx(RATE_8B) and n["gpus"] == 1
     assert n["lab"]["ttft_p95_ms"]["hi"] == pytest.approx(360.854)
-    assert set(n["rules"]) == {"a", "b", "c", "c2", "r", "order"}
+    assert set(n["rules"]) == {"a", "b", "c", "c2", "r", "bare", "order"}
     attempt = n["attempts"][0]
     # G D B | B D G | B D G (the bare arm B, the draft package's order): each plan on all
     # three arms, never two gateway repetitions in a row; without B the gateway and direct
@@ -163,7 +163,10 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert attempt["verdict"] == "pass" and attempt["rtt_p95_ms"] == pytest.approx(10.0)
     assert attempt["rtt"]["gateway_hist_p95_ms"] == pytest.approx(23.5)
     assert attempt["rtt"]["c_term_source"] == "histogram bucket lower edge"
-    assert attempt["bounds"]["ttft_p95_ms_max"] == pytest.approx(360.854 + 10.0 + 10)
+    # (c) against the bare arm B (290 ms): B + the TTFT allowance + R_c + §9 Q3's 10 ms.
+    assert attempt["bounds"]["c"]["ttft_p95_ms_max"] == pytest.approx(290.0 + 10.0 + 10.0 + 10)
+    assert attempt["bounds"]["a"]["ttft_p95_ms_max"] == pytest.approx(290.0 + 10.0 + 21.0)
+    assert attempt["gates"]["bare"]["source"] == "measured"
     assert attempt["product"] == [] and attempt["rules"] == dict.fromkeys(
         ["c", "r", "a", "b", "c2"], "pass"
     )
@@ -176,7 +179,17 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert gates["b"]["bound"] == pytest.approx(305.0) and gates["b"]["pass"]
     # (a)'s RTT term: the smaller exact p95 (per connection: 20, 21 x 3 reps).
     assert attempt["rtt"]["direct_raw"]["p95_ms"] == pytest.approx(21.0)
-    assert gates["a"]["ttft_p95_ms"]["bound"] == pytest.approx(360.854 + 21.0, abs=1e-3)
+    # (a) against B (290 ms) + the TTFT allowance + that RTT term; the Lab row is not a
+    # bound, only information beside the rules.
+    assert gates["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 10.0 + 21.0, abs=1e-3)
+    assert gates["a"]["tpot_p95_ms"]["bound"] == pytest.approx(30.0 + 1.0)
+    assert gates["a"]["output_tok_s"]["bound"] == pytest.approx(
+        0.99 * est["direct"]["output_tok_s"]["mean"], abs=1e-3
+    )
+    assert attempt["bare"]["beside_rules"]["lab"]["direct"]["ttft_p95_ms"]["lab_hi"] == (
+        pytest.approx(360.854)
+    )
+    assert attempt["bare"]["beside_rules"]["gated"] is False
     assert gates["r"]["pass"] and [p["slack"] for p in attempt["pairs"]] == [5, 5, 5]
     gw = [r for r in attempt["reps"] if r["path"] == "gateway"]
     dr = [r for r in attempt["reps"] if r["path"] == "direct"]
@@ -257,21 +270,22 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
 def test_c10_rtt_term_is_never_inside_a_bucket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """385 ms on the gateway path passed the old rule (Lab high + 23.5 ms interpolated + 10
-    ms = 394.354) but not the bucket's lower edge (Lab high + 10 + 10 = 380.854): (c)
-    misses (§9 Q11, audit 2.7). 380 ms passes both."""
-    ctx, _, _, box = setup(tmp_path, monkeypatch, {"ttft": 0.385})
-    box.direct_profiles = [{"ttft": 0.380}]
+    """(c) against the bare arm B (290 ms): 325 ms on the gateway path would pass with the
+    histogram's interpolated RTT term (B + 10 + 23.5 + 10 = 333.5) but not with the
+    bucket's lower edge (B + 10 + 10 + 10 = 320): (c) misses (§9 Q11, audit 2.7). 320 ms
+    passes."""
+    ctx, _, _, box = setup(tmp_path, monkeypatch, {"ttft": 0.325})
+    box.direct_profiles = [{"ttft": 0.316}]
     res = run_c10(ctx)
     assert res.status == "FAIL" and len(res.numbers["attempts"]) == 1
-    assert res.numbers["attempts"][0]["misses"][0].startswith("TTFT p95 385.0 > 380.854")
-    ctx, _, _, box = setup(tmp_path / "ok", monkeypatch, {"ttft": 0.380})
-    box.direct_profiles = [{"ttft": 0.375}]
+    assert res.numbers["attempts"][0]["misses"][0].startswith("TTFT p95 325.0 > 320.000")
+    ctx, _, _, box = setup(tmp_path / "ok", monkeypatch, {"ttft": 0.320})
+    box.direct_profiles = [{"ttft": 0.315}]
     assert run_c10(ctx).status == "PASS"
     # Metrics gone after the preflight: no RTT samples, so (c) adds 0 ms and misses. A miss
-    # of the old rule stays a miss although the gateway windows are also invalid now.
-    ctx, _, _, box = setup(tmp_path / "b", monkeypatch, {"ttft": 0.380})
-    box.direct_profiles = [{"ttft": 0.375}]
+    # stays a miss although the gateway windows are also invalid now.
+    ctx, _, _, box = setup(tmp_path / "b", monkeypatch, {"ttft": 0.320})
+    box.direct_profiles = [{"ttft": 0.315}]
     box.metrics_fail_from = 3
     res = run_c10(ctx)
     first = res.numbers["attempts"][0]
@@ -312,7 +326,8 @@ def test_c10_fails_on_the_first_miss(tmp_path: Path, monkeypatch: pytest.MonkeyP
     res = run_c10(ctx)
     assert res.status == "FAIL" and res.numbers["verdict"] == "miss"
     assert len(res.numbers["attempts"]) == 1 and len(fake.calls) == 3
-    assert any("TPOT p95 50.0 > 42.681" in n for n in res.notes), res.notes
+    # Against B's TPOT p95 (30 ms) + the TPOT allowance.
+    assert any("TPOT p95 50.0 > 31.000" in n for n in res.notes), res.notes
 
 
 def test_c10_error_rate_over_one_percent_misses(
@@ -786,9 +801,9 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     assert attempt["gates"]["b"]["gated"] is False and attempt["gates"]["b"]["pass"] is False
     # The report never says "pass" for a check the rehearsal did not make or gate.
     assert attempt["rules"] == {
-        "c": judge.LAB_NOT_COMPARED,
+        "c": judge.NO_BARE_ARM_REHEARSAL,
         "r": "pass",
-        "a": judge.LAB_NOT_COMPARED,
+        "a": judge.NO_BARE_ARM_REHEARSAL,
         "b": judge.NOT_GATED,
         "c2": judge.NOT_GATED,
     }
@@ -820,7 +835,7 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     assert g_rep["out_of_pod"]["population"] == g_rep["out_of_pod"]["joined"] > 0
     assert d_rep["out_of_pod"]["missing"] == 0 and d_rep["out_of_pod"]["p95_ms"] == 3.5
     assert forms["c2_pooled"]["gated"] is False
-    assert forms["a"] == forms["c"] == judge.LAB_NOT_COMPARED
+    assert forms["a"] == forms["c"] == judge.NO_BARE_ARM_REHEARSAL
     # Which attempt the forms come from, and its verdict, next to them.
     assert forms["attempt"] == 0 and forms["verdict"] == attempt["verdict"] == "pass"
     assert forms["invalid_reasons"] == attempt["invalid_reasons"] == []

@@ -1,9 +1,13 @@
 """C10's gates and verdict (`m4_c10_judge`, docs/phase1-m4-spec.md §4 C10, §9 Q10), as pure
-functions of what an attempt measured: (a) the direct path against the Lab with its raw
-RTT, (b) the gateway path within 10 ms of the direct path, (c) the old rule kept, (r)
-connection reuse per pair; the like-for-like invalid rules; the verdict order and the
-strictness it guarantees (a pass needs the old rule's pass; an old miss is never
-re-labelled invalid); observations without inferred causes; the gateway log's split.
+functions of what an attempt measured: (a) the direct path against the same-pod bare arm
+B with its raw RTT, (b) the gateway path within 10 ms of the direct path, (c) the gateway
+path against B with its RTT term and §9 Q3's 10 ms, (r) connection reuse per pair; the
+like-for-like invalid rules; the verdict order and the strictness it guarantees (every part
+of C10 but the Lab-row terms of (a) and (c), which the owner replaced by B on 2026-12-12,
+never looser than the frozen old rule; an old miss is never re-labelled invalid);
+observations without inferred causes; the gateway log's split. B's own rules (its
+validity classes, the bounding rule, "no bare arm"): `test_devstack_m4_c10_bare_rule.py`.
+The allowances against B are the package's proposal (2026-12-12), not approved.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import itertools
 import json
 from typing import Any
 
+import devstack_m4_c10_bare_cases as cases
 import devstack_m4_c10_old_rule as old_rule
 import numpy as np
 import pytest
@@ -25,6 +30,9 @@ from loom_devstack import m4_c10_judge as judge
 from loom_devstack import m4_items_load as load
 
 LAB = load.lab_figures("8b", [REPO])  # TTFT p95 high 360.854, TPOT high 42.681, tok/s lo 627.6
+# The bare arm B these tests judge against by default: TTFT p95 290 ms, TPOT 30 ms, the
+# same tokens as the paths (so (a) is D <= 290 + 10 + R_raw, (c) G <= 290 + 10 + R_c + 10).
+DEFAULT = object()
 
 
 def summary(
@@ -81,13 +89,15 @@ def oop_record(path: str, p95: float | None = None, missing: int = 0) -> dict[st
 def attempt(
     g_ttft: float, d_ttft: float, *, r_hist: float = 23.5, r_raw: float | None = 21.0,
     reps: list[dict[str, Any]] | None = None, rehearsal: bool = False, lab: Any = LAB,
-    g_fail: int = 0, d_tpot: float = 0.030, d_tokens: int = 400,
+    g_fail: int = 0, d_tpot: float = 0.030, d_tokens: int = 400, bare: Any = DEFAULT,
 ) -> dict[str, Any]:  # fmt: skip
     a: dict[str, Any] = {
         "reps": reps
         if reps is not None
         else [rep(p, n) for n in range(3) for p in ("direct", "gateway")]
     }
+    if bare is DEFAULT:  # the rehearsal has no bare arm; a paid attempt B for every rep
+        bare = None if rehearsal else cases.arm(reps=max(r["rep"] for r in a["reps"]) + 1)
     raw = judge.rtt_raw([] if r_raw is None else [r_raw] * 5, [])
     judge.judge_attempt(
         a,
@@ -97,6 +107,7 @@ def attempt(
         raw_rtt=raw,
         lab=lab,
         rehearsal=rehearsal,
+        bare=bare,
     )
     return a
 
@@ -117,17 +128,29 @@ FACTS = (
     "direct_failed",  # the direct path failed: invalid in both
 )
 # The gateway path's TTFT p95 and the direct path's: a pass; a gateway inside the old
-# interpolated RTT term only (old pass, current (c) miss); a miss.
+# interpolated RTT term only; a (b) miss.
 TTFT_G = (300.0, 385.0, 500.0)
 TTFT_D = {300.0: 295.0, 385.0: 380.0, 500.0: 295.0}
 R_NEW = (2, 40)  # the gateway's new upstream connections: (r) pass, (r) miss
+# "Every part of C10 but the Lab-row terms of (a) and (c)" (the owner's decision of
+# 2026-12-12, by name, replaced those terms by the bare arm B): the frozen old rule
+# without its Lab-row terms (no Lab row: it then checks (a)'s and (c)'s error rates only),
+# against the current rule with a B slow enough that its own terms of (a) and (c) always
+# pass (600 ms, valid, complete). What B's terms and faults add is checked against that
+# below (`test_b_only_adds_a_miss_an_invalid_or_a_not_run`).
+NEUTRAL_B_TTFT_S = 0.600
+
+
+def neutral_bare() -> judge.BareArm:
+    return cases.arm(ttft_s=NEUTRAL_B_TTFT_S)
 
 
 def facts_attempt(
-    facts: dict[str, bool], g_ttft: float, r_new: int, *, current: bool
+    facts: dict[str, bool], g_ttft: float, r_new: int, *, current: bool, bare: Any = DEFAULT
 ) -> dict[str, Any]:
-    """One attempt with `facts`, judged by the current rule (`current`) or the frozen old
-    one, on the same summaries and connection counts."""
+    """One attempt with `facts`, judged by the current rule (`current`, with `bare`, the
+    neutral B by default) or the frozen old one without its Lab-row terms, on the same
+    summaries and connection counts."""
     reps = []
     for n in range(3):
         g_invalid: list[str] = []
@@ -158,9 +181,10 @@ def facts_attempt(
     raw = judge.rtt_raw([21.0] * 5, [])
     if current:
         judge.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
-                            rehearsal=False)  # fmt: skip
+                            rehearsal=False,
+                            bare=neutral_bare() if bare is DEFAULT else bare)  # fmt: skip
     else:
-        old_rule.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=23.5, raw_rtt=raw, lab=LAB,
+        old_rule.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=23.5, raw_rtt=raw, lab=None,
                                rehearsal=False)  # fmt: skip
     return a
 
@@ -181,7 +205,8 @@ def all_cases() -> list[tuple[dict[str, bool], float, int]]:
 
 @functools.cache
 def case_verdicts() -> tuple[tuple[dict[str, bool], float, int, str, str], ...]:
-    """Every case with its (old, current) verdicts, judged once per session."""
+    """Every case with its (old without the Lab terms, current with the neutral B)
+    verdicts, judged once per session."""
     return tuple(
         (
             facts,
@@ -194,13 +219,16 @@ def case_verdicts() -> tuple[tuple[dict[str, bool], float, int, str, str], ...]:
     )
 
 
-def test_the_new_verdict_is_never_looser_than_the_old_rule() -> None:
+def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms() -> None:
     """Every combination of raw facts (2^8 x 3 TTFTs x 2 reuse counts), judged by the
-    frozen old rule and the current one on the same data: a current pass is an old pass;
-    an old invalid is never a current pass; an old miss is a current miss unless an input
-    the user listed as invalid (the test client fell behind, `acceptance` at its CPU
-    limit, a missing stats sample) or the direct path's failure makes it unknown (the old
-    rule re-ran a miss too, so no re-run is gained: the loop test below)."""
+    frozen old rule without its Lab-row terms and the current one with B's terms always
+    passing, on the same data: a current pass is an old pass; an old invalid is never a
+    current pass; an old miss is a current miss unless an input the user listed as
+    invalid (the test client fell behind, `acceptance` at its CPU limit, a missing stats
+    sample) or the direct path's failure makes it unknown (the old rule re-ran a miss too,
+    so no re-run is gained: the loop test below). So every part of C10 but the Lab-row
+    terms of (a) and (c) is never looser; those terms are exempt by the owner's decision
+    alone (`test_the_lab_terms_are_exempt_by_the_owners_decision_only`)."""
     pairs = set()
     for facts, g, r, old, new in case_verdicts():
         pairs.add((old, new))
@@ -213,8 +241,9 @@ def test_the_new_verdict_is_never_looser_than_the_old_rule() -> None:
             listed = ("client_saturated", "acceptance_cpu", "stats_missing", "direct_failed")
             assert any(facts[x] for x in listed), (facts, g, r)
     # Every kind of disagreement the change makes is one the old rule was looser on.
-    assert ("pass", "miss") in pairs and ("invalid", "miss") in pairs
+    assert ("invalid", "miss") in pairs  # a CPU-bound gateway, a TLS reload, a pod change
     assert ("pass", "invalid") in pairs  # a missing stats sample, no longer a pass
+    assert ("pass", "pass") in pairs and ("miss", "miss") in pairs
 
 
 @pytest.mark.parametrize("length", [1, 2, 3])
@@ -242,6 +271,80 @@ def new_c10_loop(verdicts: list[str]) -> tuple[str, int]:
         if outcome is not None:
             return outcome, len(used)
     return "another attempt", len(used)  # the sequence ended where c10 would run one more
+
+
+def _b_variants() -> dict[str, judge.BareArm | None]:
+    """B's kinds against the neutral B: its test client failed (class (1)); slower for
+    another reason (class (2)); a stall sign in its window (class (3)); no bare arm at all;
+    a B fast enough that the paths miss its terms of (a) and (c)."""
+    stall = cases.window_read(signs={"total": 1, "stall_seconds": [104.0]})
+    t = NEUTRAL_B_TTFT_S
+    return {
+        "client": cases.arm(ttft_s=t, docs={0: {"faults": ["client_saturated_count 1 > 0"]}}),
+        "other": cases.arm(ttft_s=t, docs={1: {"cgroup": {"nr_throttled_rise": 2}}}),
+        "stall": cases.arm(ttft_s=t, docs={2: {"guard_sampler": stall}}),
+        "none": None,
+        "fast": cases.arm(ttft_s=0.100),
+    }
+
+
+def test_b_only_adds_a_miss_an_invalid_or_a_not_run() -> None:
+    """Over every combination above, each kind of B against the neutral B on the same data
+    (the package's classes, proposed): no bare-arm reason turns a miss into anything else,
+    and none turns a non-pass into a pass. B's test client makes a would-be pass invalid;
+    another B fault or no bare arm makes it not run (C10 NOT RUN, never a pass); a stall
+    sign in B's window is a miss; a faster B adds misses."""
+    expect = {
+        "client": {"pass": "invalid", "miss": "miss", "invalid": "invalid"},
+        "other": {"pass": judge.NOT_RUN, "miss": "miss", "invalid": "invalid"},
+        "stall": {"pass": "miss", "miss": "miss", "invalid": "miss"},
+        "none": {"pass": judge.NOT_RUN, "miss": "miss", "invalid": "invalid"},
+    }
+    variants = _b_variants()
+    seen: set[tuple[str, str, str]] = set()
+    for facts, g, r, _, clean in case_verdicts():
+        for name, bare in variants.items():
+            got = facts_attempt(facts, g, r, current=True, bare=bare)["verdict"]
+            seen.add((name, clean, got))
+            if name == "fast":
+                assert got != "pass", (name, facts, g, r)
+                if clean in ("pass", "miss"):
+                    assert got == "miss", (name, facts, g, r)
+                continue
+            assert got == expect[name][clean], (name, clean, got, facts, g, r)
+    assert {("client", "pass", "invalid"), ("other", "pass", judge.NOT_RUN),
+            ("none", "pass", judge.NOT_RUN), ("fast", "pass", "miss")} <= seen  # fmt: skip
+
+
+def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
+    """The one place the current rule is looser than the old one, by the owner's decision
+    of 2026-12-12 (by name; not "at least as strict"): a slower engine on this pod (B at
+    430 ms) with paths that add little to it (D 436, G 440): the old rule misses (a) and
+    (c) against the October Lab row (D 436 > 360.854 + 21), the current one passes against
+    B. The same data with a platform that adds too much still misses (D 470 > 430 + 31)."""
+    all_cases()
+    slow = {t: summary(t / 1000) for t in (436.0, 440.0, 470.0, 475.0)}
+    b = cases.arm(ttft_s=0.430)
+
+    def judged_by(old: bool, g: float, d: float) -> dict[str, Any]:
+        a: dict[str, Any] = {"reps": [rep(p, n) for n in range(3) for p in ("direct", "gateway")]}
+        raw = judge.rtt_raw([21.0] * 5, [])
+        if old:
+            old_rule.judge_attempt(a, [slow[g]] * 3, [slow[d]] * 3, rtt_hist_p95_ms=10.0,
+                                   raw_rtt=raw, lab=LAB, rehearsal=False)  # fmt: skip
+        else:
+            judge.judge_attempt(a, [slow[g]] * 3, [slow[d]] * 3, rtt_hist_p95_ms=10.0,
+                                raw_rtt=raw, lab=LAB, rehearsal=False, bare=b)  # fmt: skip
+        return a
+
+    assert judged_by(True, 440.0, 436.0)["verdict"] == "miss"
+    now = judged_by(False, 440.0, 436.0)
+    assert now["verdict"] == "pass", now["misses"]
+    assert now["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(430.0 + 10.0 + 21.0)
+    assert now["gates"]["c"]["ttft_p95_ms"]["bound"] == pytest.approx(430.0 + 10.0 + 10 + 10)
+    too_much = judged_by(False, 475.0, 470.0)
+    assert too_much["verdict"] == "miss"
+    assert "(a) direct TTFT p95 470.0 > 461.000" in too_much["misses"]
 
 
 def test_old_and_current_differ_where_the_user_asked() -> None:
@@ -307,9 +410,10 @@ def test_c_rtt_term_is_never_inside_a_bucket() -> None:
     term, rec = load.c_rtt_term(h, [[45.0] * 10])  # raw above: the interpolated stays
     assert term == pytest.approx(39.474, abs=1e-3)
     assert load.c_rtt_term(load.Hist(), [])[0] == 0.0
-    # A gateway TTFT between the two bounds: the old rule passed it, (c) misses now.
-    a = attempt(405.0, 400.0, r_hist=39.474)
-    b = attempt(405.0, 400.0, r_hist=31.0)
+    # A gateway TTFT between the two bounds against B (290 + 10 + R_c + 10): it passes
+    # with the interpolated term (349.474), (c) misses with the raw one (341).
+    a = attempt(345.0, 340.0, r_hist=39.474)
+    b = attempt(345.0, 340.0, r_hist=31.0)
     assert a["rules"]["c"] == "pass" and b["rules"]["c"] == "miss"
 
 
@@ -321,14 +425,14 @@ def test_a_pass_on_both_paths() -> None:
 
 
 def test_a_misses_while_b_and_c_pass() -> None:
-    """The direct path, without the gateway, 390 ms against the Lab's high + its raw RTT
-    (381.854): (a) misses although the gateway path is within (b) and (c)."""
-    a = attempt(395.0, 390.0, r_hist=40.0)
+    """The direct path, without the gateway, 325 ms against B (290) + the TTFT allowance +
+    its raw RTT (321): (a) misses although the gateway path is within (b) and (c)."""
+    a = attempt(330.0, 325.0, r_hist=40.0)
     assert a["verdict"] == "miss"
     assert a["gates"]["c"]["ttft_p95_ms"]["pass"] and a["gates"]["b"]["pass"]
-    assert a["misses"] == ["(a) direct TTFT p95 390.0 > 381.854"]
-    assert any("(a): the direct path, without the gateway, is 8.1 ms" in o
-               for o in a["observations"])  # fmt: skip
+    assert a["misses"] == ["(a) direct TTFT p95 325.0 > 321.000"]
+    assert any("(a): the direct path, without the gateway, is 4.0 ms over its bound against"
+               " the bare arm" in o for o in a["observations"])  # fmt: skip
 
 
 @pytest.mark.parametrize(("over", "verdict"), [(10.5, "miss"), (9.5, "pass"), (10.0, "pass")])
@@ -339,26 +443,27 @@ def test_b_is_the_gateways_ten_ms(over: float, verdict: str) -> None:
         assert a["misses"] == [f"(b) gateway TTFT p95 {300.0 + over} > 310.000"]
 
 
-def test_a_gates_the_direct_paths_tpot_and_tok_s_against_the_lab() -> None:
-    """(a) is not TTFT alone: a direct path slower per token than the Lab's high, or with
-    less output than the Lab's low, misses although the gateway path passes (c) and (b)."""
+def test_a_gates_the_direct_paths_tpot_and_tok_s_against_the_bare_arm() -> None:
+    """(a) is not TTFT alone: a direct path slower per token than B + the TPOT allowance,
+    or with less output than the tok/s share of B's, misses although the gateway path
+    passes (c) and (b)."""
     a = attempt(300.0, 295.0, d_tpot=0.050)
     assert a["verdict"] == "miss" and a["gates"]["c"]["tpot_p95_ms"]["pass"]
-    assert a["misses"] == ["(a) direct TPOT p95 50.0 > 42.681"]
-    # 36 measured requests x 100 tokens in 9 s: 400 tok/s, below the Lab's low (627.6).
+    assert a["misses"] == ["(a) direct TPOT p95 50.0 > 31.000"]
+    # 36 measured requests x 100 tokens in 9 s: 400 tok/s; B 1600 tok/s, x 0.99 = 1584.
     a = attempt(300.0, 295.0, d_tokens=100)
     assert a["verdict"] == "miss" and a["gates"]["c"]["output_tok_s"]["pass"]
-    assert a["misses"] == ["(a) direct output tok/s 400.0 < 627.574"]
+    assert a["misses"] == ["(a) direct output tok/s 400.0 < 1584.000"]
     assert a["gates"]["a"]["output_tok_s"]["pass"] is False
 
 
 def test_c_is_kept_when_the_raw_rtt_is_above_the_histograms() -> None:
-    """(a) and (b) alone allow G <= Lab high + R_raw + 10 ms, looser than the old rule when
-    R_raw > R_hist; keeping (c) makes the new rule never looser than the old one."""
-    a = attempt(389.0, 380.0, r_hist=0.0, r_raw=40.0)
+    """(a) and (b) alone allow G <= B + 10 + R_raw + 10 ms, looser than (c) when R_raw >
+    R_c; (c) keeps its own term: G 345 > 290 + 10 + 0 + 10 misses."""
+    a = attempt(345.0, 338.0, r_hist=0.0, r_raw=40.0)
     assert a["gates"]["a"]["ttft_p95_ms"]["pass"] and a["gates"]["b"]["pass"]
     assert a["verdict"] == "miss"
-    assert a["misses"] == ["TTFT p95 389.0 > 370.854"]
+    assert a["misses"] == ["TTFT p95 345.0 > 310.000"]
 
 
 def test_the_raw_rtt_term_is_exact_and_the_smaller_of_its_two_figures() -> None:
@@ -373,7 +478,7 @@ def test_the_raw_rtt_term_is_exact_and_the_smaller_of_its_two_figures() -> None:
 
 def test_no_raw_rtt_adds_nothing_to_a_and_says_so() -> None:
     a = attempt(300.0, 365.0, r_raw=None)
-    assert a["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(360.854)
+    assert a["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 10.0)
     assert a["verdict"] == "miss"
     assert "no raw RTT sample" in a["notes"][0]
 
@@ -452,7 +557,9 @@ def test_prefix_cache_hits_must_be_small_and_alike(
 ) -> None:
     reps = [rep(p, n, cached=g_cached if p == "gateway" else d_cached) for n in range(3)
             for p in ("direct", "gateway")]  # fmt: skip
-    a = attempt(300.0, 295.0, reps=reps)
+    # B like-for-like with each direct repetition, so only (b)'s guard is under test.
+    b = cases.arm(docs={n: {"cached_prompt_fraction": d_cached} for n in range(3)})
+    a = attempt(300.0, 295.0, reps=reps, bare=b)
     assert (a["verdict"] == "invalid") is invalid, a["invalid_reasons"]
 
 
@@ -462,7 +569,9 @@ def test_the_direct_generators_loop_may_not_lag_more_than_the_gateway_clients(
 ) -> None:
     reps = [rep(p, n, lag=d_lag if p == "direct" else 2.0) for n in range(3)
             for p in ("direct", "gateway")]  # fmt: skip
-    assert (attempt(300.0, 295.0, reps=reps)["verdict"] == "invalid") is invalid
+    # B's loop lag the direct generator's, so only (b)'s guard is under test.
+    b = cases.arm(docs={n: {"loop_lag_ms": {"p99": d_lag}} for n in range(3)})
+    assert (attempt(300.0, 295.0, reps=reps, bare=b)["verdict"] == "invalid") is invalid
 
 
 @pytest.mark.parametrize(
@@ -538,7 +647,7 @@ def test_the_rehearsal_records_what_the_paid_b_guards_would_say_and_never_applie
 
 
 def test_rehearsal_labels_never_say_pass_for_a_check_not_made() -> None:
-    """The rehearsal has no Lab: (a) and (c) check only their error rates, and (b) is
+    """The rehearsal has no bare arm: (a) and (c) check only their error rates, and (b) is
     recorded, not gated. Their labels never say "pass"; (r), which the rehearsal gates,
     keeps "pass"; the verdict and every other field are as before (the user, 2026-12-08,
     "C10 rehearsal labels")."""
@@ -546,9 +655,9 @@ def test_rehearsal_labels_never_say_pass_for_a_check_not_made() -> None:
     a = attempt(300.0, 100.0, reps=reps, rehearsal=True, lab=None)  # (b) far over its bound
     assert a["verdict"] == "pass" and a["misses"] == [] and a["invalid_reasons"] == []
     assert a["rules"] == {
-        "c": judge.LAB_NOT_COMPARED,
+        "c": judge.NO_BARE_ARM_REHEARSAL,
         "r": "pass",
-        "a": judge.LAB_NOT_COMPARED,
+        "a": judge.NO_BARE_ARM_REHEARSAL,
         "b": judge.NOT_GATED,
         "c2": judge.NOT_GATED,
     }
@@ -582,7 +691,7 @@ def test_rehearsal_b_label_says_not_recorded_when_a_path_has_no_ttft() -> None:
     assert "b" not in a["gates"]
     assert a["rules"]["b"] == judge.B_NOT_RECORDED
     assert a["rules"]["c"] == "miss" and a["verdict"] == "miss"
-    assert a["rules"]["a"] == judge.LAB_NOT_COMPARED and a["rules"]["r"] == "pass"
+    assert a["rules"]["a"] == judge.NO_BARE_ARM_REHEARSAL and a["rules"]["r"] == "pass"
 
 
 @pytest.mark.parametrize(
@@ -824,7 +933,7 @@ def c2_facts_attempt(
     d_sum = [] if facts["direct_failed"] else [SUMMARY_CACHE[TTFT_D[g]]] * 3
     raw = judge.rtt_raw([21.0] * 5, [])
     judge.judge_attempt(b, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
-                        rehearsal=False)  # fmt: skip
+                        rehearsal=False, bare=neutral_bare())  # fmt: skip
     return b
 
 
@@ -1026,8 +1135,9 @@ def _c10_verdict(
     ("gw", "dr", "missed"),
     [
         ({}, {}, []),
-        # (a) alone misses: 390 > 360.854 + 21 (the kit's RTT p95); (b) and (c) hold.
-        ({"ttft": 0.375}, {"ttft": 0.390}, ["a"]),
+        # (a) alone misses: 325 > B 290 + 10 + 21 (the kit's RTT p95); (b) and (c) hold
+        # (320 <= 290 + 10 + 10 + 10).
+        ({"ttft": 0.320}, {"ttft": 0.325}, ["a"]),
         # c2 alone misses: 20 ms outside the pod on the gateway path against 3.5 + 10.
         ({"oop_ms": 20.0}, {}, ["c2"]),
     ],
@@ -1044,7 +1154,7 @@ def test_c10s_verdict_is_the_same_with_or_without_the_rows_min_rtt(
     assert base["status"] == ("FAIL" if missed else "PASS")
     (attempt,) = base["attempts"]
     assert sorted(k for k, v in attempt["rules"].items() if v != "pass") == missed
-    assert attempt["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(360.854 + 21.0)
+    assert attempt["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 10.0 + 21.0)
     assert stored and all(f[-1] == "min_rtt_ms" for f in stored)  # in the records file
     for i, rows in enumerate(
         ({"row_min_rtt_ms": 1e6}, {"row_min_rtt_ms": 0.0}, {"row_min_rtt_ms": None},

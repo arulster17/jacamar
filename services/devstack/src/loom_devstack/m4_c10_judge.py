@@ -1,25 +1,42 @@
 """C10's verdict (docs/phase1-m4-spec.md §4 C10, §5 "Load test", §9 Q3, Q10 and Q11): pure
 functions of what an attempt measured, so the rules are tested without a run.
 
-An attempt is 3 repetitions on each of two paths, on the same pod, interleaved in pairs
-that send the same requests at the same times (`m4_items_load.C10_ORDER`):
+DRAFT, NOT TO MERGE before the owner's yes on the package of 2026-12-12. The owner decided
+on 2026-12-12 (18:42Z), by name, that rules (a) and (c) are judged against a bare-engine
+arm on the same pod plus an allowance, not against the October Lab row; that rule (b), c2,
+(r) and the error limits stay as they are; that the Lab row and each arm's reading against
+it are information only; and that sessions without a bare arm are NOT RUN, never a pass.
+The allowances, B's validity numbers and classes, and the bounding rule for an incomplete
+B below are the package's PROPOSAL (2026-12-12), NOT approved: their values live in one
+block below, and the spec's text waits for the yes.
+
+An attempt is 3 repetitions on each of three arms, on the same pod, interleaved so that
+each repetition's arms send the same requests at the same times (`m4_items_load.C10_ORDER`):
 
 - the gateway path: the Lab's requests through `http://gateway:8080/v1` (as before);
 - the direct path: the same requests straight to the pod from the poolmgr container, with
-  the manager's client certificate (`m4_c10_direct`).
+  the manager's client certificate (`m4_c10_direct`);
+- the bare arm B: the same requests from a loopback client on the pod itself
+  (`m4_c10_bare`), plain HTTP to the engine; never in the rehearsal (mock pods have no SSH).
 
-Gates, with G and D the attempt's combined figures (bench `log_mean_ci`, geometric mean
-over the 3 repetitions) on the gateway and direct paths:
+Gates, with G, D and B the attempt's combined figures (bench `log_mean_ci`, geometric mean
+over the 3 repetitions) on the gateway path, the direct path and the bare arm:
 
-- (c) the rule of §9 Q3 on the gateway path: G TTFT p95 <= Lab high + R_c + 10 ms; G TPOT
-  p95 <= Lab high; G tok/s >= Lab low; errors <= 1%. R_c, the RTT term, is never a value
-  placed inside a histogram bucket above the samples (§9 Q11, audit 2.7): the smaller of
-  the histogram's interpolated p95 and either the exact p95 of the gateway log's raw
-  `upstream_min_rtt_us` (when the log holds every sample the histogram counted) or the
-  lower edge of the bucket that holds the p95 (`m4_items_load.run_attempt`).
-- (a) the direct path against the Lab: D TTFT p95 <= Lab high + R_raw (R_raw: the exact
-  p95 of the direct connections' kernel min RTT, the smaller of the per-request and the
-  per-connection figure); D TPOT p95 <= Lab high; D tok/s >= Lab low; errors <= 1%.
+- (c) on the gateway path: G TTFT p95 <= B TTFT p95 + `BARE_TTFT_ALLOWANCE_MS` + R_c +
+  10 ms (§9 Q3's own 10 ms, unchanged); G TPOT p95 <= B TPOT p95 +
+  `BARE_TPOT_ALLOWANCE_MS`; G tok/s >= `BARE_TOK_S_FRACTION` x B tok/s; errors <= 1%. R_c,
+  the RTT term (unchanged), is never a value placed inside a histogram bucket above the
+  samples (§9 Q11, audit 2.7): the smaller of the histogram's interpolated p95 and either
+  the exact p95 of the gateway log's raw `upstream_min_rtt_us` (when the log holds every
+  sample the histogram counted) or the lower edge of the bucket that holds the p95
+  (`m4_items_load.run_attempt`).
+- (a) the direct path: D TTFT p95 <= B TTFT p95 + `BARE_TTFT_ALLOWANCE_MS` + R_raw (R_raw,
+  unchanged: the exact p95 of the direct connections' kernel min RTT, the smaller of the
+  per-request and the per-connection figure); D TPOT p95 <= B TPOT p95 +
+  `BARE_TPOT_ALLOWANCE_MS`; D tok/s >= `BARE_TOK_S_FRACTION` x B tok/s; errors <= 1%.
+- The Lab row is no pass limit in (a) or (c): each arm's reading against it is recorded as
+  information (`m4_items_load.bare_beside_rules`); it stays the source of the request set,
+  its rate and its window.
 - (b) the gateway's budget: G TTFT p95 <= D TTFT p95 + 10 ms.
 - (c2) next to (b), never instead of it (the user's decision D3, 2026-12-09): per request,
   the time outside the pod round trip (client TTFT minus the pod round trip's first byte:
@@ -31,27 +48,45 @@ over the 3 repetitions) on the gateway and direct paths:
 - (r) connection reuse, per pair: the new gateway-to-pod connections in the gateway
   repetition's window exceed the direct repetition's by at most `reuse_slack`.
 
+B's validity, in the package's three classes (proposed, not approved; `bare_validity`):
+(1) B's test client fell behind or failed (its faults as `m4_items_load.bare_rep` records
+them, its loop lag over the paired direct repetition's): an invalid input, so a would-be
+pass is invalid; (2) B slower or different for another reason (the pod cgroup's
+`nr_throttled` rose, its cached share below the paired direct one's, vLLM's TTFT mean in
+its window above the paired direct window's, its measured request ids not the paired
+direct repetition's, a measured request failed, missing or short of its tokens, the compile
+guard or the sampler not covering its window): (a) and (c) not measured where they would
+pass; (3) a stall or compile sign in B's window: a product event, a miss. With B
+incomplete (a repetition without a result, a measured request failed, missing or short)
+B's figures are those that most favour the platform (`bare_rep_bound`): each such request
+the slowest for TTFT and TPOT and no tokens for tok/s, so a miss against them stands.
+
 Verdict (`verdict`, §9 Q11: "A miss is a fail", the user, 2026-12-05). Each rule is
 judged on its own inputs:
 
 1. Product events are misses whatever else was measured (`product`): the gateway at its
    CPU limit ("gateway CPU-bound"), the gateway restarted or reloaded its client
    certificate in a window, the gateway did not answer its metrics page, the ready pod
-   changed or was missing, gateway 5xx answers over 1%.
-2. A rule whose inputs are valid and that missed is a miss, whatever is invalid elsewhere.
+   changed or was missing (on any arm), gateway 5xx answers over 1%, a stall or compile
+   sign in a bare window.
+2. A rule whose inputs are valid and that missed is a miss, whatever is invalid elsewhere;
+   no bare-arm reason turns a miss into anything else.
 3. Otherwise, any invalid input of any rule makes the attempt invalid (the only kind that
    is re-run, once): the test client fell behind (client_saturated_count, send lag), the
    `acceptance` container at its CPU limit, a missing measurement (a docker-stats sample,
    send-lag samples, the generator's CPU slices, a figure the direct script must print);
-   and the like-for-like rules of the direct path (its generator, loop lag, cache share,
-   connections), which only judge (a), (b), (c2) and (r).
-4. Else, c2 without its per-request data makes the attempt "not run" (C10 NOT RUN).
+   the like-for-like rules of the direct path (its generator, loop lag, cache share,
+   connections), which only judge (a), (b), (c2) and (r); B's test-client faults.
+4. Else, c2 without its per-request data, or (a) and (c) not measured for a bare-arm
+   reason (no bare arm at all in a paid session, B's class (2)), makes the attempt "not
+   run" (C10 NOT RUN, never a pass, never re-run).
 5. Else pass.
 
 A (b) or (r) miss stands when its only invalid inputs make it easier to pass (a slow
 direct generator, a gateway with more cache hits, a direct path with more new
 connections): the miss is then more certain, not less. So a pass needs every rule passed
-on valid inputs and no product event: everything the old rule needed on the same data.
+on valid inputs and no product event: everything the old rule needed on the same data,
+but for the Lab-row terms of (a) and (c), which the owner replaced by the bare arm.
 
 Nothing here infers a cause. `observations` states measured differences only.
 """
@@ -62,7 +97,8 @@ import datetime as dt
 import json
 import math
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from loom_bench.metrics.summary import RunSummary
@@ -98,9 +134,10 @@ GEN_CPU_AT_LIMIT_PCT = 95.0
 GEN_CPU_RUN = 3
 
 # C10's same-pod bare arm B (`m4_c10_bare`; the owner's decision of 2026-12-12T18:42Z that
-# rules (a) and (c) are judged against it). Every allowance and validity number of the arm
-# lives here and nowhere else. PROPOSED in the package of 2026-12-12, NOT APPROVED: the
-# owner may change any of them before the yes; once approved, never moved after a run.
+# rules (a) and (c) are judged against it plus an allowance). Every allowance and validity
+# number of the arm lives here and nowhere else.
+# PROPOSED in the package of 2026-12-12, NOT APPROVED: the owner may change any of them
+# before the yes; once approved, never moved after a run.
 #
 # The free CI agreement test (services/devstack/tests/test_devstack_m4_c10_bare_agree.py):
 # the bench's client as the direct path runs it (`m4_c10_direct`) and `m4_c10_bare`, fed
@@ -108,10 +145,11 @@ GEN_CPU_RUN = 3
 # direct-path appendix.md:86; not measured).
 BARE_CLIENT_AGREE_MS = 0.5
 #
-# The allowances of rules (a) and (c) against B (the package's §2, A1-A3). No rule reads
-# them yet: the verdict is today's until the owner's yes, and the pass limits wait for it.
+# The allowances of rules (a) and (c) against B (the package's §2, A1-A3), read by
+# `judge_attempt` (proposed, not approved; the spec's text waits for the yes).
 # A1, TTFT, in (a) and in (c): copied from §9 Q3's 10 ms gateway budget (the value of
-# GATEWAY_BUDGET_MS; a name of its own, so moving one never moves the other).
+# GATEWAY_BUDGET_MS; a name of its own, so moving one never moves the other). (c) keeps
+# its own GATEWAY_BUDGET_MS on top, and both rules keep their RTT terms.
 BARE_TTFT_ALLOWANCE_MS = 10.0
 # A2, TPOT on both paths: computed, about 4 x 0.237 ms (the same-pod cross-path noise of a
 # 3-repetition difference, 2026-12-10 and 2026-12-12), rounded up.
@@ -119,7 +157,9 @@ BARE_TPOT_ALLOWANCE_MS = 1.0
 # A3, tok/s on both paths: at least this share of B's; copied from the 1% error limit.
 BARE_TOK_S_FRACTION = 0.99
 #
-# B's validity numbers (the package's §2). Copied from the direct path's checks:
+# B's validity numbers (the package's §2; `bare_validity`). Copied from the direct path's
+# checks (`m4_items_load.bare_rep` applies the send-lag one through `judge_outcome`, which
+# reads SEND_LAG_P99_MS, this same value):
 BARE_SEND_LAG_P99_MS = SEND_LAG_P99_MS
 BARE_CPU_AT_LIMIT_PCT = GEN_CPU_AT_LIMIT_PCT  # for BARE_CPU_RUN slices of 5 s in a row
 BARE_CPU_RUN = GEN_CPU_RUN
@@ -131,23 +171,57 @@ BARE_NR_THROTTLED_RISE_MAX = 0
 # window's (the largest stored stop-free same-pod gap between two arms' vLLM TTFT means,
 # 178.418 - 174.824 = 3.594 ms on 2026-12-09, rounded up).
 BARE_VLLM_TTFT_MEAN_GAP_MS = 5.0
+# "The compile guard or the sampler not covering B's window" (class (2)), which the
+# package names without a number. Not in the package; this build's reading, for the
+# owner's yes like the rest: the pod sampler covers the window when its `s` lines in it are
+# at least this share of the window's seconds (copied from the probe's
+# `m4_probe.SAMPLER_ON_MIN_LINES_FRACTION`: one line a second, `pod_sampler.EVERY_S`; 0.9
+# is the probe's own choice, not measured) ...
+BARE_SAMPLER_MIN_LINES_FRACTION = 0.9
+# ... and the compile guard covers it when it started before the window, did not stop in
+# it, and wrote at least one `summary` line per this many seconds of it (copied from
+# `pod_compile_guard.SUMMARY_EVERY_S`, 60 s, that file's own choice).
+BARE_GUARD_SUMMARY_EVERY_S = 60.0
+# Not a choice: B's and the direct path's per-request rows hold times rounded to 0.001 ms
+# (`m4_c10_direct.request_rows`, `m4_c10_bare.request_rows`); B's figures recomputed from
+# the rows for the bounding rule add this, in the platform's favour.
+BARE_ROW_ROUNDING_MS = 0.001
 
 KNOWN_DIFFERENCES = (
     "known configuration differences, not measured causes:",
-    "(a) adds mTLS, the pod proxy and the network round trip to the Lab's loopback;"
-    " (b) adds the gateway",
+    "(a) adds mTLS, the pod proxy and the network round trip to the bare arm's loopback on"
+    " the same pod; (b) adds the gateway",
     "the served engine adds --enable-prompt-tokens-details (plan §9)",
     "the gateway asks for usage on every chunk (continuous_usage_stats, plan §8); the direct"
     " path sends the same body",
 )
 
+_PROPOSED = " (allowances proposed in the package of 2026-12-12, not approved)"
 RULES = {
-    "c": "gateway TTFT p95 <= Lab high + RTT p95 (the smaller of the gateway histogram's"
-    " interpolated p95 and the log's raw p95 or the bucket's lower edge) + 10 ms; gateway"
-    " TPOT p95 <= Lab high; gateway tok/s >= Lab low; gateway errors <= 1%",
-    "a": "direct TTFT p95 <= Lab high + RTT p95 (raw min_rtt, exact, the smaller of per"
-    " request and per connection); direct TPOT p95 <= Lab high; direct tok/s >= Lab low;"
-    " direct errors <= 1%",
+    "c": f"gateway TTFT p95 <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (the"
+    " smaller of the gateway histogram's interpolated p95 and the log's raw p95 or the"
+    f" bucket's lower edge) + {GATEWAY_BUDGET_MS:g} ms; gateway TPOT p95 <= bare TPOT p95 +"
+    f" {BARE_TPOT_ALLOWANCE_MS:g} ms; gateway tok/s >= {BARE_TOK_S_FRACTION:g} x bare tok/s;"
+    " gateway errors <= 1%; the Lab row information only" + _PROPOSED,
+    "a": f"direct TTFT p95 <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (raw"
+    " min_rtt, exact, the smaller of per request and per connection); direct TPOT p95 <="
+    f" bare TPOT p95 + {BARE_TPOT_ALLOWANCE_MS:g} ms; direct tok/s >= {BARE_TOK_S_FRACTION:g}"
+    " x bare tok/s; direct errors <= 1%; the Lab row information only" + _PROPOSED,
+    "bare": "B, the same-pod bare arm, each figure the geometric mean of its 3 repetitions;"
+    " (1) its test client fell behind or failed (saturated; send lag p99 over"
+    f" {BARE_SEND_LAG_P99_MS:g} ms or no sample; its CPU at {BARE_CPU_AT_LIMIT_PCT:g}% for"
+    f" {BARE_CPU_RUN} slices of 5 s in a row; loop lag p99 over the paired direct one's +"
+    f" {BARE_LOOP_LAG_ASYM_MS:g} ms; its program not started or not finished, its session"
+    " lost, its output cut, a figure missing) = invalid input; (2) slower or different for"
+    " another reason (the pod cgroup's nr_throttled rose; its cached share below the paired"
+    f" direct one's by more than {BARE_CACHE_FRACTION_GAP:g}; vLLM's TTFT mean in its window"
+    f" above the paired direct window's by more than {BARE_VLLM_TTFT_MEAN_GAP_MS:g} ms; its"
+    " measured request ids not the paired direct repetition's; a measured request failed,"
+    " missing or short; the compile guard or the sampler not covering its window) = (a) and"
+    " (c) not measured where they would pass; (3) a stall or compile sign in its window ="
+    " product event; with B incomplete, its figures count each failed, missing or short"
+    " request the slowest and with no tokens; no bare-arm reason turns a miss into anything"
+    " else; no bare arm in a paid session = (a) and (c) not measured, never a pass" + _PROPOSED,
     "b": f"gateway TTFT p95 <= direct TTFT p95 + {GATEWAY_BUDGET_MS:g} ms",
     "r": f"per pair: gateway new upstream connections in the window <= direct's +"
     f" max({REUSE_SLACK_MIN}, {REUSE_SLACK_FRACTION:g} x requests)",
@@ -159,16 +233,20 @@ RULES = {
     f" {GATEWAY_BUDGET_MS:g} ms. A measured request (not warm-up, ok, with a first token)"
     " without its value on either path: c2 not run, never a pass",
     "order": "product event (gateway CPU-bound, gateway restart or TLS reload, gateway"
-    " metrics page unanswered, pod changed or missing, gateway 5xx > 1%) = miss; a rule"
-    " missed on valid inputs = miss; any invalid input (test client: fell behind, send lag,"
-    " acceptance at its CPU limit; missing measurement: stats sample, send lag, generator"
-    " CPU slices, direct figures; direct-path like-for-like) = invalid, re-run once;"
-    " c2 not run (its per-request data missing) = not run, never re-run, C10 NOT RUN;"
-    " else pass. A miss is a fail (§9 Q11)",
+    " metrics page unanswered, pod changed or missing, gateway 5xx > 1%, a stall or"
+    " compile sign in a bare window) = miss; a rule missed on valid inputs = miss (with B"
+    " incomplete, against B's figures counted in the platform's favour); any invalid input"
+    " (test client: fell behind, send lag, acceptance at its CPU limit; missing"
+    " measurement: stats sample, send lag, generator CPU slices, direct figures;"
+    " direct-path like-for-like; B's test-client faults) = invalid, re-run once; c2 not run"
+    " (its per-request data missing), or (a) and (c) not measured for a bare-arm reason ="
+    " not run, never re-run, C10 NOT RUN; else pass. A miss is a fail (§9 Q11)",
 }
 
 
-NOT_RUN = "not run"  # a rule's state and an attempt's verdict: c2 without its data
+# A rule's state and an attempt's verdict: c2 without its data, or (a) and (c) not
+# measured for a bare-arm reason (never a pass, never re-run).
+NOT_RUN = "not run"
 C2_NOT_RUN = "not run: per-request data missing or not joined (never a pass)"
 
 
@@ -496,25 +574,35 @@ def judged(missed: Sequence[str], invalid: Sequence[str], easier: Sequence[str] 
 
 
 # The report's labels for rules whose check was not made (the user, 2026-12-08, "C10
-# rehearsal labels"): with no Lab (the rehearsal), (a) and (c) check only their error
-# rates; in the rehearsal (b) is recorded, not gated, or not recorded when a path has no
-# TTFT. Labels only: the verdict is judged on `judged`'s states before they are
-# relabelled.
-LAB_NOT_COMPARED = "not measured: no Lab comparison (errors within 1%)"
+# rehearsal labels"): with no bare arm (the rehearsal: mock pods have no SSH), (a) and (c)
+# check only their error rates; in the rehearsal (b) is recorded, not gated, or not
+# recorded when a path has no TTFT. In a paid session, (a) and (c) not measured for a
+# bare-arm reason say so, never "pass". Labels only: the verdict is judged on the states
+# before they are relabelled.
+NO_BARE_ARM_REHEARSAL = "not measured: no bare arm (errors within 1%)"
+NO_BARE_ARM_NOT_RUN = "not measured: no bare arm (never a pass)"
+BARE_NOT_MEASURED = "not measured: the bare arm's inputs (never a pass)"
 NOT_GATED = "recorded, not gated"
 B_NOT_RECORDED = "not recorded: no TTFT on a path (not gated)"
 
 
 def rule_labels(
-    rules: dict[str, str], *, lab_compared: bool, b_gated: bool, b_recorded: bool
+    rules: dict[str, str],
+    *,
+    bare_gated: bool,
+    bare_present: bool,
+    b_gated: bool,
+    b_recorded: bool,
 ) -> dict[str, str]:
     """The labels the report shows: `rules` with "pass" replaced where the check was not
-    made or not gated. "miss" and "invalid" stay as they are."""
+    made or not gated, and (a) and (c) "not run" named for their bare-arm reason. "miss"
+    and "invalid" stay as they are."""
     out = dict(rules)
-    if not lab_compared:
-        for key in ("a", "c"):
-            if out.get(key) == "pass":
-                out[key] = LAB_NOT_COMPARED
+    for key in ("a", "c"):
+        if not bare_gated and out.get(key) == "pass":
+            out[key] = NO_BARE_ARM_REHEARSAL
+        elif out.get(key) == NOT_RUN:
+            out[key] = BARE_NOT_MEASURED if bare_present else NO_BARE_ARM_NOT_RUN
     if not b_gated and out.get("b") == "pass":
         out["b"] = NOT_GATED if b_recorded else B_NOT_RECORDED
     # c2 as (b): recorded, not gated, in the rehearsal; and never "pass" when not run.
@@ -528,7 +616,8 @@ def rule_labels(
 def verdict(*, product: Sequence[str], rules: dict[str, str]) -> str:
     """§9 Q11: a product event is a miss; a rule missed on valid inputs is a miss; else
     any invalid input makes the attempt invalid; else a rule not run (c2 without its
-    per-request data) makes it not run (never a pass, never re-run); else pass."""
+    per-request data, (a) and (c) not measured for a bare-arm reason) makes it not run
+    (never a pass, never re-run); else pass."""
     if product:
         return "miss"
     states = set(rules.values())
@@ -541,6 +630,390 @@ def verdict(*, product: Sequence[str], rules: dict[str, str]) -> str:
     return "pass"
 
 
+# ---------------------------------------------------------------------------- the bare arm B
+
+
+@dataclass(frozen=True)
+class BareArm:
+    """The bare arm B's measurements as the verdict reads them (`m4_items_load.run_attempt`).
+
+    - `docs`: B's repetition records by repetition number (`m4_items_load.bare_rep`: its
+      faults, figures, the pod cgroup's `nr_throttled`, the guard's and sampler's read of
+      its window);
+    - `summaries`: the bench summary of each B repetition that printed one;
+    - `tables`: B's per-request rows by repetition (`m4_c10_direct.REQUEST_FIELDS`), and
+      `direct_tables` the paired direct repetitions' (for the request ids);
+    - `planned`: each repetition's measured requests (not warm-up) as planned: request id
+      -> the completion tokens it must return (its `max_tokens` when it asks for exactly
+      that many with `ignore_eos`, else None). Its keys are the B repetitions planned."""
+
+    docs: Mapping[int, Mapping[str, Any]]
+    summaries: Mapping[int, RunSummary]
+    tables: Mapping[int, Any]
+    direct_tables: Mapping[int, Any]
+    planned: Mapping[int, Mapping[str, int | None]]
+
+
+# `m4_items_load.bare_rep`'s fault when no replica was ready for a B repetition: the pod
+# changed or missing, a product event (not B's test client).
+BARE_NO_REPLICA = "no ready replica for the bare arm"
+# The kinds of stall and compile sign `m4_pod_checks.bare_window_summary` counts in B's
+# window (`loom_poolmgr.podlogs.compiles_after`): any one is class (3), a product event.
+SIGN_KINDS = ("guard_signs", "stall_seconds", "compiler_seconds", "files", "files_not_listed")
+
+
+def bare_cpu_at_limit(cpu_pct: Sequence[float]) -> bool:
+    """B's client at its CPU limit: `BARE_CPU_RUN` slices of 5 s in a row at
+    `BARE_CPU_AT_LIMIT_PCT` or more (class (1))."""
+    run = 0
+    for v in cpu_pct:
+        run = run + 1 if v >= BARE_CPU_AT_LIMIT_PCT else 0
+        if run >= BARE_CPU_RUN:
+            return True
+    return False
+
+
+def measured_rows(table: Any) -> list[dict[str, Any]] | None:
+    """A per-request table's measured rows (not warm-up) as dicts; None when it is not a
+    table (no fields or rows)."""
+    if not isinstance(table, dict):
+        return None
+    fields, rows = table.get("fields"), table.get("rows")
+    if not isinstance(fields, list) or not isinstance(rows, list):
+        return None
+    out = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) < len(fields):
+            continue
+        doc = dict(zip(fields, row, strict=False))
+        if doc.get("warmup") is False:
+            out.append(doc)
+    return out
+
+
+def _complete(row: Mapping[str, Any], want: int | None) -> bool:
+    """A measured request that B finished as asked: ok, with its send, first-token and end
+    times, and (when it asks for exactly `want` tokens) at least that many."""
+    tokens = row.get("completion_tokens")
+    if row.get("status") != "ok":
+        return False
+    if not all(_num(row.get(k)) for k in ("sent_ms", "first_token_ms", "done_ms")):
+        return False
+    if not isinstance(tokens, int) or isinstance(tokens, bool):
+        return False
+    return want is None or tokens >= want
+
+
+def _p95_with_slowest(values: Sequence[float], slowest: int) -> float | None:
+    """The p95 (numpy's linear interpolation, as the bench's summaries) of `values` plus
+    `slowest` values slower than any: None (no bound) when the p95 reaches one of them."""
+    vals = sorted(values)
+    n = len(vals) + slowest
+    if n == 0:
+        return None
+    rank = 0.95 * (n - 1)
+    lo = math.floor(rank)
+    hi = min(lo + 1, n - 1)
+    if hi >= len(vals):
+        return None
+    return vals[lo] + (vals[hi] - vals[lo]) * (rank - lo)
+
+
+def bare_rep_bound(
+    summary: RunSummary | None, table: Any, planned: Mapping[str, int | None]
+) -> dict[str, Any]:
+    """One B repetition's figures for the bounds of (a) and (c). Complete (every planned
+    measured request in its rows, ok, with its times and tokens): its summary's own TTFT
+    p95, TPOT p95 and output tok/s. Otherwise the figures that most favour the platform
+    (the package's bounding rule, proposed): each failed, missing or short request counted
+    the slowest for TTFT and TPOT (so the p95 is None, no bound, once it reaches one) and
+    with no tokens for tok/s; recomputed from the rows (the bench's definitions: TTFT =
+    first token - send, TPOT = (end - first token) / (tokens - 1)), plus the rows'
+    rounding, and never below the summary's own (a figure that favours the platform)."""
+    n = len(planned)
+    out: dict[str, Any] = {"planned": n, "complete": 0, "incomplete": n}
+    rows = measured_rows(table)
+    if summary is None or rows is None:
+        return {**out, "ttft_p95_ms": None, "tpot_p95_ms": None, "output_tok_s": 0.0}
+    by_id: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_id.setdefault(str(r.get("request_id")), []).append(r)
+    ttfts: list[float] = []
+    tpots: list[float] = []
+    tokens = 0
+    complete = 0
+    for rid, want in planned.items():
+        found = by_id.get(rid) or []
+        if len(found) != 1 or not _complete(found[0], want):
+            continue
+        r = found[0]
+        complete += 1
+        sent, first, done = float(r["sent_ms"]), float(r["first_token_ms"]), float(r["done_ms"])
+        n_tok = int(r["completion_tokens"])
+        tokens += n_tok
+        ttfts.append(first - sent)
+        if n_tok >= 2:
+            tpots.append((done - first) / (n_tok - 1))
+    out.update(complete=complete, incomplete=n - complete)
+    s_ttft, s_tpot = summary.ttft_ms.p95, summary.tpot_ms.p95
+    s_tok = summary.throughput.output_tok_s
+    if complete == n:  # complete: the summary's own figures, as G's and D's
+        return {**out, "ttft_p95_ms": s_ttft, "tpot_p95_ms": s_tpot, "output_tok_s": s_tok}
+    slowest = n - complete
+
+    def upper(values: list[float], own: float | None) -> float | None:
+        p = _p95_with_slowest(values, slowest)
+        if p is None:
+            return None
+        return max(p + BARE_ROW_ROUNDING_MS, own if own is not None else p)
+
+    tok = tokens / summary.window_s if summary.window_s > 0 else 0.0
+    return {
+        **out,
+        "ttft_p95_ms": upper(ttfts, s_ttft),
+        "tpot_p95_ms": upper(tpots, s_tpot),
+        "output_tok_s": min(tok, s_tok),
+    }
+
+
+def bare_figures(bare: BareArm) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """B's combined figures for the bounds (`source` "measured": every repetition
+    complete, `path_figures` of its summaries, as G's and D's; "bounded": the geometric
+    mean of `bare_rep_bound`'s figures, None for TTFT or TPOT (no bound) when any
+    repetition has none, 0 for tok/s (no bound) when any has no tokens; None: no
+    repetition planned), and each repetition's bound record."""
+    reps = sorted(bare.planned)
+    per = [
+        {"rep": r, **bare_rep_bound(bare.summaries.get(r), bare.tables.get(r), bare.planned[r])}
+        for r in reps
+    ]
+    if not reps:
+        return {"source": None}, per
+    if all(p["incomplete"] == 0 and r in bare.summaries for p, r in zip(per, reps, strict=True)):
+        f = path_figures([bare.summaries[r] for r in reps])
+
+        def mean(key: str) -> float | None:
+            e = f[key]
+            return None if e is None else float(e["mean"])
+
+        return {
+            "source": "measured",
+            "ttft_p95_ms": mean("ttft_p95_ms"),
+            "tpot_p95_ms": mean("tpot_p95_ms"),
+            "output_tok_s": mean("output_tok_s"),
+            "estimates": f,
+        }, per
+
+    def combined(key: str) -> float | None:
+        vals = [p[key] for p in per]
+        if key == "output_tok_s":
+            if any(v is None or v <= 0 for v in vals):
+                return 0.0
+        elif any(v is None for v in vals):
+            return None
+        e = estimate(vals)
+        return None if e is None else float(e["mean"])
+
+    return {
+        "source": "bounded",
+        "ttft_p95_ms": combined("ttft_p95_ms"),
+        "tpot_p95_ms": combined("tpot_p95_ms"),
+        "output_tok_s": combined("output_tok_s"),
+    }, per
+
+
+def _ids(table: Any) -> list[str] | None:
+    rows = measured_rows(table)
+    return None if rows is None else sorted(str(r.get("request_id")) for r in rows)
+
+
+def _f(v: Any) -> float | None:
+    return float(v) if _num(v) else None
+
+
+def _coverage(gs: Any, rep: int) -> list[str]:
+    """Why the compile guard or the pod sampler does not cover B's window (class (2)), from
+    `m4_items_load.bare_window`'s read; [] when both cover it."""
+    tag = f"rep {rep} (bare)"
+    if not isinstance(gs, Mapping) or gs.get("read") is not True:
+        err = gs.get("error") if isinstance(gs, Mapping) else None
+        return [f"{tag}: the compile guard's and the sampler's lines were not read ({err})"]
+    out = [f"{tag}: {p}" for p in gs.get("problems") or []]
+    window = gs.get("window")
+    w = (
+        float(window[1]) - float(window[0])
+        if isinstance(window, list) and len(window) == 2 and all(_num(x) for x in window)
+        else None
+    )
+    if w is None or w <= 0:
+        return [*out, f"{tag}: no window to check the guard's and the sampler's cover"]
+    s = gs.get("sampler") or {}
+    lines = _f(s.get("s_lines"))
+    if lines is None or lines < BARE_SAMPLER_MIN_LINES_FRACTION * w:
+        out.append(
+            f"{tag}: the pod sampler wrote {lines} lines in a {w:g} s window (fewer than"
+            f" {BARE_SAMPLER_MIN_LINES_FRACTION:g} a second): it does not cover the window"
+        )
+    g = gs.get("guard") or {}
+    want = math.floor(w / BARE_GUARD_SUMMARY_EVERY_S)
+    summaries = _f(g.get("summaries_in_window"))
+    if g.get("started_before") is None:
+        out.append(f"{tag}: the compile guard did not start before the window")
+    if g.get("stopped_in_window") is not False:
+        out.append(f"{tag}: the compile guard stopped in the window, or that is not known")
+    if summaries is None or summaries < want:
+        out.append(
+            f"{tag}: the compile guard wrote {summaries} summary lines in the window (fewer"
+            f" than {want}, one per {BARE_GUARD_SUMMARY_EVERY_S:g} s): it does not cover it"
+        )
+    return out
+
+
+def bare_validity(bare: BareArm, directs: Mapping[int, Mapping[str, Any]]) -> dict[str, Any]:
+    """B's validity, in the package's three classes (proposed, not approved), and B's
+    figures for the bounds (`bare_figures`). Returns {"client": class (1) reasons (an
+    invalid input), "other": class (2) reasons ((a) and (c) not measured where they would
+    pass), "product": class (3) and the pod missing (product events), "figures", "reps"}.
+    `directs` are the direct path's repetition records by repetition (the pairs)."""
+    client: list[str] = []
+    other: list[str] = []
+    product: list[str] = []
+    figures, per = bare_figures(bare)
+    records = []
+    for rep_no, bound in zip(sorted(bare.planned), per, strict=True):
+        tag = f"rep {rep_no} (bare)"
+        doc = bare.docs.get(rep_no)
+        if doc is None:
+            client.append(f"{tag}: the repetition did not run")
+            continue
+        faults = [str(x) for x in doc.get("faults") or []]
+        for f in faults:
+            if f == BARE_NO_REPLICA:
+                product.append(f"{tag}: {f} (the pod changed or missing)")
+            else:
+                client.append(f"{tag}: {f}")
+        if rep_no not in bare.summaries:
+            if not faults:
+                client.append(f"{tag}: no result")
+            records.append({"rep": rep_no, "bound": bound})
+            continue
+        if bound["incomplete"]:
+            other.append(
+                f"{tag}: {bound['incomplete']} of {bound['planned']} measured requests failed,"
+                " missing or short of their tokens"
+            )
+        d = directs.get(rep_no)
+        rec: dict[str, Any] = {"rep": rep_no, "bound": bound}
+        records.append(rec)
+        if d is None:
+            other.append(f"{tag}: no paired direct repetition: its like-for-like checks not made")
+        else:
+            bl = _f((doc.get("loop_lag_ms") or {}).get("p99"))
+            dl = _f((d.get("loop_lag_ms") or {}).get("p99"))
+            rec["loop_lag_p99_ms"] = {"bare": bl, "direct": dl}
+            if bl is None or dl is None:
+                client.append(f"{tag}: no loop-lag figure for B or its paired direct repetition")
+            elif bl > dl + BARE_LOOP_LAG_ASYM_MS:
+                client.append(
+                    f"{tag}: B's loop lag p99 {bl} ms > the direct generator's {dl} ms +"
+                    f" {BARE_LOOP_LAG_ASYM_MS:g} ms"
+                )
+            bc, dc = _f(doc.get("cached_prompt_fraction")), _f(d.get("cached_prompt_fraction"))
+            rec["cached_prompt_fraction"] = {"bare": bc, "direct": dc}
+            if bc is None or dc is None:
+                other.append(f"{tag}: no cached prompt share for B or its paired direct one")
+            elif dc - bc > BARE_CACHE_FRACTION_GAP:
+                other.append(
+                    f"{tag}: B's cached prompt share {bc:.4f} is below the direct path's"
+                    f" {dc:.4f} by more than {BARE_CACHE_FRACTION_GAP:g}"
+                )
+            be = _f(((doc.get("engine") or {}).get("ttft") or {}).get("mean_ms"))
+            de = _f(((d.get("engine") or {}).get("ttft") or {}).get("mean_ms"))
+            rec["engine_ttft_mean_ms"] = {"bare": be, "direct": de}
+            if be is None or de is None:
+                other.append(f"{tag}: no vLLM TTFT mean for B's window or its paired direct one")
+            elif be - de > BARE_VLLM_TTFT_MEAN_GAP_MS:
+                other.append(
+                    f"{tag}: vLLM's TTFT mean in B's window {be} ms is above the paired direct"
+                    f" window's {de} ms by more than {BARE_VLLM_TTFT_MEAN_GAP_MS:g} ms"
+                )
+        b_ids = _ids(bare.tables.get(rep_no))
+        d_ids = _ids(bare.direct_tables.get(rep_no))
+        same = b_ids is not None and b_ids == d_ids == sorted(bare.planned[rep_no])
+        rec["request_ids_same"] = same
+        if not same:
+            other.append(
+                f"{tag}: B's measured request ids are not exactly the paired direct"
+                " repetition's (and the plan's)"
+            )
+        rise = _f((doc.get("cgroup") or {}).get("nr_throttled_rise"))
+        rec["nr_throttled_rise"] = rise
+        if rise is None:
+            other.append(f"{tag}: the pod cgroup's nr_throttled was not read at B's start and end")
+        elif rise > BARE_NR_THROTTLED_RISE_MAX:
+            other.append(f"{tag}: the pod cgroup's nr_throttled rose by {rise:g} in B's window")
+        gs = doc.get("guard_sampler")
+        cover = _coverage(gs, rep_no)
+        other += cover
+        signs = (gs.get("signs") or {}) if isinstance(gs, Mapping) else {}
+        if isinstance(gs, Mapping) and gs.get("read") is True and not _num(signs.get("total")):
+            other.append(f"{tag}: the stall and compile signs in B's window were not counted")
+        elif _num(signs.get("total")) and signs["total"] > 0:
+            kinds = {k: signs.get(k) for k in SIGN_KINDS if signs.get(k)}
+            product.append(f"{tag}: a stall or compile sign in B's window ({kinds})")
+    return {
+        "client": client,
+        "other": other,
+        "product": product,
+        "figures": figures,
+        "reps": records,
+    }
+
+
+def _bare_check(
+    label: str, e: dict[str, Any] | None, b: float | None, *, plus: float = 0.0,
+    times: float = 1.0, op: str,
+) -> tuple[dict[str, Any], str | None]:  # fmt: skip
+    """One comparison of (a) or (c) against B: `<=` against B + `plus`, `>=` against
+    `times` x B. A path without a value misses, as before (its own failure, not B's); B
+    without a figure (None, or no tokens for `>=`) bounds nothing: no miss, never a pass."""
+    if op == "<=":
+        bound = None if b is None else b + plus
+    else:
+        bound = None if b is None or b <= 0 else b * times
+    if e is None:
+        return {"value": None, "bound": _rounded(bound), "pass": False}, f"{label}: no value"
+    v = float(e["mean"])
+    if bound is None:
+        return {"value": v, "bound": None, "pass": None, "bounded": False}, None
+    ok = v <= bound if op == "<=" else v >= bound
+    gate = {"value": v, "bound": round(bound, 3), "pass": ok}
+    return gate, None if ok else f"{label} {v} {'>' if op == '<=' else '<'} {bound:.3f}"
+
+
+def against_b(
+    prefix: str, fig: dict[str, Any], b_fig: dict[str, Any], rtt_and_more_ms: float
+) -> tuple[dict[str, Any], list[str]]:
+    """A path's three comparisons against B (rules (a) and (c)): TTFT p95 <= B's +
+    `BARE_TTFT_ALLOWANCE_MS` + `rtt_and_more_ms` (the rule's RTT term, and (c)'s own
+    10 ms); TPOT p95 <= B's + `BARE_TPOT_ALLOWANCE_MS`; output tok/s >=
+    `BARE_TOK_S_FRACTION` x B's. Returns the gates and the misses."""
+    gates: dict[str, Any] = {"against": "bare"}
+    misses: list[str] = []
+    checks: tuple[tuple[str, str, float, float, str], ...] = (
+        ("ttft_p95_ms", "TTFT p95", BARE_TTFT_ALLOWANCE_MS + rtt_and_more_ms, 1.0, "<="),
+        ("tpot_p95_ms", "TPOT p95", BARE_TPOT_ALLOWANCE_MS, 1.0, "<="),
+        ("output_tok_s", "output tok/s", 0.0, BARE_TOK_S_FRACTION, ">="),
+    )
+    for key, label, plus, times, op in checks:
+        gates[key], miss = _bare_check(
+            prefix + label, fig[key], b_fig.get(key), plus=plus, times=times, op=op
+        )
+        if miss:
+            misses.append(miss)
+    return gates, misses
+
+
 def judge_attempt(
     attempt: dict[str, Any],
     gw_summaries: Sequence[RunSummary],
@@ -550,14 +1023,17 @@ def judge_attempt(
     raw_rtt: dict[str, Any],
     lab: Any,
     rehearsal: bool,
+    bare: BareArm | None,
 ) -> None:
     """Fill the attempt's `estimates`, `gates`, `misses`, `invalid_reasons`, `product`,
     `rules` (labels, `rule_labels`), `pairs`, `verdict` and `observations`.
-    `attempt["reps"]` holds the repetitions' records, each with `path`, `rep`, `product`
-    (product events), `invalid` (the gateway path's test client and missing measurements)
-    and `invalid_new` (the direct path's, and a (r) count not read);
+    `attempt["reps"]` holds the gateway and direct repetitions' records, each with `path`,
+    `rep`, `product` (product events), `invalid` (the gateway path's test client and
+    missing measurements) and `invalid_new` (the direct path's, and a (r) count not read);
     `attempt["product_events"]` the attempt's own (the pod changed). `rtt_hist_p95_ms`
-    is (c)'s RTT term, R_c."""
+    is (c)'s RTT term, R_c. `bare` is the bare arm B (None: no bare arm, as in the
+    rehearsal, where (a) and (c) check only their error rates; in a paid session (a) and
+    (c) are then not measured, never a pass). `lab` is information only: no rule reads it."""
     reps = attempt["reps"]
     gws = {r["rep"]: r for r in reps if r["path"] == "gateway"}
     directs = {r["rep"]: r for r in reps if r["path"] == "direct"}
@@ -570,6 +1046,33 @@ def judge_attempt(
     gates["gateway_5xx_rate"] = round(rate_5xx, 6)
     if rate_5xx > MAX_ERROR_RATE:
         product.append(f"gateway 5xx rate {rate_5xx:.4f} > {MAX_ERROR_RATE}")
+    # The bare arm's validity (classes (1) to (3)) and its figures for (a) and (c).
+    bv = bare_validity(bare, directs) if bare is not None and not rehearsal else None
+    b_fig: dict[str, Any] = bv["figures"] if bv is not None else {"source": None}
+    if bv is not None:
+        product += bv["product"]
+    b_client = list(bv["client"]) if bv is not None else []
+    b_other = list(bv["other"]) if bv is not None else []
+    if not rehearsal and bv is None:
+        b_other.append("no bare arm: rules (a) and (c) not measured (never a pass)")
+    elif bv is not None and b_fig["source"] is None:
+        b_other.append("no bare repetition planned: rules (a) and (c) not measured")
+    gates["bare"] = {
+        "gated": not rehearsal,
+        "run": bv is not None,
+        "source": b_fig["source"],
+        "figures": {k: b_fig.get(k) for k in ("ttft_p95_ms", "tpot_p95_ms", "output_tok_s")},
+        "client_faults": b_client,
+        "not_measured": b_other,
+        "product": [] if bv is None else bv["product"],
+        "reps": [] if bv is None else bv["reps"],
+        "allowances": {
+            "ttft_ms": BARE_TTFT_ALLOWANCE_MS,
+            "tpot_ms": BARE_TPOT_ALLOWANCE_MS,
+            "tok_s_fraction": BARE_TOK_S_FRACTION,
+            "approved": False,
+        },
+    }
     # Inputs of each rule that are invalid (unknown verdict) or only make it easier.
     c_invalid = [i for r in gws.values() for i in r.get("invalid") or []]
     d_invalid: list[str] = []
@@ -591,22 +1094,14 @@ def judge_attempt(
         "direct": None if d is None else d["error_rate"],
         "bound": MAX_ERROR_RATE,
     }
-    if lab is not None:
-        bound = lab.ttft_p95_ms.hi + rtt_hist_p95_ms + GATEWAY_BUDGET_MS
-        gates["c"] = {}
-        for key, label, e, b, op in (
-            ("ttft_p95_ms", "TTFT p95", g["ttft_p95_ms"], bound, "<="),
-            ("tpot_p95_ms", "TPOT p95", g["tpot_p95_ms"], lab.tpot_p95_ms.hi, "<="),
-            ("output_tok_s", "output tok/s", g["output_tok_s"], lab.output_tok_s.lo, ">="),
-        ):
-            gates["c"][key], miss = _check(label, e, b, op)
-            if miss:
-                c_misses.append(miss)
-        attempt["bounds"] = {
-            "ttft_p95_ms_max": round(bound, 3),
-            "tpot_p95_ms_max": lab.tpot_p95_ms.hi,
-            "output_tok_s_min": lab.output_tok_s.lo,
-            "error_rate_max": MAX_ERROR_RATE,
+    bounds: dict[str, Any] = {}
+    if b_fig["source"] is not None:
+        gates["c"], found = against_b("", g, b_fig, rtt_hist_p95_ms + GATEWAY_BUDGET_MS)
+        c_misses += found
+        bounds["c"] = {
+            "ttft_p95_ms_max": gates["c"]["ttft_p95_ms"]["bound"],
+            "tpot_p95_ms_max": gates["c"]["tpot_p95_ms"]["bound"],
+            "output_tok_s_min": gates["c"]["output_tok_s"]["bound"],
         }
     pairs = []
     for rep_no in sorted(set(gws) | set(directs)):
@@ -634,24 +1129,15 @@ def judge_attempt(
     else:
         if d["error_rate"] > MAX_ERROR_RATE:
             a_misses.append(f"direct error rate {d['error_rate']:.4f} > {MAX_ERROR_RATE}")
-        if lab is not None:
+        if b_fig["source"] is not None:
             r_term = raw_rtt.get("p95_ms")
-            bound_a = lab.ttft_p95_ms.hi + (r_term or 0.0)
-            gates["a"] = {}
-            for key, label, e, b, op in (
-                ("ttft_p95_ms", "(a) direct TTFT p95", d["ttft_p95_ms"], bound_a, "<="),
-                ("tpot_p95_ms", "(a) direct TPOT p95", d["tpot_p95_ms"], lab.tpot_p95_ms.hi, "<="),
-                (
-                    "output_tok_s",
-                    "(a) direct output tok/s",
-                    d["output_tok_s"],
-                    lab.output_tok_s.lo,
-                    ">=",
-                ),
-            ):
-                gates["a"][key], miss = _check(label, e, b, op)
-                if miss:
-                    a_misses.append(miss)
+            gates["a"], found = against_b("(a) direct ", d, b_fig, r_term or 0.0)
+            a_misses += found
+            bounds["a"] = {
+                "ttft_p95_ms_max": gates["a"]["ttft_p95_ms"]["bound"],
+                "tpot_p95_ms_max": gates["a"]["tpot_p95_ms"]["bound"],
+                "output_tok_s_min": gates["a"]["output_tok_s"]["bound"],
+            }
             if r_term is None:
                 attempt.setdefault("notes", []).append(
                     "no raw RTT sample on the direct path: (a) adds 0 ms of RTT"
@@ -690,10 +1176,27 @@ def judge_attempt(
         gates["c2"] = {"value": None, "pass": False, "gated": not rehearsal,
                        "not_run": c2_missing or ["no figure"]}  # fmt: skip
     c2_measured = "value" in gates["c2"] and gates["c2"]["value"] is not None
+
+    def against_bare(missed: Sequence[str], path_invalid: Sequence[str]) -> str:
+        """(a) or (c): a miss (its errors, or a comparison against B, bounded in the
+        platform's favour when B is incomplete) is a miss on the path's valid inputs and
+        invalid on its invalid ones, as before, whatever B's faults; else the path's invalid
+        inputs, then B's test-client faults (invalid), then a bare-arm reason (not run);
+        the rehearsal, with no bare arm, checks the errors only (its labels say so)."""
+        if missed or path_invalid:
+            return judged(missed, path_invalid)
+        if rehearsal:
+            return "pass"
+        if b_client:
+            return "invalid"
+        if b_other or b_fig["source"] != "measured":
+            return NOT_RUN
+        return "pass"
+
     rules = {
-        "c": judged(c_misses, c_invalid),
+        "c": against_bare(c_misses, c_invalid),
         "r": judged(r_misses, r_invalid, r_easier),
-        "a": judged(a_misses, d_invalid),
+        "a": against_bare(a_misses, d_invalid),
         "b": judged(b_misses, b_invalid + c_invalid + d_unknown_b, b_easier + d_easier_b),
         "c2": (
             judged(c2_misses, b_invalid + c_invalid + d_unknown_b, b_easier + d_easier_b)
@@ -710,14 +1213,26 @@ def judge_attempt(
     invalid = c_invalid + d_invalid + r_invalid + b_invalid
     invalid += [x for key, xs in (("r", r_easier), ("b", b_easier)) if rules[key] != "miss"
                 for x in xs]  # fmt: skip
+    invalid += b_client  # B's test client: a would-be pass (or not run) is invalid
     invalid += list(attempt.get("invalid_attempt") or [])
+    if bounds:
+        attempt["bounds"] = {
+            "against": "the bare arm B on the same pod (allowances proposed, not approved)",
+            "b_source": b_fig["source"],
+            **bounds,
+            "error_rate_max": MAX_ERROR_RATE,
+        }
     attempt.update(
         estimates={"gateway": g, "direct": d},
         gates=gates,
         pairs=pairs,
         product=product,
         rules=rule_labels(
-            rules, lab_compared=lab is not None, b_gated=not rehearsal, b_recorded="b" in gates
+            rules,
+            bare_gated=not rehearsal,
+            bare_present=bv is not None,
+            b_gated=not rehearsal,
+            b_recorded="b" in gates,
         ),
         invalid_reasons=sorted(set(invalid)),
         misses=misses,
@@ -728,6 +1243,19 @@ def judge_attempt(
     attempt["observations"] = observations(attempt, lab)
 
 
+def not_run_reasons(attempt: Mapping[str, Any]) -> list[str]:
+    """Why an attempt is "not run": c2 without its per-request data, and (a) and (c) not
+    measured for a bare-arm reason (no bare arm, B's class (2))."""
+    gates = attempt.get("gates") or {}
+    rules = attempt.get("rules") or {}
+    out: list[str] = []
+    if rules.get("c2") == C2_NOT_RUN:
+        out += [f"c2: {w}" for w in (gates.get("c2") or {}).get("not_run") or []]
+    if any(rules.get(k) in (NO_BARE_ARM_NOT_RUN, BARE_NOT_MEASURED) for k in ("a", "c")):
+        out += [f"(a) and (c): {w}" for w in (gates.get("bare") or {}).get("not_measured") or []]
+    return out
+
+
 def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
     """Measured statements about a missed or invalid attempt; no inferred cause."""
     if attempt.get("verdict") == "pass":
@@ -735,11 +1263,23 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
     out: list[str] = list(attempt.get("misses") or [])
     gates = attempt.get("gates") or {}
     a = (gates.get("a") or {}).get("ttft_p95_ms")
-    if a and not a["pass"] and a["value"] is not None:
+    if a and a["pass"] is False and a["value"] is not None and a["bound"] is not None:
         out.append(
             f"(a): the direct path, without the gateway, is {a['value'] - a['bound']:.1f} ms"
-            " over its Lab bound"
+            " over its bound against the bare arm"
         )
+    bare = gates.get("bare") or {}
+    if bare.get("source") == "bounded":
+        out.append(
+            "bare arm: incomplete, so its figures count each failed, missing or short request"
+            " the slowest and with no tokens (in the platform's favour)"
+        )
+    if bare.get("client_faults"):
+        out.append(f"bare arm, its test client: {'; '.join(bare['client_faults'][:5])}")
+    if bare.get("not_measured") and bare.get("gated"):
+        out.append(f"bare arm, not measured: {'; '.join(bare['not_measured'][:5])}")
+    if bare.get("product"):
+        out.append(f"bare arm, product events: {'; '.join(bare['product'][:5])}")
     b = gates.get("b")
     if b and not b["pass"] and b["value"] is not None:
         over = b["value"] - b["bound"] + GATEWAY_BUDGET_MS

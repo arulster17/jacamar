@@ -9,26 +9,31 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   `m4_c10_direct`, a process of its own per repetition (§9 Q14, c3): the driver's child
   on the gateway path, piped into the poolmgr container on the direct path. Both keep
   their connections alive. Combined as the Lab combines them (bench's `log_mean_ci`) and
-  judged by `m4_c10_judge`: the old rule of §9 Q3 on the gateway path (c), the direct
-  path against the Lab with its raw RTT (a), the gateway path against the direct path +
-  10 ms (b), each request's time outside the pod round trip, gateway within 10 ms of
-  direct at p95 (c2, §9 Q14), connection reuse per pair (r). §9 Q11 ("A miss is a
-  fail"): a product event (the gateway CPU-bound, restarted, reloading its certificate or
-  not answering its metrics, the pod changed, gateway 5xx) or a rule missed on valid
+  judged by `m4_c10_judge`: the gateway path against the bare arm B with its RTT term and
+  §9 Q3's 10 ms (c), the direct path against B with its raw RTT (a) (the package's
+  allowances, proposed, not approved; the Lab row information only), the gateway path
+  against the direct path + 10 ms (b), each request's time outside the pod round trip,
+  gateway within 10 ms of direct at p95 (c2, §9 Q14), connection reuse per pair (r). §9
+  Q11 ("A miss is a fail"): a product event (the gateway CPU-bound, restarted, reloading
+  its certificate or not answering its metrics, the pod changed, gateway 5xx, a stall or
+  compile sign in a bare window) or a rule missed on valid
   inputs is a miss and fails C10; an attempt whose test client fell behind, whose
   `acceptance` container sat at its CPU limit or that misses a measurement is invalid,
-  and only that is re-run, once; c2 without its per-request data is not run (C10 NOT
-  RUN). Both paths' preflights run first, each once. C10 writes a records file beside the
-  report (`write_records`): every request's client times and a docker-stats timeline.
+  and only that is re-run, once; c2 without its per-request data, or (a) and (c) not
+  measured for a bare-arm reason, is not run (C10 NOT RUN). Both paths' preflights run
+  first, each once. C10 writes a records file beside the report (`write_records`): every
+  request's client times and a docker-stats timeline.
   The same-pod bare arm B (the owner's decision of 2026-12-12T18:42Z that rules (a) and (c)
   are to be judged against "a bare-engine arm on the same pod (the note's choice 3 arm:
   loopback client on the pod, the Lab's request body)"): every paid C10 also runs B in each
   plan, G D B | B D G | B D G, with the paired requests at the same times, by
   `m4_c10_bare` on the pod over the manager's SSH (`bare_rep`), after its own preflight
   (`bare_preflight`). B's data is recorded (`attempt["bare"]`, the records file's path
-  `bare`) and read by no verdict yet: its pass limits wait for the owner's yes on the
-  package of 2026-12-12, so the verdict is still the rule above. The rehearsal has no bare
-  arm (`NO_BARE_ARM`).
+  `bare`) and read by the verdict (`bare_inputs`, `m4_c10_judge.BareArm`). This is a
+  DRAFT: not to merge before the owner's yes on the package of 2026-12-12 (the allowances
+  and B's validity numbers are proposed there, not approved). A paid C10 without B is NOT
+  RUN, never a pass. The rehearsal has no bare arm (`NO_BARE_ARM`): its (a) and (c) check
+  only their error rates.
 - C8 (§5 "RTT"): `loom_gateway_upstream_rtt_seconds` per replica over C10's gateway
   windows (C10 snapshots the histogram at each window's start and end and hands the deltas
   over in `ctx.shared["c10_rtt"]`), the direct path's raw min_rtt samples
@@ -175,7 +180,7 @@ LAB_WINDOW: dict[str, tuple[float, float, float]] = {
 LAB_REPETITIONS = 3
 
 # §9 Q3 and Q10, the pass rules (m4_c10_judge); §5, the invalid-run rules.
-RTT_MARGIN_MS = judge.GATEWAY_BUDGET_MS  # TTFT p95 <= Lab high + RTT p95 + 10 ms (c), (b)
+RTT_MARGIN_MS = judge.GATEWAY_BUDGET_MS  # §9 Q3's 10 ms in (c) and (b)
 MAX_ERROR_RATE = judge.MAX_ERROR_RATE
 SEND_LAG_P99_MS = judge.SEND_LAG_P99_MS
 # §9 Q10: each plan runs on both paths, on the same pod. The order G D | D G | D G puts
@@ -2233,10 +2238,11 @@ def bare_rep(
     vLLM's TTFT mean over its window (the engine's page at the window's edges); the guard's
     and the sampler's lines in its window and whether they cover it; its request ids (the
     records file). A lost SSH session, a cut output, a missing figure: B's test-client
-    faults (`faults`), recorded as they are. Nothing here changes C10's verdict."""
+    faults (`faults`), recorded as they are (no replica ready: `m4_c10_judge.BARE_NO_REPLICA`,
+    a product event). The verdict classifies them (`m4_c10_judge.bare_validity`)."""
     doc: dict[str, Any] = {"rep": rp.rep, "seed": rp.seed, "path": BARE_PATH, "faults": []}
     if rep is None:
-        doc["faults"].append("no ready replica for the bare arm")
+        doc["faults"].append(judge.BARE_NO_REPLICA)  # the pod missing: a product event
         return None, doc
     try:
         row = ctx.ready_pod()
@@ -2290,7 +2296,7 @@ def bare_rep(
     cpu = [float(v) for v in result.get("cpu_pct") or []]
     cpu_t = [float(v) for v in result.get("cpu_t") or []]
     doc["faults"] += client_invalid + gen_cpu_missing(cpu, cpu_t, rp)
-    if judge.gen_cpu_at_limit(cpu):
+    if judge.bare_cpu_at_limit(cpu):
         doc["faults"].append("the bare client sat at its CPU limit")
     t0_unix = result.get("t0_unix")
     window = None
@@ -2350,9 +2356,10 @@ def tables_by_run(ctx: SessionCtx) -> dict[str, Any]:
 def bare_pair(
     direct: dict[str, Any] | None, bare: dict[str, Any], tables: dict[str, Any]
 ) -> dict[str, Any]:
-    """B against its paired direct repetition, as recorded (the draft package's B validity
-    inputs; judged by nothing yet): vLLM's TTFT mean in each window and B minus D; the
-    cached prompt share and D minus B; the loop lag p99 and B minus D; whether B's
+    """B against its paired direct repetition, as recorded for the report (the verdict
+    makes its own checks, `m4_c10_judge.bare_validity`): vLLM's TTFT mean in each window
+    and B minus D; the cached prompt share and D minus B; the loop lag p99 and B minus D;
+    whether B's
     measured request ids are exactly D's (from the records' tables, by run id); B's
     measured requests not ok or short of their tokens; the cgroup's `nr_throttled` rise;
     the guard's and sampler's read of B's window; B's faults."""
@@ -2839,10 +2846,11 @@ def run_attempt(
     reason: str,
 ) -> dict[str, Any]:
     """Every plan on every arm, in `c10_order(bare)` (G D B | B D G | B D G with the bare
-    arm, else G D | D G | D G), then the verdict (`m4_c10_judge`). B's repetitions are
-    kept apart from the verdict's inputs (`attempt["bare"]`, never `attempt["reps"]`):
-    the verdict is today's rule until the owner's yes on the package, and B's presence or
-    absence changes none of it."""
+    arm, else G D | D G | D G), then the verdict (`m4_c10_judge`): rules (a) and (c)
+    against B (`m4_c10_judge.BareArm`, `bare_inputs`; the package's allowances and B's
+    validity, proposed, not approved), the rest as before. B's repetitions are kept apart
+    from the gateway and direct records (`attempt["bare"]`, never `attempt["reps"]`), and
+    every arm's pod is checked for "the ready pod changed" (a product event)."""
     bare = bare_arm(ctx)
     attempt: dict[str, Any] = {"reason": reason, "reps": [], "order": []}
     ctx.shared["c10_oop_values"] = {"gateway": [], "direct": []}
@@ -2850,6 +2858,7 @@ def run_attempt(
     g_sum: list[RunSummary] = []
     d_sum: list[RunSummary] = []
     b_sum: list[RunSummary] = []
+    b_by_rep: dict[int, RunSummary] = {}
     b_docs: list[dict[str, Any]] = []
     b_pods: list[str | None] = []
     rtts: list[Hist] = []
@@ -2874,6 +2883,7 @@ def run_attempt(
                 bsum, bdoc = bare_rep(ctx, rp, rep, gpus)
                 if bsum is not None:
                     b_sum.append(bsum)
+                    b_by_rep[rp.rep] = bsum
                 b_docs.append(bdoc)
                 continue
             pods.append(None if rep is None else str(rep.get("id")))
@@ -2897,9 +2907,10 @@ def run_attempt(
                         " confirmed over the repetition"
                     )
             attempt["reps"].append(doc)
-    if None in pods or len(set(pods)) > 1:
+    every_pod = pods + b_pods  # every arm's: the pod changed or missing is a product event
+    if None in every_pod or len(set(every_pod)) > 1:
         attempt["product_events"] = [
-            f"the ready pod changed within the attempt ({', '.join(str(p) for p in pods)})"
+            f"the ready pod changed within the attempt ({', '.join(str(p) for p in every_pod)})"
         ]
     rtt_hist_ms, rtt_record = c_rtt_term(merged(rtts), gw_raw)
     if rtt_record["c_term_source"] == "none":
@@ -2917,11 +2928,47 @@ def run_attempt(
         raw_rtt=raw_rtt,
         lab=lab,
         rehearsal=ctx.rehearsal,
+        bare=bare_inputs(ctx, plans, attempt, b_by_rep, b_docs) if bare else None,
     )
     attempt["bare"] = bare_record(ctx, bare, attempt, b_sum, b_docs, b_pods, lab)
     if ctx.rehearsal:
         attempt["forms"] = rehearsal_forms(attempt, int(ctx.shared["c10_attempt_no"]))
     return attempt
+
+
+def planned_measured(rp: RepPlan) -> dict[str, int | None]:
+    """A repetition's measured requests (arrival at or after the warm-up) as planned:
+    request id -> its `max_tokens` when it asks for exactly that many (`ignore_eos`), else
+    None (`m4_c10_judge.BareArm.planned`)."""
+    return {
+        q.request_id: (q.max_tokens if q.payload.get("ignore_eos") is True else None)
+        for q, a in zip(rp.requests, rp.arrivals, strict=True)
+        if a >= rp.warmup_s
+    }
+
+
+def bare_inputs(
+    ctx: SessionCtx,
+    plans: Sequence[RepPlan],
+    attempt: dict[str, Any],
+    summaries: dict[int, RunSummary],
+    b_docs: Sequence[dict[str, Any]],
+) -> judge.BareArm:
+    """What the verdict reads of B (`m4_c10_judge.BareArm`): its repetition records and
+    summaries by repetition, B's and the paired direct repetitions' per-request tables
+    (the records' tables, by run id) and each plan's measured requests."""
+    tables = tables_by_run(ctx)
+    directs = {d.get("rep"): d for d in attempt["reps"] if d.get("path") == "direct"}
+    docs = {int(d["rep"]): d for d in b_docs}
+    return judge.BareArm(
+        docs=docs,
+        summaries=dict(summaries),
+        tables={r: tables.get(str(d.get("run_id"))) for r, d in docs.items() if d.get("run_id")},
+        direct_tables={
+            int(r): tables.get(str(d.get("run_id"))) for r, d in directs.items() if d.get("run_id")
+        },
+        planned={rp.rep: planned_measured(rp) for rp in plans},
+    )
 
 
 def bare_record(
@@ -2933,8 +2980,8 @@ def bare_record(
     b_pods: list[str | None],
     lab: LabFigures | None,
 ) -> dict[str, Any]:
-    """An attempt's bare-arm record (information for the rules of the owner's yes; read
-    by no verdict here): whether the arm ran (else `NO_BARE_ARM`), its repetitions, B's
+    """An attempt's bare-arm record (the verdict reads B through `bare_inputs`; this is the
+    report's view): whether the arm ran (else `NO_BARE_ARM`), its repetitions, B's
     combined figures (`m4_c10_judge.path_figures`, as G's and D's), each repetition
     against its paired direct one (`bare_pairs`), D minus B and G minus B beside rules
     (a) and (c) and each arm against the Lab row (`bare_beside_rules`), the pod each B
@@ -2991,7 +3038,7 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
     minus the direct path's. c2: each path's p95 outside the pod round trip, per repetition
     (with its population and joined count) and combined, and the difference. The pooled
     form (every request in one p95 per path) is information only, as in the paid C10. (a)
-    and (c) need the Lab: their labels say not measured. With them: which attempt they
+    and (c) need the bare arm: their labels say not measured. With them: which attempt they
     come from (`attempt`, from 0), its verdict and invalid reasons; each repetition's loop
     lag p99, prefix-cache share and mock step clock (`mock_clock`); and `like_for_like`,
     what the paid C10's like-for-like guards on (b) (loop-lag asymmetry, prefix-cache
@@ -3132,7 +3179,7 @@ def write_records(ctx: SessionCtx, timeline: StatsTimeline) -> dict[str, Any]:
 def c10(ctx: SessionCtx, res: ItemResult) -> None:
     """C10: the load test (§5, §9 Q10), each repetition on the gateway path and on the
     direct path, and on a paid pod on the bare arm B too, interleaved on the same pod
-    (`c10_order`), judged by `m4_c10_judge` (on the two paths, as before; B is recorded).
+    (`c10_order`), judged by `m4_c10_judge` ((a) and (c) against B, the rest as before).
     Every arm's preflight runs first. Calls `ctx.require_budget("c10 re-run", <planned
     s>)` before a re-run (B's repetitions included). Puts 20 sampled prompt substrings
     in `ctx.shared["c10_substrings"]` (C12), both paths' measured windows in
@@ -3281,8 +3328,8 @@ def _c10_measure(
         # `rehearse --local` runs the stack on this machine (CI's runner, say), not the box.
         where = "this machine (--local)" if getattr(ctx.args, "local", False) else "the box"
         res.notes.append(
-            "rehearsal: the mock backend is not compared with the Lab, so (a) and (c) check"
-            " only their error rates (labelled not measured, never pass); (b) and c2 are"
+            "rehearsal: no bare arm (mock pods have no SSH), so (a) and (c) check only their"
+            " error rates (labelled not measured: no bare arm, never pass); (b) and c2 are"
             " recorded, not gated (rehearsal.c10_forms, with their inputs); c2's per-request"
             " data must be complete (else not run); the mock engine ran the 8B's C10 shape"
             f" (mock_engine), on {where}'s own CPU, with the pod on {where} (no internet"
@@ -3290,10 +3337,10 @@ def _c10_measure(
         )
         res.notes.append(f"rehearsal: {NO_BARE_ARM}; no SSH was tried")
     if final["verdict"] == judge.NOT_RUN:
-        why = (final.get("gates") or {}).get("c2", {}).get("not_run") or []
+        why = judge.not_run_reasons(final)
         raise NotRun(
-            "C10 not run: rule c2's per-request data is missing or not joined"
-            f" ({'; '.join(why[:5])}); never a pass"
+            "C10 not run: rule c2's per-request data missing or not joined, or rules (a) and"
+            f" (c) not measured for a bare-arm reason ({'; '.join(why[:5])}); never a pass"
         )
     check(
         final["verdict"] == "pass",

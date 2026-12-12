@@ -165,7 +165,7 @@ TITLES = {
     "c7": "Cold start recorded (wake, stages, ready before bootstrap_timeout_s)",
     "c8": "Gateway-to-pod RTT recorded",
     "c9": "GPU metrics recorded (nvidia-smi and the RunPod API)",
-    "c10": "Load test against the Lab (TTFT, TPOT, tokens/s, errors)",
+    "c10": "Load test against the same-pod bare arm (TTFT, TPOT, tokens/s, errors)",
     "c11": "Gateway p50 added overhead < 10 ms against the real pod",
     "c12": "No prompt text in any log (pod and containers)",
     "c13": "Pod setup (README 1-3)",

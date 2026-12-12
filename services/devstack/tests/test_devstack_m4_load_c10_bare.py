@@ -4,8 +4,9 @@ poolmgr container is a fake that reads the launch lines and the frame the driver
 the order G D B | B D G | B D G, B's requests and times (the paired repetition's, with a
 fresh salt and the direct path's start lead), B's preflight before any load, the stop by
 run id, a lost session, what B records for its validity and beside the rules, the
-records file, the rehearsal's "no bare arm", and B's presence or absence changing no
-verdict (the rules against B wait for the owner's yes; this stage only carries B's data).
+records file, the rehearsal's "no bare arm", and how B's presence, absence and faults
+change the verdict (rules (a) and (c) against B: the package's proposal, not approved;
+`test_devstack_m4_c10_bare_rule.py` has the judge's own cases).
 """
 
 from __future__ import annotations
@@ -113,14 +114,20 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
 
     k.runner.scripts["engine-metrics"] = engine
     res = run_c10(ctx)
-    assert res.status == "PASS", res.notes
+    # The cgroup's nr_throttled rose in B1's window: class (2), so (a) and (c) are not
+    # measured where they would pass, C10 NOT RUN (never a pass, never re-run).
+    assert res.status == "NOT RUN", res.notes
+    assert any("nr_throttled rose by 3 in B's window" in x for x in res.notes)
     n = res.numbers
+    assert len(n["attempts"]) == 1
+    rules = n["attempts"][0]["rules"]
+    assert rules["a"] == rules["c"] == judge.BARE_NOT_MEASURED
     assert n["bare_arm"]["run"] is True and n["bare_arm"]["client_sha256"] == load.bare_sha256()
     pre = n["preflight"]["bare"]
     assert pre["python"] == "3.12.3" and pre["sha256"] == load.bare_sha256()
     assert pre["statuses"] == [200] * 3 and pre["cache_salt"] == "accepted"
     attempt = n["attempts"][0]
-    # B never enters the verdict's inputs: its repetitions are not in `reps`.
+    # B's repetitions are kept apart from the gateway and direct records (`reps`).
     assert {r["path"] for r in attempt["reps"]} == {"gateway", "direct"}
     bare = attempt["bare"]
     assert bare["run"] is True and len(bare["reps"]) == 3 and bare["faults"] == []
@@ -174,14 +181,22 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
     assert len(ctx.shared["c10_windows"]) == 6 and len(ctx.shared["c10_bare_windows"]) == 3
 
 
-def test_a_lost_session_is_a_recorded_fault_and_changes_no_verdict(
+def test_a_lost_session_is_b_s_test_client_fault_and_buys_the_one_re_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """B1's SSH session lost before its result: class (1), an invalid input, so the
+    would-be pass is invalid and C10 runs its one re-run (here it passes)."""
     ctx, _, fake, box = setup(tmp_path, monkeypatch)
     box.bare_profiles = [{}, {"session": "eof"}, {}]
     res = run_c10(ctx)
-    assert res.status == "PASS" and len(res.numbers["attempts"]) == 1, res.notes
-    bare = res.numbers["attempts"][0]["bare"]
+    assert res.status == "PASS" and len(res.numbers["attempts"]) == 2, res.notes
+    first = res.numbers["attempts"][0]
+    assert first["verdict"] == "invalid" and first["rules"]["a"] == first["rules"]["c"] == (
+        "invalid"
+    )
+    assert any("rep 1 (bare): the bare arm's SSH session ended" in r
+               for r in first["invalid_reasons"])  # fmt: skip
+    bare = first["bare"]
     lost = bare["reps"][1]
     assert any(
         f.startswith("the bare arm's SSH session ended before its result (eof")
@@ -189,7 +204,7 @@ def test_a_lost_session_is_a_recorded_fault_and_changes_no_verdict(
     )
     assert any("no bare result: no result block" in f for f in lost["faults"])
     assert "ttft_p95_ms" not in lost and bare["repetitions_with_a_result"] == 2
-    assert len(fake.calls) == 3  # never re-run for a B fault (that rule is the owner's yes)
+    assert len(fake.calls) == 6  # the one re-run
 
 
 @pytest.mark.parametrize(
@@ -219,7 +234,10 @@ def test_a_missing_or_bad_b_figure_is_a_fault_never_a_default(
 
     k.runner.scripts["pod-bare"] = pod_bare
     res = run_c10(ctx)
-    assert res.status == "PASS", res.notes  # the verdict is today's rule's
+    # B's test client in every repetition of both attempts: each attempt invalid, C10 "not
+    # measured", a failure (never a pass, never a third attempt).
+    assert res.status == "FAIL" and res.numbers["verdict"] == "not measured", res.notes
+    assert [a["verdict"] for a in res.numbers["attempts"]] == ["invalid", "invalid"]
     faults = res.numbers["attempts"][0]["bare"]["faults"]
     assert any(fault in f for f in faults), faults
 
@@ -322,40 +340,47 @@ def test_the_stop_sends_the_stop_program_and_no_data(
     assert src == bare_client.source_bytes()
 
 
-def test_b_s_presence_or_faults_change_no_verdict(
+def test_b_s_presence_absence_and_faults_change_the_verdict_only_as_the_package_says(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """This stage carries B's data only: the verdict, every rule, gate and bound are the
-    same with B, with B lost in every repetition, and with no B at all (the rules against
-    B wait for the owner's yes on the package)."""
+    """The whole item, on the same gateway and direct data, with B, with B lost in every
+    repetition, and with no bare arm at all: a pass needs B; B lost (class (1)) makes a
+    would-be pass invalid (the one re-run, then "not measured", a failure); no bare arm
+    makes it NOT RUN; a miss stays a miss whatever B does (no bare-arm reason turns a
+    miss into anything else)."""
 
-    def verdict_view(**kw: Any) -> list[Any]:
+    def view(**kw: Any) -> tuple[str, Any, list[str]]:
         sub = tmp_path / kw.pop("name")
         bare_on = kw.pop("bare_on", True)
         ctx, _, _, box = setup(sub, monkeypatch, *kw.pop("profiles", ()))
-        box.direct_profiles = kw.pop("direct", [{}])
         box.bare_profiles = kw.pop("bare", [{}])
         if not bare_on:
             monkeypatch.setattr(load, "bare_arm", lambda ctx: False)
         res = run_c10(ctx)
         monkeypatch.setattr(load, "bare_arm", lambda ctx: not ctx.rehearsal)
-        keys = ("verdict", "rules", "gates", "bounds", "misses", "invalid_reasons", "product",
-                "estimates", "pairs")  # fmt: skip
-        attempts = [{k: a.get(k) for k in keys} for a in res.numbers.get("attempts") or []]
-        return json.loads(json.dumps([res.status, res.numbers.get("verdict"), attempts]))
-
-    for name, profiles, direct in (
-        ("pass", (), [{}]),
-        ("miss", ({"ttft": 0.5},), [{}]),
-        ("invalid", ({"saturated": 1}, {}, {}, {}), [{}]),
-    ):
-        base = verdict_view(name=f"{name}-b", profiles=profiles, direct=direct)
-        lost = verdict_view(
-            name=f"{name}-lost", profiles=profiles, direct=direct, bare=[{"session": "eof"}]
+        return (
+            res.status,
+            res.numbers.get("verdict"),
+            [a["verdict"] for a in res.numbers.get("attempts") or []],
         )
-        none = verdict_view(name=f"{name}-none", profiles=profiles, direct=direct, bare_on=False)
-        assert base == lost == none, name
-    assert base[0] == "PASS"  # the invalid attempt's re-run passed
+
+    lost = [{"session": "eof"}]
+    assert view(name="pass-b") == ("PASS", "pass", ["pass"])
+    assert view(name="pass-lost", bare=lost) == (
+        "FAIL", "not measured", ["invalid", "invalid"],
+    )  # fmt: skip
+    assert view(name="pass-none", bare_on=False) == ("NOT RUN", judge.NOT_RUN, [judge.NOT_RUN])
+    miss = ({"ttft": 0.5},)
+    for name, kw in (("b", {}), ("lost", {"bare": lost}), ("none", {"bare_on": False})):
+        assert view(name=f"miss-{name}", profiles=miss, **kw) == ("FAIL", "miss", ["miss"]), name
+    invalid = ({"saturated": 1}, {}, {}, {})
+    assert view(name="inv-b", profiles=invalid) == ("PASS", "pass", ["invalid", "pass"])
+    assert view(name="inv-lost", profiles=invalid, bare=lost) == (
+        "FAIL", "not measured", ["invalid", "invalid"],
+    )  # fmt: skip
+    assert view(name="inv-none", profiles=invalid, bare_on=False) == (
+        "NOT RUN", judge.NOT_RUN, ["invalid", judge.NOT_RUN],
+    )  # fmt: skip
 
 
 def test_an_invalid_attempts_re_run_budget_holds_b(
@@ -423,7 +448,8 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
         "BARE_CLIENT_AGREE_MS", "BARE_TTFT_ALLOWANCE_MS", "BARE_TPOT_ALLOWANCE_MS",
         "BARE_TOK_S_FRACTION", "BARE_SEND_LAG_P99_MS", "BARE_CPU_AT_LIMIT_PCT", "BARE_CPU_RUN",
         "BARE_LOOP_LAG_ASYM_MS", "BARE_CACHE_FRACTION_GAP", "BARE_NR_THROTTLED_RISE_MAX",
-        "BARE_VLLM_TTFT_MEAN_GAP_MS",
+        "BARE_VLLM_TTFT_MEAN_GAP_MS", "BARE_SAMPLER_MIN_LINES_FRACTION",
+        "BARE_GUARD_SUMMARY_EVERY_S", "BARE_ROW_ROUNDING_MS",
     ]  # fmt: skip
     text = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.py")}
     for name in names:
