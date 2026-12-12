@@ -94,6 +94,17 @@ LOOP_LAG_ASYM_MS = 1.0
 GEN_CPU_AT_LIMIT_PCT = 95.0
 GEN_CPU_RUN = 3
 
+# C10's same-pod bare arm B (`m4_c10_bare`; the owner's decision of 2026-12-12T18:42Z that
+# rules (a) and (c) are judged against it). Every allowance and validity number of the arm
+# lives here and nowhere else. PROPOSED in the package of 2026-12-12, NOT APPROVED: the
+# owner may change any of them before the yes; once approved, never moved after a run.
+#
+# The free CI agreement test (services/devstack/tests/test_devstack_m4_c10_bare_agree.py):
+# the bench's client as the direct path runs it (`m4_c10_direct`) and `m4_c10_bare`, fed
+# the same scripted stream, report TTFT p95 within this many ms (the note's proposal,
+# direct-path appendix.md:86; not measured).
+BARE_CLIENT_AGREE_MS = 0.5
+
 KNOWN_DIFFERENCES = (
     "known configuration differences, not measured causes:",
     "(a) adds mTLS, the pod proxy and the network round trip to the Lab's loopback;"
