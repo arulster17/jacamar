@@ -45,7 +45,8 @@ class GatewayServer(uvicorn.Server):
     Between the app's startup and the bind it also freezes the startup heap (`freeze`,
     default `loop_lag.freeze_heap`; docs/runbook-platform.md §10), unless the server is
     already exiting (the app's startup failed, the role check failed, or a signal came),
-    so no request waits on it. Tests pass a recorder: a real freeze in a test process would
+    so no API request waits on it (the metrics listener is already up: a scrape during it
+    waits). Tests pass a recorder: a real freeze in a test process would
     last for the rest of that process."""
 
     def __init__(

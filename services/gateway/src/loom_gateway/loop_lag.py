@@ -63,8 +63,9 @@ and most of the gateway's long-lived objects are probably built at startup (impo
 app, pools, clients, the router; INFERRED: a probe on a Windows PC counted 157,441 objects
 at startup, and the heap built in service was not measured). Of a collection's length,
 the share spent freeing garbage is not known. So once the app's startup is done, and
-before uvicorn binds the port (`loom_gateway.__main__.GatewayServer`, so no request waits
-on it), `freeze_heap` collects once, moves every object then alive to CPython's permanent
+before uvicorn binds the port (`loom_gateway.__main__.GatewayServer`, so no API request
+waits on it; the metrics listener is already up, and a scrape during it waits),
+`freeze_heap` collects once, moves every object then alive to CPython's permanent
 generation (`gc.freeze()`), which no collection examines, collects again, and logs one
 `gc frozen` line. The second collection makes the collector's count of long-lived objects
 (`long_lived_total`, which `gc.freeze()` leaves as it was) the unfrozen heap, so a full
@@ -72,10 +73,14 @@ collection in service is not held back by the frozen objects and walks only what
 built since. Every `gc gen2` line whose `gc_seq` is above the line's `gc_frozen_seq` is a
 collection in service. How much of a collection in service the freeze removes on the box
 is not measured. Not covered: objects built while serving (they are walked as before), and
-a frozen object that later becomes cyclic garbage is never freed (bounded by the startup
-heap, once each). In-process tests start `Gateway` without `GatewayServer`, so they never
-call `freeze_heap` (the test plugin `loom_platform.testing_gcfreeze` freezes each pytest
-process once on its own; that is separate). docs/runbook-platform.md §10 reads the lines.
+a frozen object that later becomes cyclic garbage is never freed, nor what it holds when it
+dies (a one-time leak per frozen object, mostly startup objects; not measured). Most
+in-process tests start `Gateway` without `GatewayServer`; the in-process `main()` tests
+(services/platform_common/tests/test_platform_m3_gate_exit_wins.py) replace uvicorn's
+`Server.startup`, so the app's lifespan, and with it the freeze, never runs there; tests of
+`GatewayServer` itself pass a recorder (the test plugin `loom_platform.testing_gcfreeze`
+freezes each pytest process once on its own; that is separate). docs/runbook-platform.md
+§10 reads the lines.
 """
 
 from __future__ import annotations

@@ -797,15 +797,32 @@ it), collects again, and logs one line:
   `gc frozen` line's `ts` (window start = `ts` - `window_s`). The window the `gc frozen`
   line falls in (usually the first; a later one when the app's startup took longer than
   `window_s`, for example a slow database or Redis) started before the freeze and holds
-  both startup collections in its `gc_max_ms` and `lag_max_ms`; so may the windows before
-  it.
+  both startup collections in its `gc_max_ms` and `lag_max_ms`. The freeze's two
+  collections run on the loop at once, so no window closes during them; windows before
+  that one may hold other startup work and other startup collections (`gc_seq` at or below
+  `gc_frozen_seq`).
+- A skipped collection: on CPython 3.12 `gc.collect()` does nothing and returns 0 while
+  another thread's collection is still running (`gcmodule.c` `gc_collect_impl`; the
+  metrics listener's thread is already up, and a collection there can give up the GIL in
+  a callback or a finalizer). Not seen; read from CPython's source. Then the `gc frozen`
+  line shows `gc_startup_collected` 0 and `gc_startup_collect_ms` about 0, the freeze also
+  freezes the garbage that collection had not yet freed, and that other collection's
+  `gc gen2` line (`gc_main_thread` false) may carry a `gc_seq` above `gc_frozen_seq`
+  although it ran at startup. With such a `gc frozen` line, read the first `gc gen2` line
+  above `gc_frozen_seq` with `gc_main_thread` false and a `gc_start` before the `gc frozen`
+  line's `ts` as that startup collection, not as one in service.
 - What the freeze does not cover: objects built while serving (caches, metric children,
   pooled pod connections, the router's statistics) are walked by every full collection as
   before. A frozen object that later becomes cyclic garbage is never freed, nor is what it
-  holds (for example the TLS transport generation built at startup, once the first CA
-  reload retires it, or a database connection opened at startup and later recycled; later
-  transport generations are built in service, are not frozen and are collected as
-  before): a one-time leak, bounded by the startup heap. It is memory only: the retired
+  holds when it dies, which can include objects built in service (no collection scans the
+  permanent generation, so its references keep their targets alive). Candidates are the
+  TLS transport generation built at startup, once the first CA reload retires it, and a
+  database connection opened at startup and later recycled; whether either ends as cyclic
+  garbage (rather than freed by its reference count, which frees it normally) is not
+  checked. Later transport generations are built in service, are not frozen and are
+  collected as before. So it is a one-time leak per frozen object, of that object and what
+  it holds when it dies (mostly startup objects), not bounded by the startup heap alone;
+  not measured. It is memory only: the retired
   transport is closed explicitly (`ReloadingTransport._close_later`) and psycopg_pool
   closes a connection it recycles, so no socket or file descriptor stays open.
   `gc.get_objects()` and `gc.get_referrers()` no longer return frozen objects (the
@@ -815,15 +832,17 @@ it), collects again, and logs one line:
   walking only what was built since. On CI, in the `m4-rehearsal` leg, about one
   in-service collection per run is expected, probably inside C10's gateway repetition
   (inferred from the generation-1 counts of that leg's runs before the freeze, not
-  measured; the `m1` and `m2` legs' gateways also freeze, and no estimate covers them:
-  M2's leg runs about 13 minutes, with its idle-stop wait); a collection inside C10 where
+  measured; the `m1`, `m2-pool` and `m2-idle` legs' gateways also freeze, and no estimate
+  covers them: `m2-idle` holds M2's idle-stop wait); a collection inside C10 where
   there was none before is not by itself a regression: read its `gc_wall_ms`.
 - Reading a long collection in service: few objects collected (`gc_collected` small)
   means the walk of the heap built in service dominates; many means freeing garbage
   dominates. Neither is a verdict on the freeze; record what the lines show.
-- How much the freeze removes on the box, and whether the gateway pause of 2026-12-12 was
-  a collection, are not known until a run on the box reads these lines (the latter is
-  inferred, not measured). No gate reads them.
+- How much the freeze removes on the box is not known until a run on the box reads these
+  lines. Whether the gateway pause of 2026-12-12 was a collection stays inferred, not
+  measured: no `gc gen2` lines exist for it, and a later run can show only whether
+  collections pause the box's gateway then, not what caused that pause. No gate reads
+  these lines.
 
 ## 11. Backups, restore drill, teardown (B21, B22)
 
