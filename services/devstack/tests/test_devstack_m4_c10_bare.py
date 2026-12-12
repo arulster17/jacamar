@@ -99,6 +99,13 @@ def test_the_pods_python_is_new_enough() -> None:
     line = next(ln for ln in text.splitlines() if ln.startswith("python = "))
     pinned = tuple(int(p) for p in line.split('"')[1].split("."))
     assert pinned >= bare.MIN_PYTHON
+    # MIN_PYTHON's source (the package's item 28): the proxy bundle's TARGET_PYTHON, the
+    # repository's assumption of the pod's interpreter ("vLLM images ship CPython 3.12").
+    src = (REPO / "services" / "podproxy" / "src" / "loom_podproxy" / "bundle.py").read_text(
+        encoding="utf-8"
+    )
+    target = next(ln for ln in src.splitlines() if ln.startswith("TARGET_PYTHON = "))
+    assert tuple(int(p) for p in target.split('"')[1].split(".")) == bare.MIN_PYTHON == (3, 12)
 
 
 def test_importing_the_module_runs_nothing() -> None:

@@ -165,6 +165,24 @@ def facts_attempt(
     neutral B by default) or the frozen old one (without its Lab-row terms, or with
     `old_lab` as its Lab row; `old_r_hist` its RTT term of (c)), on the same summaries and
     connection counts."""
+    a = facts_inputs(facts, r_new, current=current)
+    # (c)'s RTT term: the old rule's interpolated 23.5 ms; the current one's at most it
+    # (here the bucket's lower edge, 10 ms).
+    g_sum, d_sum = fact_summaries(facts, g_ttft)
+    raw = judge.rtt_raw([21.0] * 5, [])
+    if current:
+        judge.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
+                            rehearsal=False,
+                            bare=neutral_bare() if bare is DEFAULT else bare)  # fmt: skip
+    else:
+        old_rule.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=old_r_hist, raw_rtt=raw,
+                               lab=old_lab, rehearsal=False)  # fmt: skip
+    return a
+
+
+def facts_inputs(facts: dict[str, bool], r_new: int, *, current: bool) -> dict[str, Any]:
+    """The attempt `facts_attempt` judges, not yet judged: its repetitions' records and the
+    attempt's product events (current) or invalid reasons (old)."""
     reps = []
     for n in range(3):
         g_invalid: list[str] = []
@@ -188,17 +206,6 @@ def facts_attempt(
     a: dict[str, Any] = {"reps": reps}
     if facts["pod_changed"]:
         a["product_events" if current else "invalid_attempt"] = ["the ready pod changed"]
-    # (c)'s RTT term: the old rule's interpolated 23.5 ms; the current one's at most it
-    # (here the bucket's lower edge, 10 ms).
-    g_sum, d_sum = fact_summaries(facts, g_ttft)
-    raw = judge.rtt_raw([21.0] * 5, [])
-    if current:
-        judge.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
-                            rehearsal=False,
-                            bare=neutral_bare() if bare is DEFAULT else bare)  # fmt: skip
-    else:
-        old_rule.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=old_r_hist, raw_rtt=raw,
-                               lab=old_lab, rehearsal=False)  # fmt: skip
     return a
 
 
@@ -223,12 +230,17 @@ def without_error_facts(facts: dict[str, bool]) -> bool:
     return not (facts["gateway_errors"] or facts["direct_errors"])
 
 
-def all_cases() -> list[tuple[dict[str, bool], float, int]]:
+def fill_summaries() -> None:
+    """The summaries `fact_summaries` hands out, built once per process."""
     for t in (*TTFT_G, *TTFT_D.values()):
         SUMMARY_CACHE.setdefault((t, 0), summary(t / 1000))
         SUMMARY_CACHE.setdefault(
             (t, ERROR_FAIL), summary(t / 1000, fail=ERROR_FAIL, tokens=ERROR_TOKENS)
         )
+
+
+def all_cases() -> list[tuple[dict[str, bool], float, int]]:
+    fill_summaries()
     return [
         (dict(zip(FACTS, flags, strict=True)), g, r)
         for flags in itertools.product([False, True], repeat=len(FACTS))
@@ -237,22 +249,46 @@ def all_cases() -> list[tuple[dict[str, bool], float, int]]:
     ]
 
 
+# The tests that read `case_verdicts` or `near_b_verdicts` (each 6,144 cases judged twice)
+# run on one xdist worker (CI's `--dist loadgroup`), so each list is built once per session,
+# not once per worker that happens to run one of them: built on several workers at once
+# under the flake check's CPU load, the build alone passed pytest's 120 s limit (flake-check
+# run 49039820573 on fb58339, MEASURED). `functools.cache` is per process.
+CASES = pytest.mark.xdist_group("c10-gates-cases")
+
+
 @functools.cache
 def case_verdicts() -> tuple[tuple[dict[str, bool], float, int, str, str], ...]:
     """Every case with its (old without the Lab terms, current with the neutral B)
-    verdicts, judged once per session."""
+    verdicts, judged once per session. One neutral B for all of them (`BareArm` is frozen
+    and the verdict only reads it)."""
+    neutral = neutral_bare()
     return tuple(
         (
             facts,
             g,
             r,
             facts_attempt(facts, g, r, current=False)["verdict"],
-            facts_attempt(facts, g, r, current=True)["verdict"],
+            facts_attempt(facts, g, r, current=True, bare=neutral)["verdict"],
         )
         for facts, g, r in all_cases()
     )
 
 
+@functools.cache
+def clean_case_verdicts() -> tuple[tuple[dict[str, bool], float, int, str], ...]:
+    """The 1,536 cases with neither path over its error limit (`without_error_facts`), each
+    with its current verdict against the neutral B: the c2 and B loops' cases, built
+    without judging the other 4,608 (the error limits are the never-looser loops' part)."""
+    neutral = neutral_bare()
+    return tuple(
+        (facts, g, r, facts_attempt(facts, g, r, current=True, bare=neutral)["verdict"])
+        for facts, g, r in all_cases()
+        if without_error_facts(facts)
+    )
+
+
+@CASES
 def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms() -> None:
     """Every combination of raw facts (2^10 x 3 TTFTs x 2 reuse counts, 6,144), judged by the
     frozen old rule without its Lab-row terms and the current one with B's terms always
@@ -325,6 +361,7 @@ def near_b_verdicts() -> tuple[tuple[dict[str, bool], float, int, str, str], ...
     )
 
 
+@CASES
 def test_against_b_the_rule_is_the_old_one_with_a_lab_row_made_of_b() -> None:
     """Only the Lab-row figures of (a) and (c) are replaced: every combination of raw facts
     (6,144, a path's error rate over 1% among them), judged by the frozen old rule with a
@@ -369,6 +406,7 @@ def test_against_b_the_rule_is_the_old_one_with_a_lab_row_made_of_b() -> None:
             ), (rule, k)
 
 
+@CASES
 @pytest.mark.parametrize("length", [1, 2, 3])
 def test_c10_s_loop_is_never_looser_than_the_old_loop(length: int) -> None:
     """Over every sequence of attempts whose (old, current) verdicts occur above, the
@@ -399,22 +437,31 @@ def new_c10_loop(verdicts: list[str]) -> tuple[str, int]:
     return "another attempt", len(used)  # the sequence ended where c10 would run one more
 
 
-def _b_variants() -> dict[str, judge.BareArm | None]:
+B_VARIANTS = ("client", "other", "stall", "none", "fast")
+
+
+def _b_variant(name: str) -> judge.BareArm | None:
     """B's kinds against the neutral B: its test client failed (class (1)); slower for
     another reason (class (2)); a stall sign in its window (class (3)); no bare arm at all;
     a B fast enough that the paths miss its terms of (a) and (c)."""
-    stall = cases.window_read(signs={"total": 1, "stall_seconds": [104.0]})
     t = NEUTRAL_B_TTFT_S
-    return {
-        "client": cases.arm(ttft_s=t, docs={0: {"faults": ["client_saturated_count 1 > 0"]}}),
-        "other": cases.arm(ttft_s=t, docs={1: {"cgroup": {"nr_throttled_rise": 2}}}),
-        "stall": cases.arm(ttft_s=t, docs={2: {"guard_sampler": stall}}),
-        "none": None,
-        "fast": cases.arm(ttft_s=0.100),
-    }
+    if name == "client":
+        return cases.arm(ttft_s=t, docs={0: {"faults": ["client_saturated_count 1 > 0"]}})
+    if name == "other":
+        return cases.arm(ttft_s=t, docs={1: {"cgroup": {"nr_throttled_rise": 2}}})
+    if name == "stall":
+        stall = cases.window_read(signs={"total": 1, "stall_seconds": [104.0]})
+        return cases.arm(ttft_s=t, docs={2: {"guard_sampler": stall}})
+    if name == "none":
+        return None
+    assert name == "fast", name
+    return cases.arm(ttft_s=0.100)
 
 
-def test_b_only_adds_a_miss_an_invalid_or_a_not_run() -> None:
+# One test per kind of B (each 1,536 judged attempts), so the kinds spread over xdist's
+# workers instead of one test judging all 7,680 (the flake check's 120 s limit under load).
+@pytest.mark.parametrize("name", B_VARIANTS)
+def test_b_only_adds_a_miss_an_invalid_or_a_not_run(name: str) -> None:
     """Over every combination above, each kind of B against the neutral B on the same data
     (the package's classes, proposed): no bare-arm reason turns a miss into anything else,
     and none turns a non-pass into a pass. B's test client makes a would-be pass invalid;
@@ -426,22 +473,25 @@ def test_b_only_adds_a_miss_an_invalid_or_a_not_run() -> None:
         "stall": {"pass": "miss", "miss": "miss", "invalid": "miss"},
         "none": {"pass": judge.NOT_RUN, "miss": "miss", "invalid": "invalid"},
     }
-    variants = _b_variants()
-    seen: set[tuple[str, str, str]] = set()
-    for facts, g, r, _, clean in case_verdicts():
-        if not without_error_facts(facts):
+    must_see = {
+        "client": ("pass", "invalid"),
+        "other": ("pass", judge.NOT_RUN),
+        "stall": ("pass", "miss"),
+        "none": ("pass", judge.NOT_RUN),
+        "fast": ("pass", "miss"),
+    }
+    bare = _b_variant(name)
+    seen: set[tuple[str, str]] = set()
+    for facts, g, r, clean in clean_case_verdicts():
+        got = facts_attempt(facts, g, r, current=True, bare=bare)["verdict"]
+        seen.add((clean, got))
+        if name == "fast":
+            assert got != "pass", (name, facts, g, r)
+            if clean in ("pass", "miss"):
+                assert got == "miss", (name, facts, g, r)
             continue
-        for name, bare in variants.items():
-            got = facts_attempt(facts, g, r, current=True, bare=bare)["verdict"]
-            seen.add((name, clean, got))
-            if name == "fast":
-                assert got != "pass", (name, facts, g, r)
-                if clean in ("pass", "miss"):
-                    assert got == "miss", (name, facts, g, r)
-                continue
-            assert got == expect[name][clean], (name, clean, got, facts, g, r)
-    assert {("client", "pass", "invalid"), ("other", "pass", judge.NOT_RUN),
-            ("none", "pass", judge.NOT_RUN), ("fast", "pass", "miss")} <= seen  # fmt: skip
+        assert got == expect[name][clean], (name, clean, got, facts, g, r)
+    assert must_see[name] in seen, (name, seen)
 
 
 def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
@@ -450,7 +500,7 @@ def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
     430 ms) with paths that add little to it (D 436, G 440): the old rule misses (a) and
     (c) against the October Lab row (D 436 > 360.854 + 21), the current one passes against
     B. The same data with a platform that adds too much still misses (D 470 > 430 + 31)."""
-    all_cases()
+    fill_summaries()
     slow = {t: summary(t / 1000) for t in (436.0, 440.0, 470.0, 475.0)}
     b = cases.arm(ttft_s=0.430)
 
@@ -478,7 +528,7 @@ def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
 def test_old_and_current_differ_where_the_user_asked() -> None:
     """The four 2026-12-05 decisions, each on the same data."""
     base = dict.fromkeys(FACTS, False)
-    all_cases()
+    fill_summaries()
     # A CPU-bound gateway: old invalid (re-run), now a miss.
     cpu = {**base, "gateway_cpu": True}
     assert facts_attempt(cpu, 300.0, 2, current=False)["verdict"] == "invalid"
@@ -1033,36 +1083,34 @@ def test_c2_only_adds_a_miss_or_a_not_run_never_an_invalid() -> None:
     the verdict is the one without c2; with c2 missing it is never a pass and is invalid
     only where it already was; without c2's data a pass becomes not run and nothing else
     changes. So D3 adds no invalid trigger and loosens nothing."""
-    for facts, g, r, _, with_pass in case_verdicts():
-        if not without_error_facts(facts):
-            continue
-        missed = c2_facts_attempt(facts, g, r, oop_g=50.0)["verdict"]
+    neutral = neutral_bare()
+    for facts, g, r, with_pass in clean_case_verdicts():
+        missed = c2_facts_attempt(facts, g, r, neutral, oop_g=50.0)["verdict"]
         assert missed != "pass", (facts, g, r)
         if missed == "invalid":
             assert with_pass == "invalid", (facts, g, r)
         else:
             assert missed == "miss", (facts, g, r)
-        unmeasured = c2_facts_attempt(facts, g, r, oop_missing=1)["verdict"]
+        unmeasured = c2_facts_attempt(facts, g, r, neutral, oop_missing=1)["verdict"]
         assert unmeasured == (judge.NOT_RUN if with_pass == "pass" else with_pass), (facts, g, r)
 
 
 def c2_facts_attempt(
-    facts: dict[str, bool], g: float, r: int, *, oop_g: float | None = None, oop_missing: int = 0
-) -> dict[str, Any]:
-    a = facts_attempt(facts, g, r, current=True)
-    reps = []
-    for x in a["reps"]:
-        y = {k: v for k, v in x.items() if k in REP_INPUTS}
-        if x["path"] == "gateway":
+    facts: dict[str, bool], g: float, r: int, bare: judge.BareArm, *,
+    oop_g: float | None = None, oop_missing: int = 0,
+) -> dict[str, Any]:  # fmt: skip
+    """`facts_attempt`'s current attempt (unjudged inputs, the same B) with the gateway
+    path's time outside the pod `oop_g` at p95 and `oop_missing` of its requests without a
+    value."""
+    b = facts_inputs(facts, r, current=True)
+    for y in b["reps"]:
+        assert set(y) <= REP_INPUTS, set(y) - REP_INPUTS
+        if y["path"] == "gateway":
             y["out_of_pod"] = oop_record("gateway", oop_g, oop_missing)
-        reps.append(y)
-    b: dict[str, Any] = {"reps": reps}
-    if "product_events" in a:
-        b["product_events"] = a["product_events"]
     g_sum, d_sum = fact_summaries(facts, g)
     raw = judge.rtt_raw([21.0] * 5, [])
     judge.judge_attempt(b, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
-                        rehearsal=False, bare=neutral_bare())  # fmt: skip
+                        rehearsal=False, bare=bare)  # fmt: skip
     return b
 
 

@@ -2,10 +2,11 @@
 the frame from stdin, the refusals (an old python, a wrong sha256, no frame, a cut one),
 stdin as the lifeline (closed, or a byte on it, stops the run), SIGTERM, the stop mode
 (only that run's process), the hard deadline, the launch lines under `bash -s`, and the
-program on the oldest python it accepts, when the machine has one (the runner's tool
-cache, `python3.10` on the PATH, or `uv python find`: CI's `bench` and `flake-session`
-jobs install 3.10 and 3.11 with `uv python install`, since the runner's tool cache has no
-3.10; on CI a missing `MIN_PYTHON` fails the test, so it is always exercised there). Each
+program on the oldest python it accepts (`MIN_PYTHON`, 3.12) and the shipped loader's
+refusal on the one just below it (3.11), when the machine has them (the runner's tool
+cache, `python3.12` / `python3.11` on the PATH, or `uv python find`: CI's `bench` and
+`flake-session` jobs install both with `uv python install`; on CI a missing one fails its
+test, so both are always exercised there). Each
 process is the real program in its own process; the engine
 is the local loopback one (`devstack_m4_c10_bare_stub.Engine`).
 """
@@ -317,7 +318,7 @@ def test_bash_never_reads_the_frame_as_commands() -> None:
 
 def _uv_python(tag: str) -> list[str]:
     """A uv-managed or system interpreter of that version, as `uv python find` sees it
-    (CI installs 3.10 and 3.11 with `uv python install`); never a download from here."""
+    (CI installs 3.11 and 3.12 with `uv python install`); never a download from here."""
     uv = shutil.which("uv")
     if uv is None:
         return []
@@ -341,16 +342,26 @@ def _interpreters(version: tuple[int, int]) -> list[str]:
     return [*found, *([which] if which else []), *_uv_python(tag)]
 
 
-@pytest.mark.parametrize("version", [bare.MIN_PYTHON, (3, 11)], ids=lambda v: f"{v[0]}.{v[1]}")
-def test_the_program_runs_on_the_oldest_pythons_it_accepts(version: tuple[int, int]) -> None:
-    """The loader, a preflight and a short repetition under that interpreter."""
-    rid = new_id()
+# The python just below `MIN_PYTHON`, which the real loader must refuse.
+BELOW_MIN = (bare.MIN_PYTHON[0], bare.MIN_PYTHON[1] - 1)
+
+
+def _interpreter_or_skip(version: tuple[int, int]) -> str:
+    """The first interpreter of `version`; on CI (which installs both) a missing one fails,
+    so neither test below is ever skipped there."""
     found = _interpreters(version)
     if not found:
-        if os.environ.get("GITHUB_ACTIONS") == "true" and version == bare.MIN_PYTHON:
-            pytest.fail(f"no python {version} on this runner: MIN_PYTHON is not exercised")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail(f"no python {version} on this runner: the test is not exercised")
         pytest.skip(f"no python {version} here")
-    py = found[0]
+    return found[0]
+
+
+def test_the_program_runs_on_the_oldest_python_it_accepts() -> None:
+    """The loader, a preflight and a short repetition under `MIN_PYTHON`'s interpreter."""
+    version = bare.MIN_PYTHON
+    rid = new_id()
+    py = _interpreter_or_skip(version)
     with Engine() as eng:
         with started(
             loader_argv("c10-bare-preflight", rid, py), frame(preflight_data(eng.port))
@@ -367,3 +378,22 @@ def test_the_program_runs_on_the_oldest_pythons_it_accepts(version: tuple[int, i
     assert got1["result"]["ok"] == 3
     assert got2["result"]["summary"]["counts"]["ok"] == 2
     assert got2["result"]["requests"]["joined"] == 2
+
+
+def test_the_real_loader_refuses_the_python_just_below_its_minimum() -> None:
+    """The shipped loader (`bare.LOADER`, `MIN_PYTHON` 3.12) under a 3.11 interpreter: one
+    refusal line naming both versions, exit 3, the frame not read (the package's item 28:
+    an older python refuses before B runs, a test-client fault (1))."""
+    py = _interpreter_or_skip(BELOW_MIN)
+    rid = new_id()
+    # No frame written: the version check comes first and exits without reading stdin (a
+    # frame written to it would only meet a closed pipe).
+    with started(loader_argv("c10-bare", rid, py)) as proc:
+        assert proc.finish() == 3
+    text = proc.text()
+    tag = f"{BELOW_MIN[0]}.{BELOW_MIN[1]}."
+    want = f" is older than {bare.MIN_PYTHON[0]}.{bare.MIN_PYTHON[1]}\n"
+    assert text.startswith(f"{bare.REFUSED} python {tag}") and text.endswith(want), text
+    assert text.count("\n") == 1, text
+    got = bare.read_output(text, rid)
+    assert got["refused"] is not None and got["result"] is None and got["ready"] is None

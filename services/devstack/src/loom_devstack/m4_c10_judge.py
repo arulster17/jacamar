@@ -55,8 +55,8 @@ over the limit; its CPU at its limit; its loop lag over the paired direct repeti
 its program not started or not finished, its SSH session lost, its output cut, a figure
 missing; and, this build's addition, its start off the planned start that its vLLM TTFT
 window is anchored to, `BARE_START_ALIGN_MAX_S`), and a B preflight failed for such a
-cause (on every attempt: the stricter of the two readings, proposed): an invalid input, so
-the attempt is invalid unless a miss stands; (2) B slower or different for another reason
+cause (on the attempt that follows it only, as the package's item 28 has it): an invalid
+input, so the attempt is invalid unless a miss stands; (2) B slower or different for another reason
 (the engine cgroup's `cpu.stat` `nr_throttled`, as the pod sampler reads it, rose in its
 window; its cached share below the paired direct one's; vLLM's TTFT mean in its window
 above the paired direct window's; its longest all-stream chunk gap above the paired direct
@@ -72,7 +72,8 @@ window, `BARE_WINDOW_READ_AFTER_S`'s block) and judged before any invalid-input 
 B's window for (2) and (3) runs from the end of its warm-up to the end of its drain (its
 measured requests keep streaming into the drain); vLLM's TTFT mean, B's CPU, loop lag and
 send lag stay on its measured window. B's preflight is judged with this validity at the
-attempt's end (its causes of either class on every attempt); the attempt still runs G, D
+attempt's end (its test-client causes on the attempt that follows it, its other causes on
+every attempt); the attempt still runs G, D
 and B (`m4_items_load.bare_preflight`, `bare_inputs`). A miss of (a) or (c) stands when it
 misses on B's figures as read and, with B incomplete (a repetition without a result, a
 measured request failed or missing), still misses with each failed or missing B request
@@ -279,15 +280,38 @@ BARE_WINDOW_READ_AFTER_S = BARE_SAMPLER_MAX_GAP_S
 # (`m4_c10_direct.request_rows`, `m4_c10_bare.request_rows`); B's figures recomputed from
 # the rows for the bounding rule add this, in the platform's favour.
 BARE_ROW_ROUNDING_MS = 0.001
-# With B printing no start time (no result, or a result without `t0_unix`), the window
-# read for B's signs runs from the driver's own planned start (on the pod's clock: the
-# box's plus the measured offset's middle, or the box's when the offset was not
-# measured) to the later of the planned drain's end and the end of the driver's call
-# (`m4_items_load.bare_rep`). Proposed in the package, NOT approved (P3 (i)). No number.
-# The pod's clock against the box's not measured: that window may be off by the
-# unmeasured offset, which nothing bounds (not known); the attempt then has B's class (1)
-# reason for the unmeasured offset as well, and a sign still read in the window is a
-# product event.
+# With B printing no start time (no result, or a result without `t0_unix`), B's real
+# start is not known, so the window read for B's signs (and its other class (2) and (3)
+# checks) is the union of the two spans the build and the package named
+# (`m4_items_load.bare_check_window`; review of 2026-12-12, code-fix-r1): from the earlier
+# of the driver's own planned start (on the pod's clock: the box's plus the measured
+# offset's middle, or the box's when the offset was not measured; warm-up included) and
+# BARE_NO_T0_BEFORE_S before the planned start + the warm-up, to the latest of the planned
+# drain's end, BARE_NO_T0_AFTER_S after the planned start + the duration, and the end of
+# the driver's call. Proposed in the package, NOT approved (P3 (i)). The two numbers are
+# copied from the window read's margins (`m4_pod_checks.BARE_WINDOW_BEFORE_S`,
+# `BARE_WINDOW_AFTER_S`, a test pins them equal; the builder's judgement, no stored data):
+# signs are counted only inside the window passed to the read ((w0, w1],
+# `loom_poolmgr.podlogs.compiles_after`), so the read's own margins never widened it.
+# The 120 s end makes the read wait up to 60 s (8B) or 30 s (70B) longer than the planned
+# drain's end, in this case only. The pod's clock against the box's not measured: that
+# window may be off by the unmeasured offset, which nothing bounds (not known); the
+# attempt then has B's class (1) reason for the unmeasured offset as well, and a sign
+# still read in the window is a product event.
+BARE_NO_T0_BEFORE_S = 10.0
+BARE_NO_T0_AFTER_S = 120.0
+# The read's wait is bounded by the driver's own plan, never by B's printed start alone
+# (review of 2026-12-12, code-fix-r1: a pod clock stepped forward would otherwise make the
+# driver sleep that far): with B's t0, the read is made at the latest when the pod's clock
+# is BARE_WINDOW_READ_AFTER_S past the later of the planned drain's end +
+# BARE_START_ALIGN_MAX_S (a later start is a class (1) alignment fault anyway) and the end
+# of the driver's call. A window whose end lies beyond that is still read as it is (its
+# missing end line: not covering, class (2)). No new number. The wait is made in slices
+# of at most BARE_WINDOW_WAIT_SLICE_S, each through the session's checkpoint (a stop or
+# the time box seen within a slice, as the C19 polls do; a size of this build's choosing,
+# not a rule's number, below C10's longest other wait, `m4_items_load.LOG_REREAD_WAIT_S`,
+# 5 s).
+BARE_WINDOW_WAIT_SLICE_S = 1.0
 
 KNOWN_DIFFERENCES = (
     "known configuration differences, not measured causes:",
@@ -766,7 +790,9 @@ class BareArm:
       -> the completion tokens it must return (its `max_tokens` when it asks for exactly
       that many with `ignore_eos`, else None). Its keys are the B repetitions planned;
     - `preflight`: B's preflight faults by cause (`m4_items_load.bare_preflight`:
-      {"client": [...], "other": [...]}; each preflight runs once): both for every attempt
+      {"client": [...], "other": [...]}, and "product" when no ready replica was found
+      for it (the pod missing); each preflight runs once): `client` on the attempt that
+      follows it only, `other` and `product` on every attempt
       (`m4_items_load.bare_inputs`); None: none to judge."""
 
     docs: Mapping[int, Mapping[str, Any]]
@@ -1102,6 +1128,7 @@ def bare_validity(
     if bare.preflight is not None:  # judged here, at the attempt's end (the package)
         client += [str(x) for x in bare.preflight.get("client") or []]
         other += [str(x) for x in bare.preflight.get("other") or []]
+        product += [str(x) for x in bare.preflight.get("product") or []]  # the pod missing
     for rep_no in sorted((set(directs) | set(path_reps)) - set(bare.planned)):
         client.append(f"rep {rep_no} (bare): no B repetition planned for it: it did not run")
     for rep_no, bound in zip(sorted(bare.planned), per, strict=True):

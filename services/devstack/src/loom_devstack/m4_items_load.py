@@ -2270,15 +2270,49 @@ def bare_check_window(
     proposed in the package, NOT approved): from B's warm-up's end to its drain's end
     (t0 + warm-up, t0 + duration + the drain timeout), since B's measured requests keep
     streaming into the drain and are aborted at its end; with no start time from B (no
-    result, or none in it), from the driver's own planned start (`pod_start`, on the
-    pod's clock) to the later of the planned drain's end and the end of the driver's call
-    (`call_end_box` on the box's clock, moved to the pod's by `theta`), so the signs are
-    read whether or not B printed anything. Returns (start, end, "t0" or "planned")."""
+    result, or none in it), B's real start is not known, so the union of the build's and
+    the package's spans: from the earlier of the driver's own planned start (`pod_start`,
+    on the pod's clock; warm-up included) and `BARE_NO_T0_BEFORE_S` before the planned
+    start + the warm-up, to the latest of the planned drain's end,
+    `BARE_NO_T0_AFTER_S` after the planned start + the duration, and the end of the
+    driver's call (`call_end_box` on the box's clock, moved to the pod's by `theta`), so
+    the signs are read whether or not B printed anything. Returns (start, end, "t0" or
+    "planned")."""
     if isinstance(t0_unix, int | float) and not isinstance(t0_unix, bool):
         t0 = float(t0_unix)
         return t0 + rp.warmup_s, t0 + rp.duration_s + rp.drain_timeout_s, "t0"
-    end = max(pod_start + rp.planned_s, call_end_box + theta)
-    return pod_start, end, "planned"
+    start = min(pod_start, pod_start + rp.warmup_s - judge.BARE_NO_T0_BEFORE_S)
+    end = max(
+        pod_start + rp.planned_s,
+        pod_start + rp.duration_s + judge.BARE_NO_T0_AFTER_S,
+        call_end_box + theta,
+    )
+    return start, end, "planned"
+
+
+def bare_read_at(
+    rp: RepPlan,
+    pod_start: float,
+    theta: float,
+    call_end_box: float,
+    window: tuple[float, float, str],
+) -> float:
+    """When (the pod's clock) B's window is read: `m4_c10_judge.BARE_WINDOW_READ_AFTER_S`
+    past its end, so the sampler's first line at or after it can exist (the throttling
+    bracket's end, the cover's last edge), but never later than that past the driver's own
+    plan: with B's t0, the later of the planned drain's end + `BARE_START_ALIGN_MAX_S` (a
+    later start is a class (1) alignment fault) and the end of the driver's call; with no
+    t0 the window's end is the driver's own already. A pod clock stepped forward never
+    makes the driver wait that far; such a window is still read as it is (not covering:
+    class (2))."""
+    _, w1, source = window
+    end = w1
+    if source == "t0":
+        plan_end = max(
+            pod_start + rp.planned_s + judge.BARE_START_ALIGN_MAX_S, call_end_box + theta
+        )
+        end = min(w1, plan_end)
+    return end + judge.BARE_WINDOW_READ_AFTER_S
 
 
 def bare_window_read(
@@ -2288,16 +2322,19 @@ def bare_window_read(
     run_id: str,
     window: tuple[float, float, str],
     theta: float,
+    read_at: float,
 ) -> dict[str, Any]:
     """`bare_window` over B's check window (`bare_check_window`), made only once the pod's
-    clock is `m4_c10_judge.BARE_WINDOW_READ_AFTER_S` past its end (the sampler's first
-    line at or after it must exist: the throttling bracket's end, the cover's last edge;
-    `ctx.sleep` until then). The read's cut-down guard and sampler lines go to the records
-    file (`c10_bare_lines`), not into the report."""
+    clock is at `read_at` (`bare_read_at`), waited for in slices of at most
+    `m4_c10_judge.BARE_WINDOW_WAIT_SLICE_S`, each through the session's checkpoint (a stop
+    or the time box is seen within a slice). The read's cut-down guard and sampler lines
+    go to the records file (`c10_bare_lines`), not into the report."""
     w0, w1, source = window
-    left = w1 + judge.BARE_WINDOW_READ_AFTER_S - (ctx.clock.now().timestamp() + theta)
-    if left > 0:
-        ctx.sleep(left)
+    while True:
+        left = read_at - (ctx.clock.now().timestamp() + theta)
+        if left <= 0:
+            break
+        ctx.sleep(min(left, judge.BARE_WINDOW_WAIT_SLICE_S))
     gs = bare_window(ctx, row, w0, w1)
     lines = gs.pop("lines", None)
     gs["window_from"] = source
@@ -2468,7 +2505,8 @@ def bare_rep(
         dt.datetime.fromtimestamp(check[1], dt.UTC).isoformat(),
     ]
     doc["checked_window_from"] = check[2]
-    doc["guard_sampler"] = bare_window_read(ctx, row, rp, run_id, check, theta)
+    read_at = bare_read_at(rp, pod_start, theta, call_end, check)
+    doc["guard_sampler"] = bare_window_read(ctx, row, rp, run_id, check, theta, read_at)
     # B's throttling input (the package of 2026-12-12): the engine cgroup's `cpu.stat`
     # `nr_throttled` as the pod sampler reads it, over B's window and drain
     # (`m4_pod_checks.engine_throttling`); not read: None, never 0.
@@ -2739,13 +2777,29 @@ def bare_preflight(ctx: SessionCtx, endpoint: str) -> dict[str, Any]:
     and the client's sha256 recorded. It runs once and is never tried again. Unlike the
     gateway's and the direct path's, a failed check does not fail C10 here: it is recorded
     by cause (`faults`, `bare_preflight_faults`) and judged with B's validity at the
-    attempt's end (`m4_c10_judge.BareArm.preflight`): a test-client cause makes the first
-    attempt invalid unless a miss stands (only the first attempt carries it), any other
-    cause makes (a) and (c) not measured unless a miss of them stands, on every attempt
-    (`bare_inputs`); the attempt still runs G, D and B."""
+    attempt's end (`m4_c10_judge.BareArm.preflight`): a test-client cause makes the attempt
+    that follows it (the first) invalid unless a miss stands, and no later attempt carries
+    it; any other cause makes (a) and (c) not measured unless a miss of them stands, on
+    every attempt (`bare_inputs`); no ready replica (or none in serving_pods) at the
+    preflight is the pod missing (`product`), a product event, as in a B repetition; the
+    attempt still runs G, D and B."""
     n = PREFLIGHT_STREAMS
     try:
         row = ctx.ready_pod()
+    except AcceptanceError as e:
+        # No ready replica, or none of it in serving_pods: the pod missing, a product event,
+        # as for a B repetition (`bare_rep`; the package's "The pod" bullet, the stricter
+        # split); only a pod not reachable over SSH is B's test client, below.
+        return {
+            "passed": False,
+            "faults": {
+                "client": [],
+                "other": [],
+                "product": [f"B's preflight: {judge.BARE_NO_REPLICA} (the pod changed or missing)"],
+            },
+            "no_replica": redact(str(e))[:300],
+        }
+    try:
         items_pod.target(row)
     except AcceptanceError as e:
         out = {
@@ -3205,26 +3259,36 @@ def bare_inputs(
     """What the verdict reads of B (`m4_c10_judge.BareArm`): its repetition records and
     summaries by repetition, B's and the paired direct repetitions' per-request tables
     (the records' tables, by run id), each plan's measured requests and B's preflight
-    faults by cause (`bare_preflight`), each on every attempt of the item: its other
-    causes (they say the engine answered B's preflight wrongly, which a re-run of the load
-    does not undo; review of 2026-12-12) and its test-client causes too. Proposed in the
-    package, NOT approved: of the two readings of which attempt carries B's one preflight
-    (the attempt that follows it only, or every attempt), the stricter, every attempt
-    (P2), so a re-run never runs without the checks only the preflight makes (that the
-    engine honoured `cache_salt`, say). Its cost: an attempt made invalid by a B
-    preflight's test-client cause can never be re-run to a pass, so C10 is then "not
-    measured", a failure, after its one re-run (which still runs: `c10_outcome`)."""
+    faults by cause (`bare_preflight`), as the package's item 28 has it (proposed, NOT
+    approved): its test-client causes count on the attempt that follows it only (the
+    first), so the existing single re-run runs on B's own repetitions; its other causes
+    count on every attempt (they say the engine answered B's preflight wrongly, which a
+    re-run of the load does not undo; review of 2026-12-12). With no record of it, the
+    first attempt has a test-client cause and later ones another cause. The pod missing
+    at the preflight (`product`) counts on every attempt (a miss ends C10 anyway). No
+    wrong pass follows from carrying the client causes on the first attempt only: what a
+    re-run lacks is only the checks the cut-short preflight would have made (that
+    `cache_salt` was honoured, say), and an ignored salt only gives B more cache hits, a
+    faster B, which can only fail the platform (the package's F6); each B repetition
+    checks its own client's sha256 (`read_bare`), and the client refuses a python older
+    than `MIN_PYTHON` on every run."""
     tables = tables_by_run(ctx)
     pre = ctx.shared.get("c10_bare_preflight")
     recorded = pre.get("faults") if isinstance(pre, dict) else None
+    first = ctx.shared.get("c10_attempt_no") == 0
     pre_faults: dict[str, Any]
     if not isinstance(recorded, dict):  # never a pass on a preflight not run
-        pre_faults = {"client": ["B's preflight: no record of it"], "other": []}
+        no_record = ["B's preflight: no record of it"]
+        pre_faults = (
+            {"client": no_record, "other": []} if first else {"client": [], "other": no_record}
+        )
     else:
         pre_faults = {
-            "client": list(recorded.get("client") or []),
+            "client": list(recorded.get("client") or []) if first else [],
             "other": list(recorded.get("other") or []),
         }
+        if recorded.get("product"):
+            pre_faults["product"] = list(recorded["product"])
     directs = {d.get("rep"): d for d in attempt["reps"] if d.get("path") == "direct"}
     docs = {int(d["rep"]): d for d in b_docs}
     return judge.BareArm(

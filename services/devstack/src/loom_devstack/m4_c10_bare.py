@@ -105,7 +105,14 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-MIN_PYTHON = (3, 10)
+# The oldest python3 the client runs on: the serving pod's interpreter as the repository
+# assumes it (services/podproxy/src/loom_podproxy/bundle.py TARGET_PYTHON "3.12": "vLLM
+# images ship CPython 3.12"; config/serving-artifacts.lock's `python` is that bundle's wheel
+# target, not a check of the pod). The package's item 28 (proposed, not approved): "CPython
+# 3.12 or newer", the stricter reading in place of this build's earlier 3.10 hedge. Nothing
+# checks the pod's python3 before B's preflight records it (NOT KNOWN until then); an older
+# one refuses every B run, a test-client fault (1) on every repetition.
+MIN_PYTHON = (3, 12)
 PROTOCOL = "1"
 FRAME_IN = "LOOM-C10-BARE-IN"
 READY = "LOOM-C10-BARE-READY"
