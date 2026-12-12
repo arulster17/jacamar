@@ -863,14 +863,47 @@ def _t(line: dict[str, Any]) -> float | None:
     return float(t) if isinstance(t, int | float) and not isinstance(t, bool) else None
 
 
+def _nr_throttled(line: dict[str, Any] | None) -> int | None:
+    cg = line.get("cg_cpu") if line is not None else None
+    v = cg.get("nr_throttled") if isinstance(cg, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def engine_throttling(s_docs: Sequence[dict[str, Any]], w0: float, w1: float) -> dict[str, Any]:
+    """The engine cgroup's `cpu.stat` `nr_throttled` over B's window, as the pod sampler
+    reads it (each `s` line's `cg_cpu`): from the last `s` line at or before w0 to the
+    first at or after w1, so the two lines bracket the whole window (a throttle just
+    outside it may count; one inside it never escapes). `nr_throttled_rise` is None when
+    either line is missing or has no `nr_throttled`: not read, never 0."""
+    lines = sorted(
+        ((t, d) for d in s_docs if d.get("kind") == "s" and (t := _t(d)) is not None),
+        key=lambda x: x[0],
+    )
+    before = [x for x in lines if x[0] <= w0]
+    after = [x for x in lines if x[0] >= w1]
+    start = before[-1] if before else None
+    end = after[0] if after else None
+    a = _nr_throttled(start[1] if start else None)
+    b = _nr_throttled(end[1] if end else None)
+    return {
+        "source": "the pod sampler's cg_cpu: the engine cgroup's cpu.stat",
+        "start_t": start[0] if start else None,
+        "end_t": end[0] if end else None,
+        "nr_throttled_start": a,
+        "nr_throttled_end": b,
+        "nr_throttled_rise": None if a is None or b is None else b - a,
+    }
+
+
 def bare_window_summary(
     stdout: str, w0: float, w1: float, compiles_after: Callable[..., Any]
 ) -> dict[str, Any]:
     """`BARE_WINDOW_PY`'s lines read: the sampler's `s` lines in [w0, w1] (count, first,
     last, the largest gap with the window's edges) and its first line after w1; the guard
     started before w0 and not stopped up to w1, its `summary` lines in the window and its
-    first one after w1; and the signs in (w0, w1] (`compiles_after`): the guard's `sign`
-    lines, the sampler's stall seconds and compiler processes, the files written."""
+    first one after w1; the signs in (w0, w1] (`compiles_after`): the guard's `sign`
+    lines, the sampler's stall seconds and compiler processes, the files written; and the
+    engine cgroup's `nr_throttled` over the window (`engine_throttling`)."""
     guard: list[str] = []
     stats: list[str] = []
     files = {"G": 0, "S": 0}
@@ -929,6 +962,7 @@ def bare_window_summary(
             "files": len(c.files),
             "files_not_listed": c.files_not_listed,
         },
+        "engine_cgroup": engine_throttling(s_docs, w0, w1),
         "problems": problems,
     }
 

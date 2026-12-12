@@ -55,13 +55,14 @@ WORDS = (
 PROFILE = {
     "ttft": 0.30, "tpot": 0.030, "tokens": 400, "lag": 0.0, "saturated": 0, "fail": 0,
     "new_in_window": 2, "loop_lag_p99": 2.0, "cached": 0.0, "rtt_ms": [], "cpu": [20.0] * 3,
-    "oop_ms": 5.0,
+    "oop_ms": 5.0, "chunk_gap_ms": 40.0,
 }  # fmt: skip
 DIRECT = {**PROFILE, "ttft": 0.295, "rtt_ms": [20.0, 21.0, 22.0, 24.0], "cpu": [30.0] * 3,
           "oop_ms": 3.5}  # fmt: skip
-# The bare arm's profile: a loopback client on the pod (no RTT), the pod cgroup's
-# `nr_throttled` rise over the repetition (`throttle_rise`), and how its SSH session ends
-# (`session`: "end", or "eof" for a session lost before the result).
+# The bare arm's profile: a loopback client on the pod (no RTT), the engine cgroup's
+# `nr_throttled` rise over the repetition as the pod sampler's lines show it
+# (`throttle_rise`, in the `bare-window` read that follows the repetition), and how its SSH
+# session ends (`session`: "end", or "eof" for a session lost before the result).
 BARE = {**PROFILE, "ttft": 0.290, "rtt_ms": [], "cpu": [15.0] * 3, "oop_ms": 0.5,
         "throttle_rise": 0, "session": "end"}  # fmt: skip
 BARE_PYTHON = "3.12.3"
@@ -373,6 +374,7 @@ def client_output(
         "cpu_pct": cpu,
         "cpu_t": p.get("cpu_t", [data["warmup_s"] + 5.0 * i for i in range(len(cpu))]),
         "cached_prompt_fraction": summary.cached_prompt_fraction,
+        "longest_chunk_gap_ms": p["chunk_gap_ms"],
         "rtt_per_request_ms": p["rtt_ms"],
         "rtt_per_connection_ms": p["rtt_ms"][:2],
         "headers_ms": [280.0, 290.0],
@@ -422,7 +424,8 @@ def session_line(
 def bare_output(data: dict[str, Any], p: dict[str, Any], sha: str) -> dict[str, Any]:
     """What `m4_c10_bare c10-bare` prints, from a profile: the direct client's shape with
     B's rows (no gateway request id, a new connection per request, min_rtt null), no RTT
-    lists, the cgroup's `cpu.stat` at the start and end, the python version, the sha256."""
+    lists, its own cgroup's `cpu.stat` at the start and end (information only), the python
+    version, the sha256."""
     out = client_output(data, p, "bare")
     table = out["requests"]
     f = {k: i for i, k in enumerate(table["fields"])}
@@ -432,8 +435,7 @@ def bare_output(data: dict[str, Any], p: dict[str, Any], sha: str) -> dict[str, 
         row[f["conn"]] = i
         row[f["min_rtt_ms"]] = None
     cg = {"path": "/sys/fs/cgroup/cpu.stat", "nr_throttled": 7, "throttled_usec": 900}
-    end = {**cg, "nr_throttled": 7 + int(p["throttle_rise"]),
-           "throttled_usec": 900 + 1000 * int(p["throttle_rise"])}  # fmt: skip
+    end = {**cg, "throttled_usec": 950}
     out.update(
         rtt_per_request_ms=[], rtt_per_connection_ms=[], send_lag_samples=len(table["rows"]),
         new_connection_requests_in_window=out["requests_in_window"],
@@ -678,6 +680,17 @@ class Box:
             data = _data(stdin)
             self.bare_windows.append(data)
             doc = json.loads(json.dumps(self.bare_window))
+            if "engine_cgroup" not in doc:  # the last B repetition's profile's rise
+                n = sum(1 for c in self.bare_calls if c["mode"] == "c10-bare")
+                p = {**BARE, **self.bare_profiles[min(n, len(self.bare_profiles)) - 1]}
+                rise = int(p["throttle_rise"])
+                doc["engine_cgroup"] = {
+                    "source": "the pod sampler's cg_cpu: the engine cgroup's cpu.stat",
+                    "start_t": float(data["window"][0]) - 0.5,
+                    "end_t": float(data["window"][1]) + 0.5,
+                    "nr_throttled_start": 7, "nr_throttled_end": 7 + rise,
+                    "nr_throttled_rise": rise,
+                }  # fmt: skip
             w = float(data["window"][1]) - float(data["window"][0])
             if (doc.get("sampler") or {}).get("s_lines") == "per-second":
                 doc["sampler"]["s_lines"] = math.ceil(w)

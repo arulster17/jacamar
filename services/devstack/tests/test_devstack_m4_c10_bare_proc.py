@@ -183,8 +183,8 @@ def test_the_lifeline_stops_a_repetition(how: str) -> None:
         Engine(lambda b, i: Plan(first_s=0.01, gaps=[0.01] * 3)) as eng,
         started(loader_argv("c10-bare", rid), frame(long_rep(eng.port))) as proc,
     ):
-        proc.wait_line(bare.READY)
         _until(lambda: len(eng.bodies) >= 1)
+        assert proc.text() == ""  # a repetition holds all its output, READY included
         begun = time.monotonic()
         if how == "close":
             proc.close_stdin()
@@ -203,7 +203,6 @@ def test_the_lifeline_stops_a_repetition(how: str) -> None:
 def test_sigterm_stops_a_repetition() -> None:
     rid = new_id()
     with Engine() as eng, started(loader_argv("c10-bare", rid), frame(long_rep(eng.port))) as proc:
-        proc.wait_line(bare.READY)
         _until(lambda: len(eng.bodies) >= 1)
         proc.p.send_signal(signal.SIGTERM)
         proc.wait_line(bare.END)
@@ -223,7 +222,6 @@ def test_the_stop_mode_signals_only_that_runs_process() -> None:
         started([sys.executable, "-c", sleeper, "c10-bare", new_id()]) as other_run,
         started([sys.executable, "-c", sleeper, "c10-bare-stop", rid]) as not_a_run,
     ):
-        run.wait_line(bare.READY)
         _until(lambda: len(eng.bodies) >= 1)  # its loop runs: its signal handlers are set
         with started(loader_argv(bare.STOP_MODE, rid), frame({})) as stopper:
             stopper.wait_line(bare.END)

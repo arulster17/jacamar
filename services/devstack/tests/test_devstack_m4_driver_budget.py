@@ -98,7 +98,7 @@ def test_the_guard_lies_between_the_70bs_wake_and_the_lost_manager_bound(tmp_pat
     plan_70b = m4.plan_verdict(
         "70b", m4.run_order("70b"), [], M4Start(), T0, lease_ttl_s=lease
     ).estimate_micros
-    # With C10's bare arm (the draft package's §6, not yet approved): $28.798 ($23.87
+    # With C10's bare arm (the package of 2026-12-12's §6, proposed, not approved): $28.798 ($23.87
     # before it, whose lower bound was 26.13 + 2.9267 = 29.0567).
     assert plan_70b == usd_micros("28.798")
     balance = usd_micros(SERVING_BALANCE_MAX_USD)
@@ -254,7 +254,7 @@ def test_plan_fits_both_sessions_from_a_clean_start() -> None:
     v8 = m4.plan_verdict("8b", m4.run_order("8b"), [], M4Start(), T0, lease_ttl_s=1200)
     assert v8.ok
     # 8B: its steps and two C10 re-runs exceed the 193.5 min box (C10 with its bare arm,
-    # the draft package's §6), so the box bounds it.
+    # the package's §6), so the box bounds it.
     assert v8.session_s == 11610
     # Its box and a lease (12810 s) are longer than the reaper's tail (9000 s): $4.127667
     # ($3.422 before the bare arm).
@@ -360,7 +360,7 @@ def test_c10s_step_is_every_arm_at_the_labs_window(
 ) -> None:
     """C10's planned length: `attempt_planned_s` of 3 repetitions at §5's window on the
     three arms, plus its preflights (30 s): the two paths' as before and the bare arm's
-    3 x (window + drain + 30 s + 20 s), the draft package's §6 (8B 3 x 365, 70B 3 x 320)."""
+    3 x (window + drain + 30 s + 20 s), the package's §6 (8B 3 x 365, 70B 3 x 320)."""
     duration, warmup, drain = load.LAB_WINDOW[phase]
     plans = [
         load.RepPlan(i, i, [], [], duration, warmup, drain, 600.0, 4096, 2.0) for i in range(3)

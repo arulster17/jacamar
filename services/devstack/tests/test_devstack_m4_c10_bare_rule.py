@@ -46,7 +46,7 @@ def path_rep(path: str, n: int, **over: Any) -> dict[str, Any]:
     doc: dict[str, Any] = {
         "rep": n, "path": path, "connections": conns, "loop_lag_ms": {"p99": 2.0},
         "cached_prompt_fraction": 0.0, "invalid": [], "invalid_new": [], "product": [],
-        "engine": {"ttft": {"p95_ms": 500.0, "mean_ms": 180.0}},
+        "engine": {"ttft": {"p95_ms": 500.0, "mean_ms": 180.0}}, "longest_chunk_gap_ms": 40.0,
         "out_of_pod": {"path": path, "population": 36, "joined": 36, "missing": 0,
                        "ms": {"n": 36, "p50": oop / 2, "p95": oop, "p99": oop}},
     }  # fmt: skip
@@ -180,6 +180,13 @@ CLASS_1 = {
     "loop lag over the direct one's + 1 ms": {"docs": {0: {"loop_lag_ms": {"p99": 3.5}}}},
     "no loop-lag figure": {"docs": {0: {"loop_lag_ms": {}}}},
     "did not run": {"no_result": [1], "docs": {1: {"faults": []}}},
+    "no chunk-gap figure from B's client": {"docs": {0: {"longest_chunk_gap_ms": None}}},
+    "its preflight failed for a test-client cause": {
+        "preflight": {
+            "client": ["B's preflight: the bare arm's SSH session ended (eof)"],
+            "other": [],
+        },
+    },
 }
 
 
@@ -193,7 +200,7 @@ def test_b_s_test_client_makes_a_would_be_pass_invalid_and_never_a_miss_anything
     a = judged(bare=b)
     assert a["verdict"] == "invalid", a["invalid_reasons"]
     assert a["rules"]["a"] == a["rules"]["c"] == "invalid"
-    assert any("(bare)" in r for r in a["invalid_reasons"])
+    assert any("(bare)" in r or r.startswith("B's preflight") for r in a["invalid_reasons"])
     assert a["gates"]["bare"]["client_faults"]
     assert judged(500.0, 295.0, bare=b)["verdict"] == "miss"  # (b) and (c) miss
     assert judged(330.0, 325.0, bare=b)["verdict"] == "miss" or name in (
@@ -231,6 +238,21 @@ CLASS_2 = {
         "docs": {0: {"guard_sampler": cases.window_read(guard={"stopped_in_window": True})}}
     },
     "too few guard summaries": {"docs": {0: {"guard_sampler": FEW_SUMMARIES}}},
+    # The paired direct repetitions' chunk gap is 40 ms (`path_rep`).
+    "chunk gap above the direct one's + 50 ms": {"docs": {1: {"longest_chunk_gap_ms": 90.001}}},
+    "no chunk gap for the paired direct one": {"direct": {"longest_chunk_gap_ms": None}},
+    "a scheduled time not the direct row's": {
+        "results": {1: {"row_edits": (("r20", "scheduled_ms", 5000.5),)}}
+    },
+    "prompt tokens not the direct row's": {
+        "results": {2: {"row_edits": (("r9", "prompt_tokens", 51),)}}
+    },
+    "completion tokens not the direct row's": {
+        "results": {0: {"row_edits": (("r33", "completion_tokens", 401),)}}
+    },
+    "its preflight failed for another cause": {
+        "preflight": {"client": [], "other": ["B's preflight: HTTP [200, 502, 200] (2 of 3 ok)"]}
+    },
 }
 
 
@@ -241,10 +263,14 @@ def test_b_slower_or_different_makes_a_would_be_pass_not_run_and_never_a_miss_an
     """Class (2): (a) and (c) not measured where they would pass: C10 NOT RUN, never a
     pass, never re-run; a miss elsewhere stays a miss."""
     reps = None
+    kw = dict(CLASS_2[name])
+    direct = kw.pop("direct", {})
     if name == "cached share below the direct one's":  # direct_cached: 0.011 > B's 0 + 0.01
-        reps = [path_rep(p, n, cached_prompt_fraction=0.011 if p == "direct" else 0.0)
+        direct = {"cached_prompt_fraction": 0.011}
+    if direct:
+        reps = [path_rep(p, n, **(direct if p == "direct" else {}))
                 for n in range(3) for p in ("direct", "gateway")]  # fmt: skip
-    b = cases.arm(**CLASS_2[name])
+    b = cases.arm(**kw)
     a = judged(bare=b, reps=reps)
     assert a["verdict"] == judge.NOT_RUN, (a["verdict"], a["invalid_reasons"], a["misses"])
     assert a["rules"]["a"] == a["rules"]["c"] == judge.BARE_NOT_MEASURED
@@ -266,10 +292,27 @@ def test_the_window_s_guard_summaries_cover_it_at_one_a_minute() -> None:
     assert judged(bare=cases.arm(docs={0: {"guard_sampler": few}}))["verdict"] == judge.NOT_RUN
 
 
-def test_the_vllm_gap_and_the_loop_lag_limits_hold_on_their_bound() -> None:
-    on = cases.arm(docs={0: {"engine": {"ttft": {"mean_ms": 185.0}},
-                             "loop_lag_ms": {"p99": 3.0}}})  # fmt: skip
+def test_the_vllm_gap_the_chunk_gap_and_the_loop_lag_limits_hold_on_their_bound() -> None:
+    doc = {"engine": {"ttft": {"mean_ms": 185.0}}, "loop_lag_ms": {"p99": 3.0},
+           "longest_chunk_gap_ms": 90.0}  # fmt: skip
+    on = cases.arm(docs={0: doc})
     assert judged(bare=on)["verdict"] == "pass"
+
+
+def test_the_same_load_check_compares_each_measured_id_exactly() -> None:
+    """For every measured request id, B's scheduled time, prompt tokens and completion
+    tokens against the paired direct row's: an identity, no tolerance."""
+    _, d = cases.cached_rep(ttft_s=0.295)
+    _, b = cases.cached_rep(ttft_s=0.290)
+    same = judge.same_load(b, d)
+    zero = dict.fromkeys(judge.SAME_LOAD_FIELDS, 0)
+    assert same == {"readable": True, "compared": 36, "differ": 0, "by_field": zero,
+                    "examples": []}  # fmt: skip
+    _, off = cases.cached_rep(ttft_s=0.290, row_edits=(("r12", "scheduled_ms", 3000.001),))
+    got = judge.same_load(off, d)
+    assert got["differ"] == 1 and got["examples"] == ["r12"]
+    assert got["by_field"]["scheduled_ms"] == 1
+    assert judge.same_load(None, d)["readable"] is False
 
 
 @pytest.mark.parametrize(
@@ -323,7 +366,7 @@ def test_a_complete_b_repetition_is_its_summary_and_an_incomplete_one_favours_th
     one = judge.bare_rep_bound(s1, t1, planned)
     assert one["incomplete"] == 1 and one["complete"] == 35
     assert s1.ttft_ms.p95 is not None
-    assert one["ttft_p95_ms"] > s1.ttft_ms.p95  # the failed one counted the slowest
+    assert one["ttft_p95_ms"] > s1.ttft_ms.p95  # the failed one counted as never answered
     # r5..r39 ok (TTFT 295..329 ms), and one slowest: rank 33.25 of 36 values.
     assert one["ttft_p95_ms"] == pytest.approx(290.0 + 5 + 33.25 + 0.001, abs=1e-6)
     assert one["output_tok_s"] == pytest.approx(35 * 400 / cases.WINDOW_S)
@@ -346,9 +389,28 @@ def test_with_b_incomplete_a_miss_stands_only_if_it_holds_in_the_platform_s_favo
     assert a["gates"]["bare"]["source"] == "bounded"
     assert a["gates"]["bare"]["figures"]["ttft_p95_ms"] == pytest.approx(328.251, abs=1e-3)
     assert a["rules"]["a"] == judge.BARE_NOT_MEASURED and a["verdict"] == judge.NOT_RUN
+    gate = a["gates"]["a"]["ttft_p95_ms"]
+    assert gate["pass"] is None and gate["misses_on_one_only"] is True
+    assert gate["bound_as_read"] == pytest.approx(327.3 + 10 + 21, abs=1e-3)
     missed = judged(355.0, 360.0, bare=b)
     assert missed["rules"]["a"] == "miss" and missed["verdict"] == "miss"
     assert "(a) direct TTFT p95 360.0 > 359.251" in missed["misses"]
+
+
+def test_a_miss_against_b_needs_both_b_s_figure_as_read_and_its_bound() -> None:
+    """`_bare_check`: a miss only when the path misses against both; against one only, no
+    miss and no pass."""
+    kw: dict[str, Any] = {"plus": 10.0, "op": "<="}
+    e = {"mean": 315.0}
+    assert judge._bare_check("x", e, 300.0, 300.0, **kw)[1] == "x 315.0 > 310.000"
+    gate, miss = judge._bare_check("x", e, 306.0, 300.0, **kw)
+    assert miss is None and gate["pass"] is None and gate["misses_on_one_only"] is True
+    gate, miss = judge._bare_check("x", e, 300.0, 306.0, **kw)
+    assert miss is None and gate["pass"] is None
+    assert judge._bare_check("x", e, 306.0, 306.0, **kw)[0]["pass"] is True
+    tok = {"op": ">=", "times": 0.99}
+    assert judge._bare_check("t", {"mean": 98.0}, 100.0, 100.0, **tok)[1] == "t 98.0 < 99.000"
+    assert judge._bare_check("t", {"mean": 98.0}, 0.0, 100.0, **tok)[1] is None  # no bound
 
 
 def test_a_b_repetition_without_a_result_bounds_nothing() -> None:
@@ -358,7 +420,8 @@ def test_a_b_repetition_without_a_result_bounds_nothing() -> None:
     b = cases.arm(no_result=[1], docs={1: {"faults": ["no bare result: no result block"]}})
     a = judged(600.0, 590.0, bare=b)  # far over any closed bound against B
     gate = a["gates"]["a"]["ttft_p95_ms"]
-    assert gate == {"value": 590.0, "bound": None, "pass": None, "bounded": False}
+    assert gate == {"value": 590.0, "bound": None, "bound_as_read": None, "pass": None,
+                    "bounded": False}  # fmt: skip
     assert a["gates"]["a"]["output_tok_s"]["bound"] is None
     assert a["rules"]["a"] == "invalid"
     assert judged(300.0, 295.0, bare=b)["verdict"] == "invalid"

@@ -165,7 +165,7 @@ MAX_SMOKE_RUNS = 2
 #   9.24 x 9000 s / 3600 = 23.10: the month ends at most at G + 20.1733. With RunPod
 #   billing 0.5% above the count (C18's limit), (G + 20.1733) x 1.005 <= 50 gives
 #   G <= 29.5779.
-# The 70B's plan with C10's bare arm (the draft package of 2026-12-12, not yet approved) is
+# The 70B's plan with C10's bare arm (the package of 2026-12-12, proposed, not approved) is
 # $28.798 (`TIME_BOX_S`): the first bound is then 50 - 28.798 + 2.9267 = 24.1287, so 29.50
 # still lies between the two bounds; the guard is not changed.
 # With 29.50 such a case ends at most at 49.6733 counted (49.92 at +0.5%). C0 and the probe
@@ -218,9 +218,9 @@ PRICE_CEILING_USD_PER_H: dict[str, Decimal] = {
 # §3 "Time boxes from the first create". Each holds the session's steps and one C10 re-run,
 # with the slack each box had before (8B 7200 = 6000 + 1080 + 120 s; 70B 6000 = 4650 + 900
 # + 450 s). With C10's same-pod bare arm (the owner's decision of 2026-12-12T18:42Z; the
-# draft package's §6 arithmetic, not yet approved; C10 runs each repetition on three arms):
-# 8B 8235 + 3255 + 120 = 11610 s (193.5 min), 70B 6720 + 2850 + 450 = 10020 s (167 min);
-# before it 8B 7140 + 2160 + 120 = 9420 s and 70B 5760 + 1890 + 450 = 8100 s
+# package of 2026-12-12's §6 arithmetic, proposed, not approved; C10 runs each repetition
+# on three arms): 8B 8235 + 3255 + 120 = 11610 s (193.5 min), 70B 6720 + 2850 + 450 =
+# 10020 s (167 min); before it 8B 7140 + 2160 + 120 = 9420 s and 70B 5760 + 1890 + 450 = 8100 s
 # (test_devstack_m4_driver_budget.py derives them from `STEPS`). The 70B's 450 s covers
 # its cold start's spread (C7 is planned at the worst, 13.5 min, and still varies). Both
 # boxes and a 1200 s lease are above the reaper's tail (9000 s), so `plan`'s estimate is

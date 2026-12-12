@@ -29,11 +29,13 @@ MEASURED = [q["request_id"] for q, a in zip(REQUESTS, ARRIVALS, strict=True) if 
 def rep_summary_and_table(
     *, ttft_s: float, tpot_s: float = 0.030, tokens: int = 400, fail: int = 0,
     drop: Sequence[str] = (), short: Sequence[str] = (), spread_s: float = 0.0,
+    row_edits: Sequence[tuple[str, str, Any]] = (),
 ) -> tuple[RunSummary, dict[str, Any]]:  # fmt: skip
     """One repetition's bench summary and its per-request rows (`REQUEST_FIELDS`): every
     request ok at `ttft_s` (plus `spread_s` x its index: request i's TTFT is ttft_s + i x
     spread_s) and `tpot_s` with `tokens` tokens, but the first `fail` (502), the requests
-    in `drop` (no row: never sent) and those in `short` (half the tokens)."""
+    in `drop` (no row: never sent) and those in `short` (half the tokens). `row_edits`:
+    (request id, field, value) set in the rows only, after the summary."""
     p = {**PROFILE, "ttft": ttft_s, "tpot": tpot_s, "tokens": tokens, "fail": fail}
     recs = [r for r in records(REQUESTS, ARRIVALS, WARMUP_S, p) if r.request_id not in drop]
     for r in recs:
@@ -55,10 +57,14 @@ def rep_summary_and_table(
         row = dict.fromkeys(fields)
         row.update(
             request_id=r.request_id, status=r.status.value, http_status=r.http_status,
-            warmup=r.warmup, sent_ms=ms(r.sent_at_s), first_token_ms=ms(r.first_token_at_s),
-            done_ms=ms(r.finished_at_s), completion_tokens=r.completion_tokens,
+            warmup=r.warmup, scheduled_ms=ms(r.scheduled_at_s), sent_ms=ms(r.sent_at_s),
+            first_token_ms=ms(r.first_token_at_s), done_ms=ms(r.finished_at_s),
+            prompt_tokens=r.prompt_tokens, completion_tokens=r.completion_tokens,
             new_conn=True,
         )  # fmt: skip
+        for rid, field, value in row_edits:
+            if rid == r.request_id:
+                row[field] = value
         rows.append([row[f] for f in fields])
     return summary, {"fields": fields, "rows": rows}
 
@@ -82,12 +88,13 @@ def window_read(**over: Any) -> dict[str, Any]:
 def rep_doc(rep: int, **over: Any) -> dict[str, Any]:
     """B's repetition record (`m4_items_load.bare_rep`) like-for-like with the gates file's
     direct repetitions (loop lag 2 ms, no cache hits, vLLM's TTFT mean 180 ms), no fault,
-    no throttling, its window covered and without a sign."""
+    no throttling, its longest chunk gap 40 ms (the gates file's direct one's), its window
+    covered and without a sign."""
     doc: dict[str, Any] = {
         "rep": rep, "path": "bare", "run_id": f"c10-bare-{rep:08d}", "faults": [],
         "loop_lag_ms": {"p99": 2.0}, "cached_prompt_fraction": 0.0,
         "engine": {"ttft": {"mean_ms": 180.0}}, "cgroup": {"nr_throttled_rise": 0},
-        "guard_sampler": window_read(),
+        "longest_chunk_gap_ms": 40.0, "guard_sampler": window_read(),
     }  # fmt: skip
     doc.update(over)
     return doc
@@ -108,12 +115,15 @@ def arm(
     docs: dict[int, dict[str, Any]] | None = None, results: dict[int, dict[str, Any]] | None = None,
     no_result: Sequence[int] = (), want: int | None = None,
     direct_results: dict[int, dict[str, Any]] | None = None,
+    preflight: dict[str, list[str]] | None = None,
 ) -> judge.BareArm:  # fmt: skip
     """A bare arm of `reps` repetitions at `ttft_s` and `tpot_s` (the gates file's direct
     path: 295 ms, 30 ms), each like-for-like with its paired direct repetition. `docs`
     overrides a repetition's record fields; `results` its rows (`rep_summary_and_table`'s
     keywords); `no_result` repetitions printed none; `want`: every planned request asks
-    for exactly that many tokens; `direct_results` the paired direct repetitions' rows."""
+    for exactly that many tokens; `direct_results` the paired direct repetitions' rows;
+    `preflight` B's preflight faults by cause (None: the preflight belongs to another
+    attempt)."""
     docs = docs or {}
     results = results or {}
     direct_results = direct_results or {}
@@ -131,4 +141,5 @@ def arm(
         tables=tables,
         direct_tables=direct_tables,
         planned={r: dict.fromkeys(MEASURED, want) for r in range(reps)},
+        preflight=preflight,
     )

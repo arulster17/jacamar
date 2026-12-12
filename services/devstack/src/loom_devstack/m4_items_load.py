@@ -26,7 +26,7 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   The same-pod bare arm B (the owner's decision of 2026-12-12T18:42Z that rules (a) and (c)
   are to be judged against "a bare-engine arm on the same pod (the note's choice 3 arm:
   loopback client on the pod, the Lab's request body)"): every paid C10 also runs B in each
-  plan, G D B | B D G | B D G, with the paired requests at the same times, by
+  plan, G0 D0 B0 | B1 D1 G1 | B2 D2 G2, with the paired requests at the same times, by
   `m4_c10_bare` on the pod over the manager's SSH (`bare_rep`), after its own preflight
   (`bare_preflight`). B's data is recorded (`attempt["bare"]`, the records file's path
   `bare`) and read by the verdict (`bare_inputs`, `m4_c10_judge.BareArm`). This is a
@@ -183,24 +183,32 @@ LAB_REPETITIONS = 3
 RTT_MARGIN_MS = judge.GATEWAY_BUDGET_MS  # §9 Q3's 10 ms in (c) and (b)
 MAX_ERROR_RATE = judge.MAX_ERROR_RATE
 SEND_LAG_P99_MS = judge.SEND_LAG_P99_MS
-# §9 Q10: each plan runs on both paths, on the same pod. The order G D | D G | D G puts
-# each path at the same mean position (G 1, 4, 6; D 2, 3, 5: as D G | G D | D G does), so
-# the engine's linear drift falls on both, and never runs two gateway repetitions in a
-# row: the gateway keeps idle pod connections 60 s, so a gateway repetition right after
-# another would start with the first one's peak pool while the direct generator (a new
-# process each time) starts cold. Before each gateway repetition comes a direct one
-# (longer than 60 s) or, for the first, only the 3 preflight streams (one connection, as
-# the trickle's). The rehearsal's one plan: (gateway, direct); it has no bare arm.
+# §9 Q10: each plan runs on both paths, on the same pod, in the order G D | D G | D G (G at
+# slots 1, 4, 6, mean 3.67; D at 2, 3, 5, mean 3.33: not the same mean position, as this
+# comment said before 2026-12-12; G - D is -1, +1, +1 slots repetition by repetition, so a
+# straight-line engine drift reaches G a third of a slot later than D on average). It
+# never runs two gateway repetitions in a row: the
+# gateway keeps idle pod connections 60 s, so a gateway repetition right after another
+# would start with the first one's peak pool while the direct generator (a new process
+# each time) starts cold. Before each gateway repetition comes a direct one (longer than
+# 60 s) or, for the first, only the 3 preflight streams (one connection, as the
+# trickle's). Without the bare arm (the rehearsal: one plan, (gateway, direct)) this is
+# the order.
 C10_ORDER_TWO_PATHS: tuple[tuple[str, ...], ...] = (
     ("gateway", "direct"),
     ("direct", "gateway"),
     ("direct", "gateway"),
 )
-# With the same-pod bare arm B (the owner's decision of 2026-12-12T18:42Z; the draft
-# package's C10 row): G D B | B D G | B D G. The gateway and direct repetitions keep their
-# order (D before G after the first pair), B's repetition n runs the requests of G's and
-# D's repetition n at the same arrival times, and two gateway repetitions are never in a
-# row (B G | B ... puts B between them).
+# With the same-pod bare arm B (the owner's decision of 2026-12-12T18:42Z; the order is the
+# package's of 2026-12-12, the operator's choice, proposed, not approved): G0 D0 B0 | B1 D1
+# G1 | B2 D2 G2. The gateway and direct repetitions keep today's relative order (G D | D G
+# | D G), so rule (b)'s pairs keep today's slot distances (G - D: -1, +1, +1 slots per
+# repetition); each bare repetition runs right next to its paired direct one (D0 B0, B1
+# D1, B2 D2); B's repetition n runs the requests of G's and D's repetition n at the same
+# arrival times; two gateway repetitions are never in a row, and each gateway repetition
+# is first or right after a direct one. Mean slots of 9: G 5.33, D 5.00, B 4.67, so on an
+# engine that slows steadily during C10, B reads faster than D and G (the package's
+# stated lean, against the platform; an engine that sped up would lean the other way).
 C10_ORDER: tuple[tuple[str, ...], ...] = (
     ("gateway", "direct", "bare"),
     ("bare", "direct", "gateway"),
@@ -232,7 +240,7 @@ C10_REP_OVERHEAD_S = 30.0  # per repetition, snapshots and setup (§6)
 # C10's same-pod bare arm B (`m4_c10_bare`, the owner's decision of 2026-12-12T18:42Z; its
 # allowances and validity numbers, proposed and not approved, are `m4_c10_judge`'s only).
 # Its client runs on the pod over the manager's SSH (`m4_pod_checks pod-bare`), from the
-# poolmgr container, with the direct path's start lead (the draft package's C10 row).
+# poolmgr container, with the direct path's start lead (the package's C10 row).
 BARE_PATH = "bare"
 BARE_START_LEAD_S = DIRECT_START_LEAD_S
 # The SSH session's own limit past start lead + duration + drain: the client's own
@@ -259,6 +267,7 @@ BARE_REQUIRED: dict[str, Any] = {
     "loop_lag_ms": dict,
     "requests": dict,
     "cgroup_cpu_stat": dict,
+    "longest_chunk_gap_ms": int | float,
     "python": str,
     "sha256": str,
 }
@@ -1816,8 +1825,12 @@ def _parsed(status: str, payload: str) -> tuple[dict[str, Any] | None, str]:
 
 
 def _client_record(parsed: dict[str, Any], cpu: Sequence[float]) -> dict[str, Any]:
-    """What both paths record of their generator: its loop lag, CPU and start."""
+    """What every arm records of its generator: its loop lag, CPU and start, and its
+    longest all-stream chunk gap (`m4_c10_direct.longest_chunk_gap_ms`; B's validity
+    compares B's with the paired direct repetition's, and on the gateway path it is
+    information only)."""
     return {
+        "longest_chunk_gap_ms": parsed.get("longest_chunk_gap_ms"),
         "loop_lag_ms": parsed.get("loop_lag_ms"),
         "generator_cpu_pct": {"max": max(cpu) if cpu else None, "slices": len(cpu)},
         "start_late_s": parsed.get("start_late_s"),
@@ -1828,14 +1841,16 @@ def _client_record(parsed: dict[str, Any], cpu: Sequence[float]) -> dict[str, An
 def _keep_requests(
     ctx: SessionCtx, path: str, rp: RepPlan, run_id: str, parsed: dict[str, Any]
 ) -> None:
-    """The repetition's per-request rows, for C10's records file (`write_records`). The
-    bare arm's also say that their t0_unix is the pod's clock."""
+    """The repetition's per-request rows, for C10's records file (`write_records`), with
+    its longest all-stream chunk gap. The bare arm's also say that their t0_unix is the
+    pod's clock."""
     entry = {
         "attempt": ctx.shared.get("c10_attempt_no", 0),
         "path": path,
         "rep": rp.rep,
         "run_id": run_id,
         "t0_unix": parsed.get("t0_unix"),
+        "longest_chunk_gap_ms": parsed.get("longest_chunk_gap_ms"),
         "table": parsed.get("requests"),
     }
     if path == BARE_PATH:
@@ -2188,8 +2203,10 @@ def _short_of_tokens(table: Any, rp: RepPlan) -> dict[str, int]:
 
 
 def cgroup_record(stat: Any) -> dict[str, Any]:
-    """The pod cgroup's `cpu.stat` at B's start and end (`m4_c10_bare.cgroup_cpu_stat`):
-    `nr_throttled` and `throttled_usec` at each and their rise; None where not read."""
+    """The `cpu.stat` of the cgroup B's client sees, at B's start and end
+    (`m4_c10_bare.cgroup_cpu_stat`): `nr_throttled` and `throttled_usec` at each and their
+    rise; None where not read. Information only: B's throttling check reads the engine
+    cgroup's `nr_throttled` from the pod sampler's lines (`engine_cgroup`)."""
     stat = stat if isinstance(stat, dict) else {}
     start = stat.get("start") if isinstance(stat.get("start"), dict) else None
     end = stat.get("end") if isinstance(stat.get("end"), dict) else None
@@ -2233,8 +2250,10 @@ def bare_rep(
     arrival times, with a fresh `cache_salt`, by `m4_c10_bare` on the pod against the
     engine on loopback, started over the manager's SSH from the poolmgr container with the
     direct path's start lead. The pod sampler is not paused. Records what B's validity
-    needs (the draft package's list): the client's summary, counts, send and loop lag,
-    CPU slices and cached share; the pod cgroup's `nr_throttled` at its start and end;
+    needs (the package's list): the client's summary, counts, send and loop lag, CPU
+    slices, cached share and longest all-stream chunk gap; the engine cgroup's
+    `nr_throttled` (as the pod sampler reads it) at its window's start and end (`cgroup`;
+    the client's own cgroup read, `client_cgroup`, is information only);
     vLLM's TTFT mean over its window (the engine's page at the window's edges); the guard's
     and the sampler's lines in its window and whether they cover it; its request ids (the
     records file). A lost SSH session, a cut output, a missing figure: B's test-client
@@ -2325,7 +2344,7 @@ def bare_rep(
         },
         cpu_pct=cpu,
         cpu_t=cpu_t,
-        cgroup=cgroup_record(result.get("cgroup_cpu_stat")),
+        client_cgroup=cgroup_record(result.get("cgroup_cpu_stat")),
         headers_ms=judge.exact(result.get("headers_ms") or []),
         first_byte_ms=judge.exact(result.get("first_byte_ms") or []),
         measured_requests=len(_measured_ids(table)),
@@ -2337,6 +2356,16 @@ def bare_rep(
         bare_window(ctx, row, window[0], window[1])
         if window is not None
         else {"read": False, "error": "no window: the bare client printed no t0_unix"}
+    )
+    # B's throttling input (the package of 2026-12-12): the engine cgroup's `cpu.stat`
+    # `nr_throttled` as the pod sampler reads it, over B's window
+    # (`m4_pod_checks.engine_throttling`); not read: None, never 0.
+    gs = doc["guard_sampler"]
+    engine_cg = gs.get("engine_cgroup") if gs.get("read") is True else None
+    doc["cgroup"] = (
+        dict(engine_cg)
+        if isinstance(engine_cg, dict)
+        else {"nr_throttled_rise": None, "why": "the pod sampler's lines were not read"}
     )
     if window is not None:
         ctx.shared.setdefault("c10_bare_windows", []).append((doc["window"][0], doc["window"][1]))
@@ -2359,10 +2388,11 @@ def bare_pair(
     """B against its paired direct repetition, as recorded for the report (the verdict
     makes its own checks, `m4_c10_judge.bare_validity`): vLLM's TTFT mean in each window
     and B minus D; the cached prompt share and D minus B; the loop lag p99 and B minus D;
-    whether B's
-    measured request ids are exactly D's (from the records' tables, by run id); B's
-    measured requests not ok or short of their tokens; the cgroup's `nr_throttled` rise;
-    the guard's and sampler's read of B's window; B's faults."""
+    the longest all-stream chunk gap and B minus D; whether B's measured request ids are
+    exactly D's, and for each the scheduled time, prompt and completion tokens
+    (`m4_c10_judge.same_load`; from the records' tables, by run id); B's measured
+    requests not ok or short of their tokens; the engine cgroup's `nr_throttled` rise (the
+    pod sampler's); the guard's and sampler's read of B's window; B's faults."""
     d = direct or {}
 
     def num(v: Any) -> float | None:
@@ -2376,6 +2406,7 @@ def bare_pair(
     bc, dc = num(bare.get("cached_prompt_fraction")), num(d.get("cached_prompt_fraction"))
     bl = num((bare.get("loop_lag_ms") or {}).get("p99"))
     dl = num((d.get("loop_lag_ms") or {}).get("p99"))
+    bg, dg = num(bare.get("longest_chunk_gap_ms")), num(d.get("longest_chunk_gap_ms"))
     b_ids = _measured_ids(tables.get(str(bare.get("run_id"))))
     d_ids = _measured_ids(tables.get(str(d.get("run_id"))))
     return {
@@ -2385,6 +2416,7 @@ def bare_pair(
         "engine_ttft_mean_ms": {"bare": be, "direct": de, "bare_minus_direct": diff(be, de)},
         "cached_prompt_fraction": {"bare": bc, "direct": dc, "direct_minus_bare": diff(dc, bc)},
         "loop_lag_p99_ms": {"bare": bl, "direct": dl, "bare_minus_direct": diff(bl, dl)},
+        "longest_chunk_gap_ms": {"bare": bg, "direct": dg, "bare_minus_direct": diff(bg, dg)},
         "request_ids": {
             "bare": len(b_ids),
             "direct": len(d_ids),
@@ -2392,6 +2424,9 @@ def bare_pair(
             "only_bare": sorted(set(b_ids) - set(d_ids))[:5],
             "only_direct": sorted(set(d_ids) - set(b_ids))[:5],
         },
+        "same_load": judge.same_load(
+            tables.get(str(bare.get("run_id"))), tables.get(str(d.get("run_id")))
+        ),
         "measured_tokens": bare.get("measured_tokens"),
         "nr_throttled_rise": (bare.get("cgroup") or {}).get("nr_throttled_rise"),
         "guard_sampler": bare.get("guard_sampler"),
@@ -2449,9 +2484,12 @@ def bare_beside_rules(
     return out
 
 
-def _bare_preflight(ctx: SessionCtx, row: PodRow, data: dict[str, Any]) -> dict[str, Any]:
-    """B's preflight program on the pod (`c10-bare-preflight`), its result read back; a
-    failed run fails C10 before any load (as the other arms' preflights)."""
+def _bare_preflight(
+    ctx: SessionCtx, row: PodRow, data: dict[str, Any]
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """B's preflight program on the pod (`c10-bare-preflight`), its result read back with
+    its test-client faults (`read_bare`); a run that left a fault is stopped by its id, so
+    nothing stays running on the pod."""
     run_id = new_run_id()
     ssh_timeout = (
         len(data["requests"]) * 2 * PREFLIGHT_TIMEOUT_S
@@ -2469,69 +2507,95 @@ def _bare_preflight(ctx: SessionCtx, row: PodRow, data: dict[str, Any]) -> dict[
     result, faults = read_bare(status, payload, run_id)
     if faults or result is None:
         stop_bare(ctx, run_id, row)  # nothing left running on the pod
-        raise AcceptanceError(f"C10's bare arm preflight failed: {'; '.join(faults)}"[:600])
-    return result
+    return result, faults
+
+
+def bare_preflight_faults(
+    raw: dict[str, Any] | None, faults: Sequence[str], n: int
+) -> dict[str, Any]:
+    """B's preflight judged by cause (the package of 2026-12-12, proposed, not approved):
+    `client`, a test-client cause (its program not started, its SSH session lost, its
+    output cut, a refusal, the client not this release's, the python version or the
+    sha256 not recorded); `other`, any other cause (not every stream answered 200, a
+    stream without a first token, `cache_salt` refused or not known to be accepted, no
+    cached prompt tokens reported). Each named once; both empty: passed."""
+    client = [f"B's preflight: {f}" for f in faults]
+    other: list[str] = []
+    if raw is None:
+        if not client:
+            client.append("B's preflight: no result")
+        return {"client": client, "other": other}
+    if not isinstance(raw.get("python"), str) or raw.get("sha256") != bare_sha256():
+        client.append(
+            "B's preflight: the pod's python version or the client's sha256 was not"
+            " recorded, or the client is not this release's"
+        )
+    statuses = list(raw.get("statuses") or [])
+    if not (raw.get("ok") == n and raw.get("requests") == n and statuses == [200] * n):
+        other.append(f"B's preflight: HTTP {statuses} ({raw.get('ok')} of {n} ok)")
+    if raw.get("first_token_read") != n:
+        other.append(
+            f"B's preflight read a first token on {raw.get('first_token_read')} of {n} streams"
+        )
+    if raw.get("cache_salt") != "accepted":
+        other.append(f"B's preflight: cache_salt {raw.get('cache_salt')}, not accepted")
+    if raw.get("cached_read") != n:
+        other.append(
+            f"B's preflight: the pod reported cached prompt tokens on {raw.get('cached_read')}"
+            f" of {n} streams: B's prefix-cache share cannot be compared"
+        )
+    return {"client": client, "other": other}
 
 
 def bare_preflight(ctx: SessionCtx, endpoint: str) -> dict[str, Any]:
-    """B's preflight (the draft package's C10 row), before any load: 3 short canaried
-    streams one after the other by `m4_c10_bare` on the pod, each answered 200 with a
-    first token, `cache_salt` accepted, the cached prompt tokens reported (a paid pod:
-    the bare arm never runs on the mock), the pod's python version and the client's
-    sha256 recorded. Each check fails C10 at once; none is tried again."""
-    row = ctx.ready_pod()
+    """B's preflight (§4 C10 as the package of 2026-12-12 has it), before any load: 3
+    short canaried streams one after the other by `m4_c10_bare` on the pod, each to be
+    answered 200 with a first token, `cache_salt` accepted, the cached prompt tokens
+    reported (a paid pod: the bare arm never runs on the mock), the pod's python version
+    and the client's sha256 recorded. It runs once and is never tried again. Unlike the
+    gateway's and the direct path's, a failed check does not fail C10 here: it is recorded
+    by cause (`faults`, `bare_preflight_faults`) and judged with B's validity at the first
+    attempt's end (`m4_c10_judge.BareArm.preflight`): a test-client cause makes that
+    attempt invalid unless a miss stands, any other cause makes (a) and (c) not measured
+    unless a miss of them stands; the attempt still runs G, D and B. Only the attempt that
+    follows the preflight carries it: a re-run attempt's B is judged on its own
+    repetitions, whose own validity checks the same things (each request answered with
+    its tokens, its cached share read, the client's python and sha256)."""
     n = PREFLIGHT_STREAMS
+    try:
+        row = ctx.ready_pod()
+        items_pod.target(row)
+    except AcceptanceError as e:
+        out = {
+            "passed": False,
+            "faults": {"client": [f"B's preflight: cannot reach the pod: {e}"[:300]], "other": []},
+        }
+        return out
     data = {
         "model": ctx.model,
         "requests": [dataclasses.asdict(r) for r in preflight_requests(ctx, endpoint)],
         "cache_salt": secrets.token_hex(8),
         "request_timeout_s": PREFLIGHT_TIMEOUT_S,
     }
-    raw = _bare_preflight(ctx, row, data)
-    out = {
-        "statuses": list(raw.get("statuses") or []),
-        "ok": raw.get("ok"),
-        "first_token_read": raw.get("first_token_read"),
-        "cached_read": raw.get("cached_read"),
-        "cache_salt": raw.get("cache_salt"),
-        "new_connections": raw.get("new_connections"),
-        "ttft_ms": raw.get("ttft_ms"),
-        "python": raw.get("python"),
-        "sha256": raw.get("sha256"),
-        "cgroup_cpu_stat_path": (raw.get("cgroup_cpu_stat") or {}).get("path")
-        if isinstance(raw.get("cgroup_cpu_stat"), dict)
-        else None,
-        "errors": list(raw.get("errors") or [])[:5],
+    raw, read_faults = _bare_preflight(ctx, row, data)
+    faults = bare_preflight_faults(raw, read_faults, n)
+    rawd = raw or {}
+    cg = rawd.get("cgroup_cpu_stat")
+    return {
+        "passed": not faults["client"] and not faults["other"],
+        "faults": faults,
+        "statuses": list(rawd.get("statuses") or []),
+        "ok": rawd.get("ok"),
+        "first_token_read": rawd.get("first_token_read"),
+        "cached_read": rawd.get("cached_read"),
+        "cache_salt": rawd.get("cache_salt"),
+        "new_connections": rawd.get("new_connections"),
+        "ttft_ms": rawd.get("ttft_ms"),
+        "python": rawd.get("python"),
+        "sha256": rawd.get("sha256"),
+        "cgroup_cpu_stat_path": cg.get("path") if isinstance(cg, dict) else None,
+        "errors": list(rawd.get("errors") or [])[:5],
     }
-    if raw.get("cache_salt") == "refused":
-        raise AcceptanceError(
-            "the engine refuses cache_salt on the bare arm: B has no prefix-cache isolation"
-            " from the other arms"
-        )
-    check(
-        raw.get("ok") == n and raw.get("requests") == n and out["statuses"] == [200] * n,
-        f"C10's bare arm preflight failed: HTTP {out['statuses']}",
-    )
-    check(
-        raw.get("first_token_read") == n,
-        f"C10's bare arm preflight read a first token on {raw.get('first_token_read')} of {n}"
-        " streams",
-    )
-    check(
-        raw.get("cache_salt") == "accepted",
-        f"C10's bare arm preflight: cache_salt {raw.get('cache_salt')}, not accepted",
-    )
-    check(
-        raw.get("cached_read") == n,
-        "the pod reports no cached prompt tokens on the bare arm: B's prefix-cache share"
-        " cannot be compared",
-    )
-    check(
-        isinstance(raw.get("python"), str) and raw.get("sha256") == bare_sha256(),
-        "C10's bare arm preflight: the pod's python version or the client's sha256 was not"
-        " recorded, or the client is not this release's",
-    )
-    return out
 
 
 def preflight_requests(ctx: SessionCtx, endpoint: str) -> list[PreparedRequest]:
@@ -2634,7 +2698,9 @@ def c10_preflight(ctx: SessionCtx, first: RepPlan, key: str, *, bare: bool) -> d
     gateway's request id (rule c2 joins on it). Every check fails C10 at once, before a
     load run; none is tried again (§9 Q11: a 5xx or a transport error is product
     behaviour, never forgiven by a second try). With `bare`, B's preflight last
-    (`bare_preflight`), by the same rule."""
+    (`bare_preflight`): it also runs once, but a failed check of it does not fail C10
+    here; it is recorded by cause (`ctx.shared["c10_bare_preflight"]`) and judged with B's
+    validity at the first attempt's end."""
     endpoint = first.requests[0].endpoint if first.requests else "chat"
     rep = ctx.ready_replica()
     check(rep is not None, f"{ctx.model} has no ready replica for C10's direct path")
@@ -2749,7 +2815,7 @@ def c10_preflight(ctx: SessionCtx, first: RepPlan, key: str, *, bare: bool) -> d
         " streams' request ids: rule c2 cannot join a request to its pod round trip",
     )
     if bare:
-        out["bare"] = bare_preflight(ctx, endpoint)
+        out["bare"] = ctx.shared["c10_bare_preflight"] = bare_preflight(ctx, endpoint)
     return out
 
 
@@ -2845,8 +2911,8 @@ def run_attempt(
     key: str,
     reason: str,
 ) -> dict[str, Any]:
-    """Every plan on every arm, in `c10_order(bare)` (G D B | B D G | B D G with the bare
-    arm, else G D | D G | D G), then the verdict (`m4_c10_judge`): rules (a) and (c)
+    """Every plan on every arm, in `c10_order(bare)` (G0 D0 B0 | B1 D1 G1 | B2 D2 G2 with
+    the bare arm, else G D | D G | D G), then the verdict (`m4_c10_judge`): rules (a) and (c)
     against B (`m4_c10_judge.BareArm`, `bare_inputs`; the package's allowances and B's
     validity, proposed, not approved), the rest as before. B's repetitions are kept apart
     from the gateway and direct records (`attempt["bare"]`, never `attempt["reps"]`), and
@@ -2956,8 +3022,16 @@ def bare_inputs(
 ) -> judge.BareArm:
     """What the verdict reads of B (`m4_c10_judge.BareArm`): its repetition records and
     summaries by repetition, B's and the paired direct repetitions' per-request tables
-    (the records' tables, by run id) and each plan's measured requests."""
+    (the records' tables, by run id), each plan's measured requests and, for the first
+    attempt only (the one that follows it), B's preflight faults by cause
+    (`bare_preflight`)."""
     tables = tables_by_run(ctx)
+    pre_faults: dict[str, Any] | None = None
+    if ctx.shared.get("c10_attempt_no") == 0:
+        pre = ctx.shared.get("c10_bare_preflight")
+        pre_faults = pre.get("faults") if isinstance(pre, dict) else None
+        if not isinstance(pre_faults, dict):  # never a pass on a preflight not run
+            pre_faults = {"client": ["B's preflight: no record of it"], "other": []}
     directs = {d.get("rep"): d for d in attempt["reps"] if d.get("path") == "direct"}
     docs = {int(d["rep"]): d for d in b_docs}
     return judge.BareArm(
@@ -2968,6 +3042,7 @@ def bare_inputs(
             int(r): tables.get(str(d.get("run_id"))) for r, d in directs.items() if d.get("run_id")
         },
         planned={rp.rep: planned_measured(rp) for rp in plans},
+        preflight=pre_faults,
     )
 
 
@@ -3194,6 +3269,7 @@ def c10(ctx: SessionCtx, res: ItemResult) -> None:
     ctx.shared["c10_timeline"] = timeline
     ctx.shared["c10_requests"] = []
     ctx.shared["c10_attempt_no"] = -1
+    ctx.shared["c10_bare_preflight"] = None
     stop = threading.Event()
     period = DEPS.timeline_period_s
     sampler = None

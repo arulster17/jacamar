@@ -66,6 +66,7 @@ def rep(
         "invalid_new": invalid_new or [],
         "product": product or [],
         "engine": {"ttft": {"p95_ms": 500.0, "mean_ms": 180.0}},
+        "longest_chunk_gap_ms": 40.0,
         "out_of_pod": oop_record(path, oop, oop_missing),
     }
 

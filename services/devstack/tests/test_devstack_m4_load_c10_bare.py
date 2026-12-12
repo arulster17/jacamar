@@ -1,12 +1,13 @@
 """C10's same-pod bare arm B in the driver (the owner's decision of 2026-12-12T18:42Z; the
-draft package's C10 row), on fakes (`devstack_m4_c10_kit`: B's SSH session from the
-poolmgr container is a fake that reads the launch lines and the frame the driver sends):
-the order G D B | B D G | B D G, B's requests and times (the paired repetition's, with a
-fresh salt and the direct path's start lead), B's preflight before any load, the stop by
-run id, a lost session, what B records for its validity and beside the rules, the
-records file, the rehearsal's "no bare arm", and how B's presence, absence and faults
-change the verdict (rules (a) and (c) against B: the package's proposal, not approved;
-`test_devstack_m4_c10_bare_rule.py` has the judge's own cases).
+package's C10 row of 2026-12-12, proposed, not approved), on fakes (`devstack_m4_c10_kit`:
+B's SSH session from the poolmgr container is a fake that reads the launch lines and the
+frame the driver sends): the order G0 D0 B0 | B1 D1 G1 | B2 D2 G2, B's requests and times
+(the paired repetition's, with a fresh salt and the direct path's start lead), B's
+preflight before any load and judged at the first attempt's end, the stop by run id, a
+lost session, what B records for its validity (the engine cgroup's throttling from the pod
+sampler, the longest all-stream chunk gap) and beside the rules, the records file, the
+rehearsal's "no bare arm", and how B's presence, absence and faults change the verdict
+(`test_devstack_m4_c10_bare_rule.py` has the judge's own cases).
 """
 
 from __future__ import annotations
@@ -114,10 +115,11 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
 
     k.runner.scripts["engine-metrics"] = engine
     res = run_c10(ctx)
-    # The cgroup's nr_throttled rose in B1's window: class (2), so (a) and (c) are not
-    # measured where they would pass, C10 NOT RUN (never a pass, never re-run).
+    # The engine cgroup's nr_throttled (the pod sampler's lines) rose in B1's window: class
+    # (2), so (a) and (c) are not measured where they would pass, C10 NOT RUN (never a
+    # pass, never re-run).
     assert res.status == "NOT RUN", res.notes
-    assert any("nr_throttled rose by 3 in B's window" in x for x in res.notes)
+    assert any("nr_throttled (the pod sampler's) rose by 3 in B's window" in x for x in res.notes)
     n = res.numbers
     assert len(n["attempts"]) == 1
     rules = n["attempts"][0]["rules"]
@@ -126,6 +128,7 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
     pre = n["preflight"]["bare"]
     assert pre["python"] == "3.12.3" and pre["sha256"] == load.bare_sha256()
     assert pre["statuses"] == [200] * 3 and pre["cache_salt"] == "accepted"
+    assert pre["passed"] is True and pre["faults"] == {"client": [], "other": []}
     attempt = n["attempts"][0]
     # B's repetitions are kept apart from the gateway and direct records (`reps`).
     assert {r["path"] for r in attempt["reps"]} == {"gateway", "direct"}
@@ -148,6 +151,11 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
         b0["cgroup"]["nr_throttled_rise"] == 0
         and bare["reps"][1]["cgroup"]["nr_throttled_rise"] == 3
     )
+    # The throttling input is the engine cgroup's, from the pod sampler's lines; the
+    # client's own cgroup read is kept beside it, information only.
+    assert "pod sampler" in b0["cgroup"]["source"] and "engine cgroup" in b0["cgroup"]["source"]
+    assert b0["client_cgroup"]["path"] == "/sys/fs/cgroup/cpu.stat"
+    assert b0["longest_chunk_gap_ms"] == 40.0
     assert b0["measured_tokens"] == {"not_ok": 0, "short": 0}
     assert b0["guard_sampler"]["read"] is True and b0["guard_sampler"]["signs"]["total"] == 0
     # The guard's and sampler's read is of B's own window, on the pod's clock.
@@ -162,6 +170,10 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
     assert p0["cached_prompt_fraction"]["direct_minus_bare"] == 0.0
     assert p0["loop_lag_p99_ms"]["bare_minus_direct"] == 0.0
     assert pairs[1]["nr_throttled_rise"] == 3
+    assert p0["longest_chunk_gap_ms"] == {"bare": 40.0, "direct": 40.0, "bare_minus_direct": 0.0}
+    assert p0["same_load"]["readable"] is True and p0["same_load"]["differ"] == 0
+    # Every gateway and direct repetition records its chunk gap too (information on G).
+    assert all(r["longest_chunk_gap_ms"] == 40.0 for r in attempt["reps"])
     # Beside the rules: D - B and G - B of the combined figures, and each arm on the Lab row.
     beside = bare["beside_rules"]
     assert beside["gated"] is False
@@ -211,6 +223,7 @@ def test_a_lost_session_is_b_s_test_client_fault_and_buys_the_one_re_run(
     ("change", "fault"),
     [
         ({"cgroup_cpu_stat": None}, "printed no cgroup_cpu_stat"),
+        ({"longest_chunk_gap_ms": None}, "printed no longest_chunk_gap_ms"),
         ({"send_lag_p99_ms": None}, "no send-lag samples"),
         ({"client_saturated_count": 2}, "client_saturated_count 2 > 0"),
         ({"cpu_t": []}, "missing generator CPU slices"),
@@ -245,7 +258,11 @@ def test_a_missing_or_bad_b_figure_is_a_fault_never_a_default(
 def test_a_client_that_is_not_this_releases_is_a_fault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ctx, k, _, _ = setup(tmp_path, monkeypatch)
+    """Every B run reports another program's sha256: B's preflight fails for a test-client
+    cause (judged at the first attempt's end, never before the load), and every B
+    repetition carries the same fault: both attempts invalid, C10 "not measured", a
+    failure."""
+    ctx, k, fake, _ = setup(tmp_path, monkeypatch)
     real = k.runner.scripts["pod-bare"]
 
     def pod_bare(args: list[str], stdin: str) -> str:
@@ -255,49 +272,100 @@ def test_a_client_that_is_not_this_releases_is_a_fault(
 
     k.runner.scripts["pod-bare"] = pod_bare
     res = run_c10(ctx)
-    # The preflight's own sha256 check fails C10 before any load.
-    assert res.status == "FAIL" and any("bare arm preflight failed" in n for n in res.notes)
-    assert "attempts" not in res.numbers
+    assert res.status == "FAIL" and res.numbers["verdict"] == "not measured", res.notes
+    pre = res.numbers["preflight"]["bare"]
+    assert pre["passed"] is False and pre["faults"]["other"] == []
+    assert any("not this release's" in f for f in pre["faults"]["client"])
+    first, second = res.numbers["attempts"]
+    assert first["verdict"] == second["verdict"] == "invalid"
+    assert any(r.startswith("B's preflight:") for r in first["invalid_reasons"])
+    assert not any(r.startswith("B's preflight:") for r in second["invalid_reasons"])
+    assert len(fake.calls) == 6  # G ran in both attempts
 
 
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"ok": 2, "statuses": [200, 502, 200]}, "bare arm preflight failed: HTTP [200, 502, 200]"),
-        ({"first_token_read": 2}, "read a first token on 2 of 3"),
-        ({"cache_salt": "refused", "ok": 0, "statuses": [400] * 3}, "refuses cache_salt"),
-        ({"cache_salt": "unknown"}, "cache_salt unknown, not accepted"),
-        ({"cached_read": 0}, "no cached prompt tokens on the bare arm"),
-        ({"python": None}, "python version or the client's sha256"),
-    ],
-)
-def test_b_s_preflight_fails_c10_before_any_load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], message: str
+# A failed B preflight by cause (the package of 2026-12-12): any cause but B's test client.
+PREFLIGHT_OTHER = [
+    ({"ok": 2, "statuses": [200, 502, 200]}, "B's preflight: HTTP [200, 502, 200]"),
+    ({"first_token_read": 2}, "read a first token on 2 of 3"),
+    ({"cache_salt": "refused", "ok": 0, "statuses": [400] * 3}, "cache_salt refused"),
+    ({"cache_salt": "unknown"}, "cache_salt unknown, not accepted"),
+    ({"cached_read": 0}, "cached prompt tokens on 0 of 3"),
+]
+
+
+@pytest.mark.parametrize(("change", "reason"), PREFLIGHT_OTHER)
+def test_a_b_preflight_failed_for_another_cause_makes_a_and_c_not_measured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], reason: str
 ) -> None:
+    """Judged with B's validity at the attempt's end: (a) and (c) not measured, C10 NOT
+    RUN (never a pass, never re-run); the attempt still ran G, D and B; the preflight ran
+    once."""
     ctx, _, fake, box = setup(tmp_path, monkeypatch)
     box.bare_preflight.update(change)
     res = run_c10(ctx)
-    assert res.status == "FAIL" and any(message in n for n in res.notes), res.notes
-    assert fake.calls == [] and box.direct_calls == [] and _rep_calls(box) == []
-    assert "attempts" not in res.numbers
-    assert [c["mode"] for c in box.bare_calls] == ["c10-bare-preflight"]  # never tried again
+    assert res.status == "NOT RUN", res.notes
+    (a,) = res.numbers["attempts"]
+    assert a["verdict"] == judge.NOT_RUN
+    assert a["rules"]["a"] == a["rules"]["c"] == judge.BARE_NOT_MEASURED
+    assert any(reason in w for w in a["gates"]["bare"]["not_measured"]), a["gates"]["bare"]
+    assert len(fake.calls) == 3 and len(box.direct_calls) == 3 and len(_rep_calls(box)) == 3
+    assert [c["mode"] for c in box.bare_calls].count("c10-bare-preflight") == 1
 
 
-def test_a_lost_preflight_session_stops_its_run_by_id_and_fails_c10(
+@pytest.mark.parametrize(("change", "reason"), PREFLIGHT_OTHER[:1])
+def test_a_miss_stands_whatever_b_s_preflight_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], reason: str
+) -> None:
+    for name, pre in (("other", change), ("client", {"python": None})):
+        ctx, _, _, box = setup(tmp_path / name, monkeypatch, {"ttft": 0.5})
+        box.bare_preflight.update(pre)
+        res = run_c10(ctx)
+        assert res.status == "FAIL" and res.numbers["verdict"] == "miss", (name, res.notes)
+
+
+def test_a_b_preflight_failed_for_a_test_client_cause_makes_the_first_attempt_invalid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The python version not recorded: a test-client cause, so the attempt that follows
+    the preflight is invalid (it still ran G, D and B) and C10 runs its one re-run, judged
+    on its own B repetitions."""
+    ctx, _, fake, box = setup(tmp_path, monkeypatch)
+    box.bare_preflight.update({"python": None})
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    assert [a["verdict"] for a in res.numbers["attempts"]] == ["invalid", "pass"]
+    first = res.numbers["attempts"][0]
+    assert first["rules"]["a"] == first["rules"]["c"] == "invalid"
+    assert any("python version or the client's sha256" in r for r in first["invalid_reasons"])
+    assert len(fake.calls) == 6 and len(_rep_calls(box)) == 6
+    assert [c["mode"] for c in box.bare_calls].count("c10-bare-preflight") == 1
+
+
+def test_a_lost_preflight_session_stops_its_run_by_id_and_is_b_s_test_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every B session lost before its result: the preflight's run is stopped by its id
+    (nothing left on the pod) and its fault is B's test client; every B repetition is lost
+    too, so both attempts are invalid: C10 "not measured", a failure."""
     ctx, k, fake, box = setup(tmp_path, monkeypatch)
 
     def lost(args: list[str], stdin: str) -> str:
         rid = args[1]
+        mode, _, _, _ = parse_bare_stdin(base64.b64decode(json.loads(json.loads(
+            stdin.split("loads(", 1)[1].split(")\n", 1)[0]))["stdin_b64"]))  # fmt: skip
+        box.bare_calls.append({"mode": mode, "run_id": rid})
         out = f"{bare_client.READY} {rid} 3.12.3 {load.bare_sha256()}\n"
         return json.dumps({"rc": 255, "ended": "eof", "stdout": out, "cut": False,
                            "stderr_tail": "Connection closed"}) + "\n"  # fmt: skip
 
     k.runner.scripts["pod-bare"] = lost
     res = run_c10(ctx)
-    assert res.status == "FAIL" and any("ended before its result (eof" in n for n in res.notes)
-    assert len(box.bare_stops) == 1 and fake.calls == []
+    assert res.status == "FAIL" and res.numbers["verdict"] == "not measured", res.notes
+    pre = res.numbers["preflight"]["bare"]
+    assert any("ended before its result (eof" in f for f in pre["faults"]["client"])
+    assert box.bare_calls[0]["mode"] == "c10-bare-preflight"
+    assert box.bare_stops[0] == box.bare_calls[0]["run_id"]
+    assert len(fake.calls) == 6  # G ran in both attempts
 
 
 def test_a_signal_during_b_stops_its_run_by_id_and_the_stop_goes_on(
@@ -448,7 +516,7 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
         "BARE_CLIENT_AGREE_MS", "BARE_TTFT_ALLOWANCE_MS", "BARE_TPOT_ALLOWANCE_MS",
         "BARE_TOK_S_FRACTION", "BARE_SEND_LAG_P99_MS", "BARE_CPU_AT_LIMIT_PCT", "BARE_CPU_RUN",
         "BARE_LOOP_LAG_ASYM_MS", "BARE_CACHE_FRACTION_GAP", "BARE_NR_THROTTLED_RISE_MAX",
-        "BARE_VLLM_TTFT_MEAN_GAP_MS", "BARE_SAMPLER_MIN_LINES_FRACTION",
+        "BARE_VLLM_TTFT_MEAN_GAP_MS", "BARE_CHUNK_GAP_MS", "BARE_SAMPLER_MIN_LINES_FRACTION",
         "BARE_GUARD_SUMMARY_EVERY_S", "BARE_ROW_ROUNDING_MS",
     ]  # fmt: skip
     text = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.py")}
@@ -468,6 +536,7 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
     )  # fmt: skip
     assert judge.BARE_TTFT_ALLOWANCE_MS == judge.GATEWAY_BUDGET_MS  # copied, its own name
     assert judge.BARE_TOK_S_FRACTION == 1 - judge.MAX_ERROR_RATE  # copied
+    assert judge.BARE_CHUNK_GAP_MS == judge.SEND_LAG_P99_MS  # copied, its own name
 
 
 def test_the_poolmgr_scripts_copies_of_the_clients_markers_are_the_clients() -> None:

@@ -48,9 +48,11 @@ Modes (argv: `<mode> <run id>`):
   at `[DONE]`; TTFT, TPOT and tok/s as `loom_bench.records` and `loom_bench.metrics.
   summary` define them. The output has the direct client's shape (`m4_c10_direct.outcome`):
   the summary (the bench's `RunSummary` fields), send lag, loop lag, CPU slices, counts,
-  the per-request rows (`REQUEST_FIELDS`, the direct client's), plus B's own: the pod
-  cgroup's `cpu.stat` at the run's start and end, the python version and this file's
-  sha256. `path` is "bare".
+  the per-request rows (`REQUEST_FIELDS`, the direct client's), plus B's own: the
+  `cpu.stat` of the cgroup this process sees at `/sys/fs/cgroup` at the run's start and
+  end (information only: B's throttling check reads the engine cgroup's `nr_throttled`
+  from the pod sampler's lines, `m4_pod_checks.bare_window_summary`), the python version
+  and this file's sha256. `path` is "bare".
 - `c10-bare-preflight`: the data's requests (3) one after the other, each on a new
   connection, with the salt: their statuses, whether each had a first token, cached
   prompt tokens read, the salt accepted or refused (one more request without it when a
@@ -61,9 +63,19 @@ Modes (argv: `<mode> <run id>`):
 What it prints (stdout; `read_output` reads it back): `LOOM-C10-BARE-READY <run id> <python
 version> <sha256>` once the frame is loaded; then one result block, `LOOM-C10-BARE-BEGIN <run
 id> <gzip bytes> <sha256 of the gzip bytes>`, the gzip of the JSON result in base64 lines,
-`LOOM-C10-BARE-END <run id>`; or one `LOOM-C10-BARE-REFUSED <reason>` line. A stopped run's
-result is `{"stopped": true, "why": ...}`. Never a prompt, never the salt; a failure prints
-only its exception's type.
+`LOOM-C10-BARE-END <run id>`; or one `LOOM-C10-BARE-REFUSED <reason>` line. A repetition
+(`c10-bare`) holds all of it, the READY line included, until its window and drain end (or
+its stop), so nothing crosses the SSH session while it measures (the package of
+2026-12-12). A stopped run's result is `{"stopped": true, "why": ...}`. Never a prompt,
+never the salt; a failure prints only its exception's type.
+
+The per-repetition result also holds `longest_chunk_gap_ms` (`longest_chunk_gap_ms`, as
+`m4_c10_direct` reports it for the gateway and direct repetitions).
+
+Changes after the trial pod (the package of 2026-12-12, proposed, not approved): this module
+and the judge's B parts change only to fix a fault the trial's plumbing checks found, each
+fault named in the record with its evidence; never because of the trial's TTFT, TPOT or
+tok/s figures. The stub agreement test runs on the client as it ships.
 
 Nothing in it may share code with the bench by import, so its tests pin the timing points,
 the body, the open loop and the summary against the bench's and `m4_c10_direct`'s own
@@ -87,6 +99,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 MIN_PYTHON = (3, 10)
@@ -996,6 +1009,50 @@ def sample_lists(records: list[Record], window: tuple[float, float]) -> dict[str
     }
 
 
+def longest_chunk_gap_ms(
+    streams: Iterable[tuple[float | None, Sequence[float], float | None]],
+    window: tuple[float, float],
+) -> float | None:
+    """The longest all-stream chunk gap of a repetition (ms, to the µs): the longest time
+    inside `window` (s from t0) when no measured stream got a chunk while at least one
+    measured stream had its first token and was not done. `streams` holds each measured
+    request's (first token, its later chunks' gaps (`itl_s`), done), in s from t0; a chunk
+    is a chunk with content (its first token and each `itl_s` step). None when no measured
+    stream had a first token. `m4_c10_direct.longest_chunk_gap_ms`, copied (this file
+    imports nothing of the repository; the tests hold the two equal)."""
+    lo, hi = window
+    starts: list[tuple[float, float]] = []  # (first token, done) of each stream
+    events: list[float] = []
+    for first, itl, done in streams:
+        if first is None:
+            continue
+        t = float(first)
+        events.append(t)
+        for g in itl:
+            t += float(g)
+            events.append(t)
+        end = t if done is None else max(float(done), t)
+        starts.append((float(first), end))
+    if not starts:
+        return None
+    starts.sort()
+    events.sort()
+    best = 0.0
+    reach = -math.inf  # the latest done of the streams started so far
+    nxt = 0
+    for i, a in enumerate(events):
+        while nxt < len(starts) and starts[nxt][0] <= a:
+            reach = max(reach, starts[nxt][1])
+            nxt += 1
+        b = events[i + 1] if i + 1 < len(events) else math.inf
+        # In (a, b) no chunk comes and no stream starts (a first token is a chunk): the
+        # time someone waits is from a to the earlier of b and the last of their ends.
+        quiet = min(b, reach, hi) - max(a, lo)
+        if quiet > best:
+            best = quiet
+    return round(best * 1000, 3)
+
+
 def _errors(records: list[Record]) -> list[str]:
     seen: list[str] = []
     for r in records:
@@ -1008,8 +1065,9 @@ def _errors(records: list[Record]) -> list[str]:
 
 
 def cgroup_cpu_stat() -> dict[str, Any] | None:
-    """The pod cgroup's `cpu.stat` (v2, else v1) as integers, with its path; None when
-    neither is readable."""
+    """The `cpu.stat` (v2, else v1) of the cgroup this process sees, as integers, with its
+    path; None when neither is readable. Information only (not the engine cgroup's
+    counter that B's throttling check reads, which comes from the pod sampler)."""
     for path in CGROUP_CPU_STAT:
         try:
             with open(path) as f:
@@ -1205,6 +1263,9 @@ def outcome(
         "cpu_pct": [round(p, 1) for t, p in cpu if warmup <= t < duration],
         "cpu_t": [round(t, 3) for t, p in cpu if warmup <= t < duration],
         "cached_prompt_fraction": summary["cached_prompt_fraction"],
+        "longest_chunk_gap_ms": longest_chunk_gap_ms(
+            [(r.first_token_at_s, r.itl_s, r.finished_at_s) for r in measured], (warmup, duration)
+        ),
         "errors": _errors(measured),
         "path": PATH,
         "requests": request_rows(records),
@@ -1447,16 +1508,23 @@ def main(argv: list[str], data: Any, sha256: str | None = None, lifeline: bool =
     if mode in RUN_MODES and not isinstance(data, dict):
         _emit(f"{REFUSED} M4_DATA is not an object\n")
         return 2
-    _emit(f"{READY} {run_id} {python_version()} {sha256}\n")
+    ready = f"{READY} {run_id} {python_version()} {sha256}\n"
+    held = ""
+    if mode == "c10-bare":
+        # A repetition holds all its output until its window and drain end (the package of
+        # 2026-12-12): nothing goes over the SSH session while it measures.
+        held = ready
+    else:
+        _emit(ready)
     try:
         if mode == STOP_MODE:
             out = stop(run_id)
         else:
             out = run_mode(mode, dict(data), sha256=sha256, lifeline=lifeline)
     except Exception as e:  # never the message: it could quote a request
-        _emit(f"{REFUSED} {mode} failed: {type(e).__name__}\n")
+        _emit(f"{held}{REFUSED} {mode} failed: {type(e).__name__}\n")
         return 1
-    _emit(pack_result(run_id, out))
+    _emit(held + pack_result(run_id, out))
     return 0
 
 

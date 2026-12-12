@@ -498,6 +498,7 @@ def test_a_repetition_over_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
     assert out["sha256"] == "abc" and out["send_lag_samples"] == 6
     assert out["loop_lag_ms"]["n"] > 0 and isinstance(out["send_lag_p99_ms"], float)
     assert set(out["cgroup_cpu_stat"]) == {"start", "end"}
+    assert isinstance(out["longest_chunk_gap_ms"], float) and out["longest_chunk_gap_ms"] >= 0
     assert out["client_saturated_count"] == 0 and out["unsent"] == 0
     # One request per connection, the set's body with the salt, as the bench sends it.
     assert eng.per_connection == [1] * 8
@@ -508,6 +509,52 @@ def test_a_repetition_over_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
     # Nothing secret in what it prints: no prompt, no salt.
     text = json.dumps(out)
     assert SECRET_PROMPT not in text and SALT not in text
+
+
+# ---------------------------------------------------------------------------- the chunk gap
+
+GAP_FNS = [bare.longest_chunk_gap_ms, direct.longest_chunk_gap_ms]
+
+
+@pytest.mark.parametrize("gap", GAP_FNS)
+def test_the_longest_all_stream_chunk_gap(gap: Any) -> None:
+    """The longest time in the window when no measured stream got a chunk while at least
+    one had its first token and was not done (s from t0 in, ms out)."""
+    # A: chunks at 0, 0.1, 0.2, done 0.2; B: chunks at 0.5, 0.6, done 0.65. Between 0.2
+    # and 0.5 nobody waits (A done, B not begun); the longest wait is 0.1 s.
+    two = [(0.0, [0.1, 0.1], 0.2), (0.5, [0.1], 0.65)]
+    assert gap(two, (0.0, 10.0)) == pytest.approx(100.0)
+    # A waits from 0 to 2.0 for its second chunk; B streams 0.5 to 0.8: the longest quiet
+    # time while A waits is 0.8 to 2.0.
+    stall = [(0.0, [2.0], 2.0), (0.5, [0.1, 0.1, 0.1], 0.8)]
+    assert gap(stall, (0.0, 10.0)) == pytest.approx(1200.0)
+    assert gap(stall, (1.0, 1.5)) == pytest.approx(500.0)  # only the window's part
+    # The wait after the last chunk up to the stream's end counts.
+    assert gap([(0.0, [0.01], 0.31)], (0.0, 10.0)) == pytest.approx(300.0)
+    # No stream with a first token: no figure; one chunk and done at once: 0.
+    assert gap([(None, [], 0.5)], (0.0, 10.0)) is None and gap([], (0.0, 1.0)) is None
+    assert gap([(0.2, [], 0.2)], (0.0, 1.0)) == 0.0
+    # A stream begun before the window and still waiting in it counts from the start.
+    assert gap([(-1.0, [3.0], 2.0)], (0.0, 1.0)) == pytest.approx(1000.0)
+
+
+def test_both_clients_chunk_gap_functions_are_the_same() -> None:
+    """`m4_c10_bare` cannot import `m4_c10_direct` (nor the other way round): the copies
+    give the same figure on the same streams."""
+    rng = random.Random(20261212)
+    for _ in range(200):
+        streams = []
+        for _ in range(rng.randint(0, 12)):
+            first = None if rng.random() < 0.1 else rng.uniform(-1.0, 8.0)
+            itl = [rng.expovariate(20.0) for _ in range(rng.randint(0, 30))]
+            if rng.random() < 0.1:
+                itl.append(rng.uniform(0.2, 2.0))  # a pause
+            end = None if first is None else first + sum(itl) + rng.uniform(0.0, 0.05)
+            streams.append((first, itl, end))
+        window = (rng.uniform(0.0, 2.0), rng.uniform(4.0, 9.0))
+        assert bare.longest_chunk_gap_ms(streams, window) == direct.longest_chunk_gap_ms(
+            streams, window
+        )
 
 
 def test_a_completions_repetition_over_loopback() -> None:

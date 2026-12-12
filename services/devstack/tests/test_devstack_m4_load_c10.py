@@ -143,7 +143,7 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert n["lab"]["ttft_p95_ms"]["hi"] == pytest.approx(360.854)
     assert set(n["rules"]) == {"a", "b", "c", "c2", "r", "bare", "order"}
     attempt = n["attempts"][0]
-    # G D B | B D G | B D G (the bare arm B, the draft package's order): each plan on all
+    # G0 D0 B0 | B1 D1 G1 | B2 D2 G2 (the bare arm B, the package's order): each plan on all
     # three arms, never two gateway repetitions in a row; without B the gateway and direct
     # repetitions keep their order G D | D G | D G, each path at the same mean position.
     assert attempt["order"] == [

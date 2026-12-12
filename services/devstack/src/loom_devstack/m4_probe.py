@@ -24,7 +24,8 @@ a pass or a FAIL, and its numbers never set or move an allowance, a validity num
 other value. In this mode the probe runs, on one paid 8B pod, within the probe's own money
 plan below (its cap, $2.50 at most, its time box, M4's own rule): C7's wake; every arm's
 C10 preflight once (the gateway's, the direct path's and B's, `m4_items_load.c10_preflight`
-with the bare arm); then `BARE_TRIAL_ORDER`, paired direct and bare repetitions of the one
+with the bare arm; B's is recorded by cause, `faults`, and as in C10 a failed one does not
+stop the run); then `BARE_TRIAL_ORDER`, paired direct and bare repetitions of the one
 fixed repetition (`--rep`), each with a fresh `cache_salt` and B with the direct path's
 start lead and the pod sampler on; then the pod-log copy (unless skipped). It stores the
 repetitions' per-request rows (`c10/c10-probe-<UTC>.json.gz`, B's as path `bare`) and

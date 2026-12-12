@@ -256,6 +256,42 @@ def test_the_window_summary_reads_coverage_and_signs() -> None:
     assert signs["stall_seconds"] == [1005.0] and signs["total"] == 2
 
 
+def throttle_line(t: float, nr: int | None, *, cg: bool = True) -> str:
+    doc: dict[str, Any] = {"kind": "s", "t": t}
+    if cg:
+        doc["cg_cpu"] = None if nr is None else {"nr_throttled": nr, "throttled_usec": 10 * nr}
+    return "S " + json.dumps(doc, separators=(",", ":"))
+
+
+def test_the_engine_cgroups_throttling_brackets_the_window() -> None:
+    """The engine cgroup's `nr_throttled` as the pod sampler's lines hold it (`cg_cpu`):
+    from the last line at or before the window's start to the first at or after its end,
+    so a throttle anywhere inside the window counts; not read: None, never 0."""
+    lines = [throttle_line(997.5, 4), throttle_line(999.5, 5), throttle_line(1003.0, 6),
+             throttle_line(1008.5, 6), throttle_line(1009.5, 9), "S-files 1"]  # fmt: skip
+    eng = checks.bare_window_summary("\n".join(lines), W0, W1, podlogs.compiles_after)[
+        "engine_cgroup"
+    ]
+    assert (eng["start_t"], eng["end_t"]) == (999.5, 1008.5)
+    assert (eng["nr_throttled_start"], eng["nr_throttled_end"], eng["nr_throttled_rise"]) == (
+        5, 6, 1,
+    )  # fmt: skip
+    assert "engine cgroup" in eng["source"]
+    flat = [throttle_line(1000.0, 5), throttle_line(1008.0, 5)]
+    assert (
+        checks.engine_throttling([json.loads(x[2:]) for x in flat], W0, W1)["nr_throttled_rise"]
+        == 0
+    )
+    for gone in (
+        [throttle_line(1000.5, 5), throttle_line(1009.0, 5)],  # no line at or before the start
+        [throttle_line(999.0, 5), throttle_line(1007.0, 5)],  # no line at or after the end
+        [throttle_line(999.0, None), throttle_line(1009.0, 5)],  # cg_cpu not read
+        [throttle_line(999.0, 5, cg=False), throttle_line(1009.0, 5)],  # no cg_cpu at all
+    ):
+        eng = checks.engine_throttling([json.loads(x[2:]) for x in gone], W0, W1)
+        assert eng["nr_throttled_rise"] is None, gone
+
+
 def test_a_window_without_records_says_so() -> None:
     out = checks.bare_window_summary("G-files 0\nS-files 0\n", W0, W1, podlogs.compiles_after)
     assert out["sampler"]["s_lines"] == 0 and out["sampler"]["max_gap_s"] == W1 - W0
