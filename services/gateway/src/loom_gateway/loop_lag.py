@@ -50,6 +50,37 @@ the hook adds); building and formatting one `gc gen2` line, outside the collecti
 7.7 µs. Windows has no `RUSAGE_THREAD`, so the two `getrusage` calls are not in that
 figure; not measured on Linux or on the box. Against pauses of 41 to 56 ms it is about
 0.003%.
+
+The startup heap is frozen (`freeze_heap`). Measured in the free rehearsal leg of PR #155's
+CI runs (an x86 GitHub runner with mock pods, not the box): 3 generation-2 collections of
+51.0, 67.0 and 78.7 ms, each on the event loop's thread with its CPU time equal to its
+wall time, each freeing few objects (680, 680 and 5,859). COMPUTED, not measured, by two
+readers who estimated each request's receipt as `ts` - `latency_ms` (the artifacts held
+no `created_at` and no C10 records file): each collection delayed the request then
+waiting on the loop by about its own length (for the third, the stall of the 6 requests
+then mid-stream is not known). A full collection walks every object that survives it,
+and most of the gateway's long-lived objects are probably built at startup (imports, the
+app, pools, clients, the router; INFERRED: a probe on a Windows PC counted 157,441 objects
+at startup, and the heap built in service was not measured). Of a collection's length,
+the share spent freeing garbage is not known. So once the app's startup is done, and
+before uvicorn binds the port (`loom_gateway.__main__.GatewayServer`, so no API request
+waits on it; the metrics listener is already up, and a scrape during it waits),
+`freeze_heap` collects once, moves every object then alive to CPython's permanent
+generation (`gc.freeze()`), which no collection examines, collects again, and logs one
+`gc frozen` line. The second collection makes the collector's count of long-lived objects
+(`long_lived_total`, which `gc.freeze()` leaves as it was) the unfrozen heap, so a full
+collection in service is not held back by the frozen objects and walks only what was
+built since. Every `gc gen2` line whose `gc_seq` is above the line's `gc_frozen_seq` is a
+collection in service. How much of a collection in service the freeze removes on the box
+is not measured. Not covered: objects built while serving (they are walked as before), and
+a frozen object that later becomes cyclic garbage is never freed, nor what it holds when it
+dies (a one-time leak per frozen object, mostly startup objects; not measured). Most
+in-process tests start `Gateway` without `GatewayServer`; the in-process `main()` tests
+(services/platform_common/tests/test_platform_m3_gate_exit_wins.py) replace uvicorn's
+`Server.startup`, so the app's lifespan, and with it the freeze, never runs there; tests of
+`GatewayServer` itself pass a recorder (the test plugin `loom_platform.testing_gcfreeze`
+freezes each pytest process once on its own; that is separate). docs/runbook-platform.md
+§10 reads the lines.
 """
 
 from __future__ import annotations
@@ -139,8 +170,9 @@ class Gen2Log:
     thread's CPU time, the wall clock (`time.time()`, the clock of each log line's `ts`),
     then the monotonic clock last; at the stop the monotonic clock first. So the wall time
     holds the collection and almost none of the recorder's own reads. Nothing here walks
-    the heap: `gc.get_freeze_count()` walks the frozen list on 3.12, so it is not read (the
-    gateway never calls `gc.freeze()`)."""
+    the heap: `gc.get_freeze_count()` walks the frozen list on 3.12 (after `freeze_heap`,
+    the whole startup heap), so it is not read here; `freeze_heap` reads it, once, at
+    startup."""
 
     def __init__(
         self,
@@ -265,6 +297,42 @@ class GcTimer:
         }
 
 
+def freeze_heap(
+    gen2: Gen2Log,
+    *,
+    collect: Callable[[], int] = gc.collect,
+    freeze: Callable[[], None] = gc.freeze,
+    freeze_count: Callable[[], int] = gc.get_freeze_count,
+    clock: Callable[[], float] = time.perf_counter,
+) -> dict[str, Any]:
+    """Freeze the heap built at startup (module docstring), once, before the port binds,
+    and log one `gc frozen` line; returns its fields. In order: the freeze count before;
+    a full collection (timed; its `gc gen2` line is the startup collection); `freeze()`;
+    a second full collection (timed), so the collector's long-lived total is the unfrozen
+    heap; the freeze count after (a walk of the frozen list on 3.12, read here once);
+    `gc_frozen_seq`, the generation-2 sequence number after the second collection: every
+    `gc gen2` line with a higher `gc_seq` is a collection in service. Never call it in a
+    process that runs tests: the freeze lasts for the life of the process."""
+    before = freeze_count()
+    t0 = clock()
+    collected = collect()
+    t1 = clock()
+    freeze()
+    t2 = clock()
+    collect()
+    t3 = clock()
+    fields: dict[str, Any] = {
+        "gc_frozen": freeze_count(),
+        "gc_frozen_before": before,
+        "gc_startup_collected": collected,
+        "gc_startup_collect_ms": round((t1 - t0) * 1000, 3),
+        "gc_after_freeze_collect_ms": round((t3 - t2) * 1000, 3),
+        "gc_frozen_seq": gen2.seq,
+    }
+    log.info("gc frozen", extra={"fields": fields})
+    return fields
+
+
 def window_fields(
     lags_s: Sequence[float],
     worst_at: float | None,
@@ -381,6 +449,7 @@ __all__ = [
     "GcTimer",
     "Gen2Log",
     "LoopLag",
+    "freeze_heap",
     "gen2_fields",
     "percentile",
     "thread_switches",
