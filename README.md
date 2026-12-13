@@ -9,14 +9,16 @@ and commands keep it.
 
 **What is live today**
 
-- The API answers from a mock engine, not a real model, outside paid test sessions
-  (acceptance test runs on rented RunPod GPUs, started by hand).
+- The API answers from a mock engine, not a real model. Real GPUs run only in paid test
+  sessions (acceptance test runs on rented RunPod GPUs, started by hand), and during one no
+  other account may hold a live API key.
 - jacamar.dev has served since 2026-12-02 from one AWS box (web app, API gateway, billing,
   GPU pool manager) with Postgres on RDS; the AWS infrastructure is defined in Terraform.
   Its own acceptance run, on mock GPU pods, passed every check except one, the Stripe
   webhook retry-and-resend check, which is partly done ([record](docs/phase1-m3-acceptance.md)).
 - Anyone can request an account at [jacamar.dev](https://jacamar.dev) by signing in with an
-  email link or Google. A person reviews each one, and approved accounts start with $5 of
+  email link. (Google sign-in is set up, but its consent screen is in Google's testing mode,
+  which admits only listed test users.) A person reviews each one, and approved accounts start with $5 of
   free credit ([record](docs/phase1-m3-acceptance.md)). Payments run in
   Stripe test mode, so no real money changes hands.
 - Real-GPU serving through the platform has **not passed** its acceptance test. Qwen3-8B on
@@ -30,7 +32,7 @@ and commands keep it.
 
 Measured on RunPod and AWS GPUs; [how the lab measures](#how-the-lab-measures).
 
-- **Llama 3.3 70B in FP8 cut blended cost from $2.37 to $0.546 per 1M tokens on a 2x H100 pod** against BF16, and passed the quality gate on every task. That is still 2.60x DeepInfra's FP8 list price; the BF16 result is untrusted (its run-to-run variation was over 10%), and the load gain is bounded by the search grid. [Write-up](docs/writeups/70b-fp8-on-h100.md).
+- **Llama 3.3 70B in FP8 on a 2x H100 pod: $0.546 per 1M blended tokens, passing the quality gate on every task.** That is still 2.60x DeepInfra's FP8 list price. BF16 on the same pod measured $2.37, but that result is untrusted (its run-to-run variation was over 10%), so it is indicative only. FP8 held 4x BF16's load on the fixed-1k-1k workload; on the search grid FP8 passed 2 req/s and failed 4, so its true limit lies in between. [Write-up](docs/writeups/70b-fp8-on-h100.md).
 - **The quality gate caught two engines breaking strict tool calling on Qwen3-8B.** SGLang 0.5.21 scored 11.11 points lower than vLLM on it ([result](docs/benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)). TensorRT-LLM in BF16 scored 13.83 points lower than vLLM BF16, because its parser forced a prefix without the space Qwen3 writes. That was reported upstream as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), and a fix was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906). TensorRT-LLM has since been removed from the lab ([TensorRT-LLM archive](docs/archive/tensorrt-llm.md)).
 - **The cheaper 8B setups did not ship.** FP8 weights with an FP8 KV cache served Qwen3-8B chat at 2.4x BF16's rate for 45% of its blended cost. Its gate was inconclusive on RunPod ([sweep](docs/benchmark-lab.md#qwen3-8b-config-sweep-result-7a8237d0-2026-10-10)) and failed IFEval on AWS ([result](docs/benchmark-lab.md#qwen3-8b-on-aws-g6exlarge-result-95cde129-2026-10-11)), so BF16 stays the only shipped 8B setup.
 - **Why that setup gave only 2.4x:** decode alone would give ~2.8-3.1x, but FP8 prefill is only 1.3x faster per token, and the slow steps that carry a prompt chunk are the tokens the p95 counts ([roofline and profiling](docs/perf/roofline-and-profiling.md)).
@@ -52,7 +54,7 @@ curl https://api.jacamar.dev/v1/chat/completions \
   -d '{"model": "qwen3-8b", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-- Models: `qwen3-8b` and `llama-3.3-70b-instruct-fp8`. Replies come from a mock engine, not a real model, except in paid test sessions, where `qwen3-8b` runs on a real L40S GPU. The 70B has never run on a real GPU through the platform, so all its replies so far come from the mock ([record](docs/phase1-m4-acceptance.md)).
+- Models: `qwen3-8b` and `llama-3.3-70b-instruct-fp8`. Every reply an outside API key gets comes from a mock engine, not a real model. In paid test sessions `qwen3-8b` runs on a real L40S GPU, but only the test driver's own account can call it then: no other account may hold a live key during a session ([spec](docs/phase1-m4-spec.md), §4 C0). The 70B has never run on a real GPU through the platform ([record](docs/phase1-m4-acceptance.md)).
 - Prices and live status: `GET https://api.jacamar.dev/v1/models` needs no key. Prices come from the lab's measured cost at the latency target ([how a model is priced](docs/how-to/price-a-model.md)).
 - Models start on demand. A model that is asleep or starting answers 503 with Retry-After.
 - A non-streaming response carries its cost in the `X-Loom-Cost-USD` header (Loom is the code name); a stream carries it as `usage.cost_micros` in its final usage chunk when the client asks for usage ([contracts](docs/phase1-contracts.md)). A key can have a spend limit. The dashboard shows usage by day, model and key, and has a playground.
@@ -137,11 +139,11 @@ Code is in `bench/`, `services/` and `apps/web/`; Terraform and deploy tooling a
 
 **Not done**
 
-- Real GPUs behind the live gateway: not passed ([record](docs/phase1-m4-acceptance.md)). The latency-under-load check failed in all four paid Qwen3-8B sessions that measured it. The record holds the first three; the fourth is not in it yet, and its failure is stated in [the real-GPU serving spec](docs/phase1-m4-spec.md), §9 item 28 ("The FAILs of 12-09, 12-10 and 12-12 stand"). Other checks also failed in some of those sessions (our spend against the drop in the RunPod balance, read 93 s after the last pod was gone, and the gateway's added time at low load) or are still pending; the record lists each result of the first three sessions.
+- Real GPUs behind the live gateway: not passed. The latency-under-load check failed in all four paid Qwen3-8B sessions that measured it ([record](docs/phase1-m4-acceptance.md); the latest session is not in the record yet and is noted in [the real-GPU serving spec](docs/phase1-m4-spec.md), §9). In some sessions the spend-against-balance check and the gateway's added time at low load also failed, and other checks are still pending. The record lists each item's result for the second and third sessions, and for the first only its two failed checks (its passes do not count).
 - The FP8 smoke test (a short paid bench run before the 70B session) and the 70B session: not run; both wait until an 8B session passes every item ([record](docs/phase1-m4-acceptance.md)).
 - Pod certificate rollover (replacing the certificate authority behind the gateway-to-pod mTLS): partly. In each of the two latest recorded sessions, 4 requests got a 503 with Retry-After while the pool manager restarted, which the check's current rule allows; it is partly because the pod proxies' logs were not read over the whole rollover ([record](docs/phase1-m4-acceptance.md)). A rollover with no failed request is planned for later.
 - Stripe webhook retries: the retry schedule is measured for one failing delivery; the resend limit and a second failing delivery are not yet ([record](docs/phase1-m3-acceptance.md)).
-- Our RunPod client moved to RunPod's REST API v2 after the old API went away; the new client has no end-to-end smoke pass yet ([spec](docs/runpod-v2-migration-spec.md)).
+- The RunPod client that the lab and the pool manager share moved to RunPod's REST API v2 after the old API went away. The lab's paid smoke run has not yet passed end to end on it, and some v2 checks have never been seen live ([spec](docs/runpod-v2-migration-spec.md), §9).
 - Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval; settling it needs more IFEval-like items or a second host, and has not been done ([write-up](docs/perf/speculative-decoding.md)).
 - Opening the API to real traffic on real GPUs, both models: not started ([plan](docs/phase1-runpod-plan.md)).
 - A separate static benchmark-results site (not the jacamar.dev web app) and its waitlist form: built, not published; no waitlist backend ([docs/site.md](docs/site.md), [record](docs/phase0-acceptance.md)).
