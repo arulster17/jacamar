@@ -1,5 +1,7 @@
 """The serving pod's 1 s sampler (M4, the user's decision D2 of 2026-12-09: the next 8B
-session records on the pod why the engine paused). Measurement only: no gate reads it.
+session records on the pod why the engine paused). Two readers decide on it: C10's B
+validity (item 28) reads the engine cgroup's `nr_throttled` from its `s` lines, and the
+driver's check right after the wake (D) stops a session whose lines hold no such counter.
 
 serve_engine starts it next to the engine, as the engine uid (loomengine), under
 `nice -n 19` (and `ionice -c 3` where there is one), in its own session, with
@@ -10,7 +12,13 @@ It writes one JSON object per line to `<out>/podstats.jsonl`:
 
 - a `start` line: the engine pid, the port, the clock tick, the uid and nice value, the
   cgroup files it found, the CPU quota and CPU set (`cpu.max` or v1's quota and period,
-  `cpuset.cpus.effective`, the CPUs it may run on); and, for telling hosts apart (part 3
+  `cpuset.cpus.effective`, the CPUs it may run on); `cgroup_facts` (version 3), how it
+  found them (`find_cgroup`: the engine's /proc/<pid>/cgroup mapped through the sampler's
+  own mountinfo, a directory taken only when its cgroup.procs lists the engine pid, never
+  a bare mount point), the mounts and listing of /sys/fs/cgroup, both cgroup namespace
+  links, the kernel release, why a file is missing, and the CPU quota of each visible
+  level above the engine's cgroup (`quota_levels`, `quota_nearest_set`), all as the
+  engine user sees them, bounded (`CG_FACTS_MAX_BYTES`); and, for telling hosts apart (part 3
   of the pod fix for the C10 FAIL of 2026-12-10; the diagnosis's fix 8): `gpu_facts`, per
   GPU its `uuid`, `pci.bus_id`, `power.limit`, `enforced.power.limit` and `clocks.max.sm`
   as nvidia-smi names them (one query; when the driver refuses it, one query per field,
@@ -38,7 +46,8 @@ It writes one JSON object per line to `<out>/podstats.jsonl`:
   - `cg_cpu`, `cg_mem`, `psi`: the engine cgroup's `cpu.stat` (`nr_throttled`,
     `throttled_usec`, ...), memory (`memory.current`, `.high`, `.max`, `memory.events`)
     and pressure (cgroup v2; v1's `cpu.stat` and memory files where that is what the pod
-    has); `host_psi`: `/proc/pressure/{cpu,memory,io}`;
+    has; `cg_cpu` is null when no checked cpu directory was found, which the readers take
+    as not read, never as 0); `host_psi`: `/proc/pressure/{cpu,memory,io}`;
   - `host_cpu` (`/proc/stat`'s `cpu` line: steal and iowait in it), `load`;
   - `procs`: each process of the engine's session (the engine was started with
     `setsid`): `[pid, comm, state, utime+stime ticks, threads, rss kB, major faults]`;
@@ -90,7 +99,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-VERSION = 2  # 2: the start line's host facts, the pause and resume lines
+# 2: the start line's host facts, the pause and resume lines;
+# 3: the cgroup search through mountinfo, its facts in the start line
+VERSION = 3
 FILE_NAME = "podstats.jsonl"
 MAX_BYTES = 32 * 1024 * 1024
 EVERY_S = 1.0
@@ -368,29 +379,6 @@ def gpu_facts_rows(
     for i in range(gpus or 0):
         rows.setdefault(i, {"index": i})
     return [{"index": i, **{f: rows[i].get(f) for f in SMI_FACTS}} for i in sorted(rows)]
-
-
-def cgroup_dirs(proc_cgroup: str, root: str = "/sys/fs/cgroup") -> list[str]:
-    """Where a process's cgroup files may be, best first, from `/proc/<pid>/cgroup`:
-    v2's `0::<path>` under `root`, then v1's cpu and memory controllers' paths, then
-    `root` itself (a cgroup namespace shows the pod's own cgroup there)."""
-    out: list[str] = []
-    for line in proc_cgroup.splitlines():
-        parts = line.split(":", 2)
-        if len(parts) != 3:
-            continue
-        _, controllers, path = parts
-        path = path.strip()
-        if not controllers:
-            out.append(root + path if path != "/" else root)
-            continue
-        for c in controllers.split(","):
-            if c in ("cpu", "cpuacct", "memory", "cpuset"):
-                base = f"{root}/{controllers}"
-                out.append(base + path if path != "/" else base)
-                break
-    out.append(root)
-    return list(dict.fromkeys(p.rstrip("/") or "/" for p in out))
 
 
 # ---------------------------------------------------------------------------- output
@@ -825,21 +813,406 @@ CG_FILES = {
     "cpuset": ("cpuset.cpus.effective", "cpuset.effective_cpus", "cpuset.cpus"),
 }
 ONCE = ("cpu.max", "cfs_quota", "cfs_period", "cpuset")
+# The domain (the directory) each CG_FILES key is read from.
+CG_DOMAIN = {
+    **dict.fromkeys(("cpu.stat", "cpu.max", "cfs_quota", "cfs_period"), "cpu"),
+    **dict.fromkeys(
+        ("memory", "memory_high", "memory_max", "memory_failcnt", "memory.events"), "memory"
+    ),
+    "cpuset": "cpuset",
+    **dict.fromkeys(("cpu.pressure", "memory.pressure", "io.pressure"), "pressure"),
+}
+# Size bounds of `cgroup_facts` (this build's choice, not rule numbers). Who needs them: the
+# start line is one JSON line read by the driver's check after the wake over pod-ssh (which
+# cuts stdout at m4_pod_checks.STDOUT_MAX, 512,000 characters), by the probe's 256 KiB tail
+# reads, by the pod-log fetch and by people; with CG_FACTS_MAX_BYTES the start line stays
+# under about 120 kB. A v1 host has about 12-14 hierarchies (usual kernels).
+PROC_CGROUP_MAX_CHARS = 4096  # the recorded /proc/<pid>/cgroup text
+CG_MOUNTS_MAX = 48  # mountinfo lines recorded
+CG_LIST_MAX = 64  # names in /sys/fs/cgroup recorded
+CG_HIERARCHIES_MAX = 16  # /proc/<pid>/cgroup lines searched and recorded
+CG_CANDIDATES_MAX = 4  # directories checked for one line
+CG_QUOTA_LEVELS_MAX = 8  # levels of the quota walk (the engine's own cgroup is level 0)
+CG_TEXT_MAX = 256  # characters of each recorded string (the paths read with are never cut)
+CG_FACTS_MAX_BYTES = 65536  # the facts' JSON with ASCII escapes: the real bound
+CG_READ_MAX_BYTES = 4 * 1024 * 1024  # one read of mountinfo, cgroup.procs or a quota file
+SYS_FS_CGROUP = "/sys/fs/cgroup"
 
 
-def find_cgroup(engine_pid: int) -> dict[str, str]:
-    """The engine's cgroup files that exist (`CG_FILES`)."""
-    text = read(f"/proc/{engine_pid}/cgroup") or ""
-    out: dict[str, str] = {}
-    for d in cgroup_dirs(text):
-        for key, files in CG_FILES.items():
-            if key in out:
-                continue
-            for f in files:
-                if os.path.isfile(f"{d}/{f}"):
-                    out[key] = f"{d}/{f}"
-                    break
+class ReadCut(OSError):
+    """A bounded read that stopped at its bound."""
+
+
+def read_bounded(path: str, limit: int = CG_READ_MAX_BYTES) -> str:
+    """The text of `path` (errors replaced); OSError as raised, ReadCut past `limit` bytes."""
+    with open(path, "rb") as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ReadCut("cut at the read bound")
+    return data.decode("utf-8", "replace")
+
+
+def err_name(e: BaseException) -> str:
+    return "cut at the read bound" if isinstance(e, ReadCut) else type(e).__name__
+
+
+def readlink(path: str) -> str:
+    """`os.readlink` (a helper, so the tests never read the runner's own links)."""
+    return os.readlink(path)
+
+
+def kernel_release() -> str:
+    """`os.uname().release` (a helper, for the same reason)."""
+    return os.uname().release
+
+
+def under(path: str, top: str) -> bool:
+    """Whether `path` is `top` or below it, component by component."""
+    return top == "/" or path == top or path.startswith(top + "/")
+
+
+def ancestry(path: str) -> list[str]:
+    """`path` and each of its ancestors up to `/`."""
+    out = [path]
+    while "/" in path and path != "/":
+        path = path.rsplit("/", 1)[0] or "/"
+        out.append(path)
     return out
+
+
+def parse_mountinfo(text: str) -> tuple[list[dict[str, Any]], int]:
+    """`/proc/self/mountinfo` (`id parent maj:min root mount_point opts [optional...] -
+    fstype source super`, octal escapes undone) as a dict a line in file order, and how
+    many lines did not parse. `visible` is False for a mount a later line hides (the same
+    mount point, or one on an ancestor of it)."""
+    mounts: list[dict[str, Any]] = []
+    bad = 0
+
+    def unescape(s: str) -> str:
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+
+    for line in text.splitlines():
+        f = line.split()
+        if not f:
+            continue
+        try:
+            sep = f.index("-", 6)
+            mounts.append(
+                {
+                    "id": int(f[0]),
+                    "parent": int(f[1]),
+                    "dev": f[2],
+                    "root": unescape(f[3]),
+                    "mount_point": unescape(f[4]),
+                    "fstype": f[sep + 1],
+                    "source": unescape(f[sep + 2]),
+                    "super": f[sep + 3],
+                }
+            )
+        except (ValueError, IndexError):
+            bad += 1
+    later: set[str] = set()
+    for m in reversed(mounts):
+        m["visible"] = not any(a in later for a in ancestry(m["mount_point"]))
+        later.add(m["mount_point"])
+    return mounts, bad
+
+
+def cgroup_map(proc_cgroup: str, mounts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The `/proc/<pid>/cgroup` lines that serve a domain (v2: cpu, memory, cpuset and
+    pressure; v1: those of cpu, memory and cpuset its controllers name; never cpuacct
+    alone), at most CG_HIERARCHIES_MAX, each with the directories the path rule maps it
+    to: `cands` [(mount, dir)] for each visible mount of its hierarchy (v2: cgroup2; v1:
+    cgroup whose options hold every controller of the line) whose root R is the path P or
+    a component-wise prefix of it, dir = mount point + (P - R), longest R first, at most
+    CG_CANDIDATES_MAX; `refused` why there are none. Pure: nothing is read."""
+    out: list[dict[str, Any]] = []
+    for line in proc_cgroup.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        controllers, path = parts[1], parts[2]
+        cs = set(controllers.split(",")) if controllers else set()
+        domains: list[str] = [d for d in ("cpu", "memory", "cpuset") if d in cs]
+        if not cs:
+            domains = ["cpu", "memory", "cpuset", "pressure"]
+        if not domains:
+            continue
+        if len(out) == CG_HIERARCHIES_MAX:
+            break
+        h: dict[str, Any] = {"line": line, "domains": domains, "v2": not cs, "cands": []}
+        out.append(h)
+        if not path.startswith("/") or {".", ".."} & set(path.split("/")):
+            h["refused"] = "the engine's path is outside this reader's cgroup namespace root"
+            continue
+        if cs:
+            mine = [
+                m
+                for m in mounts
+                if m["visible"] and m["fstype"] == "cgroup" and cs <= set(m["super"].split(","))
+            ]
+        else:
+            mine = [m for m in mounts if m["visible"] and m["fstype"] == "cgroup2"]
+        for m in sorted(mine, key=lambda m: -len(m["root"])):  # stable: then file order
+            r, mp = m["root"], m["mount_point"]
+            if not r.startswith("/") or ".." in r.split("/") or not under(path, r):
+                continue
+            d = mp if path == r else mp.rstrip("/") + (path if r == "/" else path[len(r) :])
+            h["cands"].append((m, d))
+            if len(h["cands"]) == CG_CANDIDATES_MAX:
+                break
+        h["refused"] = None
+        if not mine:
+            h["refused"] = f"no visible {'cgroup ' + controllers if cs else 'cgroup2'} mount"
+        elif not h["cands"]:
+            h["refused"] = "the engine's path is not under any visible mount's root"
+    return out
+
+
+def member(d: str, pid: int, v2: bool) -> str:
+    """Whether directory `d` is the cgroup of `pid`: "yes" when its `cgroup.procs` (v1:
+    `tasks` when there is no `cgroup.procs`) lists the pid, "no" when it was read and does
+    not, else the error's name (the check could not be made)."""
+    try:
+        text = read_bounded(f"{d}/cgroup.procs")
+    except FileNotFoundError as e:
+        if v2:
+            return err_name(e)
+        try:
+            text = read_bounded(f"{d}/tasks")
+        except OSError as e2:
+            return err_name(e2)
+    except OSError as e:
+        return err_name(e)
+    return "yes" if str(pid) in text.split() else "no"
+
+
+def _cut_texts(obj: Any, cut: list[int]) -> Any:
+    """`obj` with every string cut at CG_TEXT_MAX characters; `cut[0]` counts them."""
+    if isinstance(obj, str) and len(obj) > CG_TEXT_MAX:
+        cut[0] += 1
+        return obj[:CG_TEXT_MAX]
+    if isinstance(obj, list):
+        return [_cut_texts(x, cut) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _cut_texts(v, cut) for k, v in obj.items()}
+    return obj
+
+
+def bound_facts(facts: dict[str, Any]) -> None:
+    """While the facts' JSON (as Output writes it) is over CG_FACTS_MAX_BYTES, drop from the
+    end, in this order: mounts, the /sys/fs/cgroup names, the hierarchies' candidates (each
+    keeps its chosen dir), the quota levels above level 0, then cut proc_cgroup further;
+    last, whole hierarchies and files_err entries (dirs keeps every chosen directory). Each
+    drop is named in facts_cut."""
+    # The facts_cut entries (at most 7, each under 64 characters) are named after the size
+    # that decided them was read: 512 bytes are kept for them.
+    room = CG_FACTS_MAX_BYTES - 512
+
+    def over() -> bool:
+        return len(json.dumps(facts, separators=(",", ":"), default=str)) > room
+
+    def drop(name: str, seqs: Sequence[Any], keep: int = 0) -> None:
+        n = 0
+        for seq in seqs:
+            while len(seq) > keep and over():
+                seq.popitem() if isinstance(seq, dict) else seq.pop()
+                n += 1
+        if n:
+            facts["facts_cut"].append(f"{name}: {n} dropped from the end")
+
+    hs = facts["hierarchies"]
+    drop("mounts", [facts["mounts"]])
+    drop("sys_fs_cgroup.entries", [facts["sys_fs_cgroup"]["entries"]])
+    drop("hierarchies' candidates", [h["candidates"] for h in reversed(hs)])
+    drop("quota_levels above level 0", [facts["quota_levels"]], keep=1)
+    text = facts["proc_cgroup"] or ""
+    if text and over():
+        while text and over():
+            text = facts["proc_cgroup"] = text[: len(text) // 2]
+        facts["proc_cgroup_cut"] = True
+        facts["facts_cut"].append(f"proc_cgroup: cut to {len(text)} characters")
+    drop("hierarchies", [hs])
+    drop("files_err", [facts["files_err"]])
+
+
+def find_cgroup(engine_pid: int, fs_root: str = "") -> tuple[dict[str, str], dict[str, Any]]:
+    """The engine's cgroup files (`CG_FILES`: {key: path}) and the search's facts (the start
+    line's `cgroup_facts`). The search reads, as the sampler (the engine's uid), T =
+    /proc/<pid>/cgroup and its own /proc/self/mountinfo: both name cgroup paths from the
+    reader's cgroup namespace root, and it resolves paths in its own mount namespace. Each
+    line of T maps to directories by the path rule (`cgroup_map`), and a directory is taken
+    only when its cgroup.procs (v1: or tasks) lists the engine pid. Nothing else is ever
+    taken: no bare mount point, no /sys/fs/cgroup default, so a host's root cgroup (whose
+    nr_throttled never rises) is never read as the engine's. On a host with a v1 cpu
+    hierarchy the cpu files come only from it. Then, for information only, the quota of
+    each level above the engine's cpu directory up to its mount point. Every path opened is
+    `fs_root` + path (the tests' fake trees)."""
+    facts: dict[str, Any] = {"proc_cgroup": None, "proc_cgroup_cut": False}
+    errs: dict[str, str | None] = {"proc_cgroup_err": None, "mountinfo_err": None}
+    text = None
+    try:
+        text = read_bounded(f"{fs_root}/proc/{engine_pid}/cgroup")
+        facts["proc_cgroup"] = text[:PROC_CGROUP_MAX_CHARS]
+        facts["proc_cgroup_cut"] = len(text) > PROC_CGROUP_MAX_CHARS
+    except OSError as e:
+        errs["proc_cgroup_err"] = err_name(e)
+    mounts: list[dict[str, Any]] = []
+    bad = 0
+    try:
+        mounts, bad = parse_mountinfo(read_bounded(f"{fs_root}/proc/self/mountinfo"))
+    except OSError as e:
+        errs["mountinfo_err"] = err_name(e)
+    facts.update(errs)
+    # The view's facts (never used to choose a directory).
+    points = [m["mount_point"] for m in mounts if m["fstype"] in ("cgroup", "cgroup2")]
+    tops = {a for p in (SYS_FS_CGROUP, *points) for a in ancestry(p)}
+    scope = [
+        m
+        for m in mounts
+        if m["fstype"] in ("cgroup", "cgroup2")
+        or under(m["mount_point"], SYS_FS_CGROUP)
+        or m["mount_point"] in tops
+    ]
+    facts["mounts_total"], facts["mounts_bad"] = len(scope), bad
+    facts["mounts"] = scope[:CG_MOUNTS_MAX]  # copied by _cut_texts below
+    at = [m for m in mounts if m["visible"] and under(SYS_FS_CGROUP, m["mount_point"])]
+    top = max(at, key=lambda m: len(m["mount_point"]), default=None)
+    sfc: dict[str, Any] = {"mount_id": None, "fstype": None}
+    if top is not None:
+        sfc = {"mount_id": top["id"], "fstype": top["fstype"]}
+    sfc.update(entries=[], entries_total=None, entries_err=None)
+    try:
+        listed = sorted(os.listdir(fs_root + SYS_FS_CGROUP))
+        sfc["entries"], sfc["entries_total"] = listed[:CG_LIST_MAX], len(listed)
+    except OSError as e:
+        sfc["entries_err"] = err_name(e)
+    facts["sys_fs_cgroup"] = sfc
+    for key, pid in (("cgroup_ns_self", "self"), ("cgroup_ns_engine", str(engine_pid))):
+        facts[key] = facts[key + "_err"] = None
+        try:
+            facts[key] = readlink(f"{fs_root}/proc/{pid}/ns/cgroup")
+        except OSError as e:
+            facts[key + "_err"] = err_name(e)
+    try:
+        facts["kernel"] = kernel_release()
+    except OSError:
+        facts["kernel"] = None
+    facts["view"] = f"uid {os.getuid()}: the engine user's view; root's view is not recorded"
+    # The search.
+    hier = cgroup_map(text, mounts) if text is not None and errs["mountinfo_err"] is None else []
+    recorded = []
+    for h in hier:
+        h["dir"] = h["mount"] = None
+        checked = []
+        for m, d in h["cands"]:
+            got = member(fs_root + d, engine_pid, h["v2"])
+            checked.append({"mount_id": m["id"], "dir": d, "member": got})
+            if got == "yes":
+                h["dir"], h["mount"] = d, m
+                break
+        if h["dir"] is None and h["refused"] is None:
+            h["refused"] = "no checked directory lists the engine pid"
+        controllers = None
+        if h["v2"] and h["dir"] is not None:
+            try:
+                controllers = read_bounded(f"{fs_root}{h['dir']}/cgroup.controllers").strip()
+            except OSError as e:
+                controllers = err_name(e)
+        recorded.append(
+            {
+                "line": h["line"],
+                "domains": h["domains"],
+                "candidates": checked,
+                "dir": h["dir"],
+                "refused": h["refused"],
+                "controllers_file": controllers,
+            }
+        )
+    if errs["proc_cgroup_err"]:
+        none_why = f"/proc/{engine_pid}/cgroup not read: {errs['proc_cgroup_err']}"
+    elif errs["mountinfo_err"]:
+        none_why = f"/proc/self/mountinfo not read: {errs['mountinfo_err']}"
+    else:
+        none_why = f"no line of /proc/{engine_pid}/cgroup serves it"
+    chosen: dict[str, dict[str, Any] | None] = {}
+    why: dict[str, str] = {}
+    for dom in ("cpu", "memory", "cpuset"):
+        hs = [h for h in hier if not h["v2"] and dom in h["domains"]]
+        hs = hs or [h for h in hier if h["v2"]]
+        chosen[dom] = hs[0] if hs and hs[0]["dir"] is not None else None
+        why[dom] = hs[0]["refused"] if hs else none_why
+    v2 = [h for h in hier if h["v2"]]
+    pressure = [h for h in (*v2, chosen["cpu"], chosen["memory"]) if h and h["dir"]]
+    chosen["pressure"] = pressure[0] if pressure else None
+    why["pressure"] = (v2[0]["refused"] if v2 else why["cpu"]) or none_why
+    dirs = {dom: h["dir"] if h else None for dom, h in chosen.items()}
+    cg: dict[str, str] = {}
+    files_err: dict[str, str] = {}
+    for key, names in CG_FILES.items():
+        dom = CG_DOMAIN[key]
+        if dirs[dom] is None:
+            files_err[key] = f"no checked directory for {dom}: {why[dom]}"
+            continue
+        tried = []
+        for name in names:
+            path = f"{fs_root}{dirs[dom]}/{name}"
+            try:
+                with open(path, "rb"):
+                    pass
+            except OSError as e:
+                tried.append(f"{name}: {err_name(e)}")
+                continue
+            cg[key] = path
+            break
+        else:
+            files_err[key] = "; ".join(tried)
+    # Where the CPU quota sits (information only): from the engine's cpu directory up, one
+    # component at a time, never above the mount point of the mount it was found in.
+    levels: list[dict[str, Any]] = []
+    nearest: dict[str, Any] | None = None
+    above: str | None = None
+    hc = chosen["cpu"]
+    if hc is not None:
+        m, d = hc["mount"], hc["dir"]
+        files: tuple[tuple[str, str], ...] = (("cpu.max", "cpu.max"),)
+        if not hc["v2"]:
+            files = (("cfs_quota", "cpu.cfs_quota_us"), ("cfs_period", "cpu.cfs_period_us"))
+        for up in range(CG_QUOTA_LEVELS_MAX):
+            level: dict[str, Any] = {"levels_up": up, "dir": d, "cpu.max": None}
+            level.update(cfs_quota=None, cfs_period=None, err=None)
+            failed = []
+            for key, name in files:
+                try:
+                    level[key] = read_bounded(f"{fs_root}{d}/{name}").strip()
+                except OSError as e:
+                    failed.append(f"{name}: {err_name(e)}")
+            level["err"] = "; ".join(failed) or None
+            levels.append(level)
+            quota = (level["cpu.max"] or level["cfs_quota"] or "").split()
+            if nearest is None and quota and quota[0].isdigit() and int(quota[0]) > 0:
+                text_ = level["cpu.max"]
+                if not hc["v2"]:
+                    text_ = f"cfs_quota_us {quota[0]}, cfs_period_us {level['cfs_period']}"
+                nearest = {"levels_up": up, "dir": d, "text": text_}
+            if d == m["mount_point"] or not under(d, m["mount_point"]):
+                break
+            d = d.rsplit("/", 1)[0] or "/"
+        mp = m["mount_point"]
+        above = f"the mount's root is cgroup {m['root']}: nothing above {mp} is visible"
+        if m["root"] == "/":
+            above = (
+                f"{mp} shows the root of this view's hierarchy"
+                " (with cgroup_ns_self naming the namespace)"
+            )
+    proc_cgroup = facts.pop("proc_cgroup")  # its own bound, PROC_CGROUP_MAX_CHARS
+    facts.update(hierarchies=recorded, dirs=dirs, files_err=files_err, quota_levels=levels)
+    facts.update(quota_above=above, quota_nearest_set=nearest)
+    cut = [0]
+    facts = _cut_texts(facts, cut)
+    facts = {"proc_cgroup": proc_cgroup, **facts, "texts_cut": cut[0], "facts_cut": []}
+    bound_facts(facts)
+    return cg, facts
 
 
 class Procs:
@@ -993,6 +1366,7 @@ def start_line(
     max_bytes: int,
     gpu: GpuReader | None = None,
     environ: Mapping[str, str] | None = None,
+    facts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     try:
         nice: int | None = os.nice(0)
@@ -1015,6 +1389,7 @@ def start_line(
         "cpu_count": os.cpu_count(),
         "cgroup": cg,
         "cpu_quota": {k: (read(cg[k]) or "").strip() for k in ONCE if k in cg},
+        "cgroup_facts": facts,  # find_cgroup's facts (version 3)
         "every_s": EVERY_S,
         "max_bytes": max_bytes,
         # Part 3 of the pod fix (the diagnosis's fix 8): which GPU, host CPU and RunPod host.
@@ -1065,10 +1440,12 @@ def run(
     watch = FileWatch(watch_dirs, complain)
     for t in (gpu, metrics, watch):
         t.start()
-    cg = find_cgroup(engine_pid)
+    # Once: a process's cgroup is set at fork and the layout is fixed for the host's life,
+    # so every `s` line of one run reads the same files (the driver's check relies on it).
+    cg, facts = find_cgroup(engine_pid)
     procs = Procs(engine_pid)  # the engine leads its session (setsid)
     gpu.facts_ready.wait(SMI_PROBE_TIMEOUT_S)
-    out.write(start_line(engine_pid, port, cg, max_bytes, gpu))
+    out.write(start_line(engine_pid, port, cg, max_bytes, gpu, facts=facts))
     facts_said = gpu.facts_ready.is_set()
     why = "stopped"
     slot = time.monotonic()

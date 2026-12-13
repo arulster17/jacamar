@@ -1,11 +1,18 @@
 """The serving pod's 1 s sampler (`loom_poolmgr/scripts/pod_sampler.py`; M4 decision D2,
-2026-12-09: the next 8B session records on the pod why the engine paused). Measurement
-only: no gate reads it.
+2026-12-09: the next 8B session records on the pod why the engine paused). C10's B
+validity (item 28) reads its `nr_throttled`, and the driver's check right after the wake
+(D) stops a session whose lines hold none.
 
 - Its parsers: an nvidia-smi CSV line per field set (unavailable values are None, a line
   with the wrong field count is dropped), the engine's Prometheus text (summed over
   labels, only the kept names), cgroup `cpu.stat` and pressure files, `/proc/<pid>/stat`
-  with a command name holding spaces and parentheses, the cgroup paths of v2 and v1.
+  with a command name holding spaces and parentheses.
+- Its cgroup search (version 3), on fake trees (never the runner's own cgroups): the
+  engine's /proc/<pid>/cgroup mapped through mountinfo on v2, v1 and hybrid layouts, with
+  and without a cgroup namespace, a directory taken only when its cgroup.procs (v1: or
+  tasks) lists the engine pid; never a bare mount point, so a host root's cpu.stat is
+  never read (the two false-zero tests); refused mappings, unreadable files, the trial
+  pod's likely layout, the quota walk, and the facts' bounds.
 - Its output is bounded: past `max_bytes` the file becomes `.1` and a new one starts;
   no file ever grows past the bound.
 - serve_engine gets exactly this file's source (`SAMPLER_B64`).
@@ -123,17 +130,6 @@ def test_cgroup_and_pressure_files() -> None:
         "full_avg10": 0.0,
         "full_total": 99.0,
     }
-    assert ps.cgroup_dirs("0::/\n") == ["/sys/fs/cgroup"]
-    assert ps.cgroup_dirs("0::/kubepods/pod1\n") == [
-        "/sys/fs/cgroup/kubepods/pod1",
-        "/sys/fs/cgroup",
-    ]
-    v1 = "12:memory:/docker/abc\n4:cpu,cpuacct:/docker/abc\n1:name=systemd:/docker/abc\n"
-    assert ps.cgroup_dirs(v1) == [
-        "/sys/fs/cgroup/memory/docker/abc",
-        "/sys/fs/cgroup/cpu,cpuacct/docker/abc",
-        "/sys/fs/cgroup",
-    ]
 
 
 def test_a_proc_stat_line_with_a_hard_command_name() -> None:
@@ -191,6 +187,9 @@ def test_serve_engine_gets_this_files_source() -> None:
         _deployment(), stall_s=600, ready_timeout_s=1800, start_timeout_s=1080
     )
     assert scripts.script_var(rendered, "SAMPLER_B64") == scripts.sampler_b64()
+    # serve_engine passes the source as one argument (`python3 -I -c "$src"`): Linux
+    # refuses one longer than MAX_ARG_STRLEN, 32 pages of 4 KiB (include/uapi/linux/binfmts.h).
+    assert len(source.encode()) < 32 * 4096
 
 
 def _deployment() -> bootstrap.Deployment:
@@ -323,6 +322,8 @@ def test_the_sampler_writes_a_line_a_second_and_stops_with_the_engine(
     start, stop = lines[0], lines[-1]
     assert start["kind"] == "start" and start["version"] == ps.VERSION
     assert start["uid"] == os.getuid() and isinstance(start["clk_tck"], int)
+    # The search's facts (their values depend on the runner: only the keys).
+    assert set(start["cgroup_facts"]) == FACT_KEYS
     assert stop == {"kind": "stop", "t": stop["t"], "why": "the engine is gone"}
     samples = [x for x in lines if x.get("kind") == "s"]
     full = [x for x in samples if x.get("gpu") and x.get("vllm")]
@@ -506,7 +507,8 @@ def test_the_start_line_names_the_gpu_the_cpu_and_the_pod(tmp_path: Path, engine
     # This driver does not know clocks.max.sm: the one query fails, then each field alone.
     lines = _run_sampler(tmp_path, engine_http, refuse="clocks.max.sm", env=env)
     start = lines[0]
-    assert start["kind"] == "start" and start["version"] == ps.VERSION == 2
+    assert start["kind"] == "start" and start["version"] == ps.VERSION == 3
+    assert set(start["cgroup_facts"]) == FACT_KEYS
     assert start["gpu_facts"] == [
         {
             "index": i,
@@ -636,3 +638,711 @@ def test_sigusr1_pauses_all_sampling_and_sigusr2_resumes_it(
     first = next(x for x in lines[j:] if x.get("kind") == "s")
     assert first["vllm_t"] is None or first["vllm_t"] > pauses[0]["t"]
     assert lines[-1]["kind"] == "stop" and lines[-1]["why"] == "the engine is gone"
+
+
+# ---------------------------------------------------------------------------- the cgroup search
+
+PID = 4242
+FACT_KEYS = {
+    "proc_cgroup",
+    "proc_cgroup_cut",
+    "proc_cgroup_err",
+    "mountinfo_err",
+    "mounts_total",
+    "mounts_bad",
+    "mounts",
+    "sys_fs_cgroup",
+    "cgroup_ns_self",
+    "cgroup_ns_self_err",
+    "cgroup_ns_engine",
+    "cgroup_ns_engine_err",
+    "kernel",
+    "view",
+    "hierarchies",
+    "dirs",
+    "files_err",
+    "quota_levels",
+    "quota_above",
+    "quota_nearest_set",
+    "texts_cut",
+    "facts_cut",
+}
+ROOT_MOUNT = "1 0 0:31 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/l"
+CPU_STAT = "nr_periods 10\nnr_throttled 3\nthrottled_time 900\n"
+# A host root cgroup's cpu.stat: its nr_throttled never rises (the false-zero hazard).
+HOST_ROOT_STAT = "nr_periods 0\nnr_throttled 0\nthrottled_time 0\n"
+V1_TRIAL = (
+    "12:cpuset:/docker/x\n5:memory:/docker/x\n4:cpu,cpuacct:/docker/x\n1:name=systemd:/docker/x\n"
+)
+NO_DIR = "no checked directory lists the engine pid"
+
+
+def _mount(i: int, mp: str, fstype: str, super_: str, root: str = "/") -> str:
+    """One mountinfo line (id `i`, parent 1)."""
+    return f"{i} 1 0:{i} {root} {mp} rw,nosuid,relatime shared:{i} - {fstype} {fstype} {super_}"
+
+
+class Tree:
+    """A fake /proc and /sys/fs/cgroup under a test's tmp_path (LF line endings)."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def put(self, path: str, text: str) -> None:
+        p = self.root / path.lstrip("/")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode())
+
+    def cgroup(self, text: str) -> None:
+        self.put(f"/proc/{PID}/cgroup", text)
+
+    def mountinfo(self, *lines: str) -> None:
+        self.put("/proc/self/mountinfo", "\n".join((ROOT_MOUNT, *lines)) + "\n")
+
+    def cg_dir(self, d: str, files: dict[str, str], procs: str | None = f"1\n{PID}\n77\n") -> None:
+        """A cgroup directory: its files, and a cgroup.procs listing the engine (None: none)."""
+        if procs is not None:
+            self.put(f"{d}/cgroup.procs", procs)
+        for name, text in files.items():
+            self.put(f"{d}/{name}", text)
+
+    def path(self, p: str) -> str:
+        return str(self.root) + p
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Tree:
+    return Tree(tmp_path)
+
+
+def _find(
+    monkeypatch: pytest.MonkeyPatch, tree: Tree, kernel: Any = lambda: "6.8.0-fake"
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """find_cgroup on the fake tree, as uid 10003; the kernel release from `kernel`."""
+    monkeypatch.setattr(ps, "kernel_release", kernel)
+    monkeypatch.setattr(os, "getuid", lambda: 10003, raising=False)
+    cg, facts = ps.find_cgroup(PID, fs_root=str(tree.root))
+    assert set(facts) == FACT_KEYS
+    assert json.dumps(facts).isascii()
+    return cg, facts
+
+
+def _v2_ns(tree: Tree, files: dict[str, str] | None = None) -> None:
+    """cgroup v2 with a cgroup namespace: the engine at the view's root."""
+    tree.cgroup("0::/\n")
+    tree.mountinfo(_mount(30, "/sys/fs/cgroup", "cgroup2", "rw,nsdelegate"))
+    tree.cg_dir(
+        "/sys/fs/cgroup",
+        files
+        if files is not None
+        else {
+            "cpu.stat": CPU_STAT,
+            "cpu.max": "1360000 100000\n",
+            "cgroup.controllers": "cpuset cpu io memory pids\n",
+            "memory.current": "1000\n",
+            "cpu.pressure": "some avg10=0.00 avg60=0.00 avg300=0.00 total=1\n",
+        },
+    )
+
+
+def test_v2_with_a_namespace_reads_the_engines_cgroup_at_the_mount_point(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _v2_ns(tree)
+    cg, facts = _find(monkeypatch, tree)
+    assert cg["cpu.stat"] == tree.path("/sys/fs/cgroup/cpu.stat")
+    assert cg["memory"] == tree.path("/sys/fs/cgroup/memory.current")
+    assert cg["cpu.pressure"] == tree.path("/sys/fs/cgroup/cpu.pressure")
+    assert (ps.read(cg["cpu.max"]) or "").strip() == "1360000 100000"  # the start's cpu_quota
+    assert facts["dirs"] == dict.fromkeys(("cpu", "memory", "cpuset", "pressure"), "/sys/fs/cgroup")
+    assert facts["hierarchies"] == [
+        {
+            "line": "0::/",
+            "domains": ["cpu", "memory", "cpuset", "pressure"],
+            "candidates": [{"mount_id": 30, "dir": "/sys/fs/cgroup", "member": "yes"}],
+            "dir": "/sys/fs/cgroup",
+            "refused": None,
+            "controllers_file": "cpuset cpu io memory pids",
+        }
+    ]
+    assert facts["quota_levels"] == [
+        {
+            "levels_up": 0,
+            "dir": "/sys/fs/cgroup",
+            "cpu.max": "1360000 100000",
+            "cfs_quota": None,
+            "cfs_period": None,
+            "err": None,
+        }
+    ]
+    assert facts["quota_nearest_set"] == {
+        "levels_up": 0,
+        "dir": "/sys/fs/cgroup",
+        "text": "1360000 100000",
+    }
+    assert facts["quota_above"] == (
+        "/sys/fs/cgroup shows the root of this view's hierarchy"
+        " (with cgroup_ns_self naming the namespace)"
+    )
+    assert facts["files_err"]["cpuset"] == (
+        "cpuset.cpus.effective: FileNotFoundError; cpuset.effective_cpus: FileNotFoundError;"
+        " cpuset.cpus: FileNotFoundError"
+    )
+    assert "cfs_quota" not in cg and facts["files_err"]["cfs_quota"].endswith("FileNotFoundError")
+    assert facts["sys_fs_cgroup"]["mount_id"] == 30
+    assert facts["sys_fs_cgroup"]["fstype"] == "cgroup2"
+    assert facts["proc_cgroup"] == "0::/\n" and facts["proc_cgroup_err"] is None
+    assert facts["mountinfo_err"] is None and facts["mounts_bad"] == 0
+    assert [m["id"] for m in facts["mounts"]] == [1, 30] and facts["mounts_total"] == 2
+    assert facts["mounts"][1] == {
+        "id": 30,
+        "parent": 1,
+        "dev": "0:30",
+        "root": "/",
+        "mount_point": "/sys/fs/cgroup",
+        "fstype": "cgroup2",
+        "source": "cgroup2",
+        "super": "rw,nsdelegate",
+        "visible": True,
+    }
+    assert facts["view"] == "uid 10003: the engine user's view; root's view is not recorded"
+    assert facts["kernel"] == "6.8.0-fake"
+    assert facts["texts_cut"] == 0 and facts["facts_cut"] == []
+
+
+SCOPE = "/system.slice/docker-x.scope"
+
+
+def _v2_whole_tree(tree: Tree, scope_dir: bool) -> None:
+    """cgroup v2 without a namespace, the whole tree visible: the host root at the mount
+    point (its cgroup.procs even lists the engine pid, as a root's list may in a fake)."""
+    tree.cgroup(f"0::{SCOPE}\n")
+    tree.mountinfo(_mount(30, "/sys/fs/cgroup", "cgroup2", "rw"))
+    tree.cg_dir("/sys/fs/cgroup", {"cpu.stat": HOST_ROOT_STAT, "memory.current": "9\n"})
+    if scope_dir:
+        tree.cg_dir(f"/sys/fs/cgroup{SCOPE}", {"cpu.stat": CPU_STAT, "cpu.max": "max 100000\n"})
+
+
+def test_v2_without_a_namespace_reads_the_scope_never_the_host_root(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _v2_whole_tree(tree, scope_dir=True)
+    cg, facts = _find(monkeypatch, tree)
+    assert cg["cpu.stat"] == tree.path(f"/sys/fs/cgroup{SCOPE}/cpu.stat")
+    assert ps.parse_flat(ps.read(cg["cpu.stat"]) or "")["nr_throttled"] == 3
+    assert facts["dirs"]["cpu"] == f"/sys/fs/cgroup{SCOPE}"
+    assert "memory" not in cg  # the scope has none; the host root's is never taken
+    assert [x["dir"] for x in facts["quota_levels"]] == [
+        f"/sys/fs/cgroup{SCOPE}",
+        "/sys/fs/cgroup/system.slice",
+        "/sys/fs/cgroup",
+    ]
+
+
+def test_v2_false_zero_the_scope_missing_from_the_view_is_not_read(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """THE FALSE-ZERO TEST (v2): the engine's directory is absent from the view, and the
+    host root's cpu.stat (nr_throttled 0, never rising) sits at the mount point: nothing
+    is read, so the s lines carry cg_cpu null (not read), never a zero rise."""
+    _v2_whole_tree(tree, scope_dir=False)
+    cg, facts = _find(monkeypatch, tree)
+    assert cg == {}
+    assert facts["dirs"] == dict.fromkeys(("cpu", "memory", "cpuset", "pressure"))
+    [h] = facts["hierarchies"]
+    assert h["candidates"] == [
+        {"mount_id": 30, "dir": f"/sys/fs/cgroup{SCOPE}", "member": "FileNotFoundError"}
+    ]
+    assert h["dir"] is None and h["refused"] == NO_DIR
+    assert facts["files_err"]["cpu.stat"] == f"no checked directory for cpu: {NO_DIR}"
+    assert facts["quota_levels"] == [] and facts["quota_nearest_set"] is None
+    assert facts["quota_above"] is None
+
+
+def test_v2_without_a_namespace_a_bind_mounted_subtree_is_the_mount_point(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree.cgroup(f"0::{SCOPE}\n")
+    tree.mountinfo(_mount(30, "/sys/fs/cgroup", "cgroup2", "rw", root=SCOPE))
+    tree.cg_dir("/sys/fs/cgroup", {"cpu.stat": CPU_STAT})
+    cg, facts = _find(monkeypatch, tree)
+    assert cg["cpu.stat"] == tree.path("/sys/fs/cgroup/cpu.stat")
+    assert facts["quota_above"] == (
+        f"the mount's root is cgroup {SCOPE}: nothing above /sys/fs/cgroup is visible"
+    )
+
+
+def _v1_trial(tree: Tree, hybrid: bool) -> None:
+    """The trial pod's likely layout: cgroup v1 (Docker) without a cgroup namespace, a tmpfs
+    at /sys/fs/cgroup, each hierarchy mounted with root /docker/x."""
+    tree.cgroup(V1_TRIAL + ("0::/\n" if hybrid else ""))
+    tree.mountinfo(
+        _mount(20, "/sys/fs/cgroup", "tmpfs", "rw,mode=755"),
+        _mount(21, "/sys/fs/cgroup/systemd", "cgroup", "rw,xattr,name=systemd", "/docker/x"),
+        _mount(22, "/sys/fs/cgroup/cpu,cpuacct", "cgroup", "rw,cpu,cpuacct", "/docker/x"),
+        _mount(23, "/sys/fs/cgroup/memory", "cgroup", "rw,memory", "/docker/x"),
+        _mount(24, "/sys/fs/cgroup/cpuset", "cgroup", "rw,cpuset", "/docker/x"),
+    )
+    tree.cg_dir(
+        "/sys/fs/cgroup/cpu,cpuacct",
+        {
+            "cpu.stat": CPU_STAT,
+            "cpu.cfs_quota_us": "1600000\n",
+            "cpu.cfs_period_us": "100000\n",
+        },
+    )
+    tree.cg_dir(
+        "/sys/fs/cgroup/memory",
+        {"memory.usage_in_bytes": "5\n", "memory.limit_in_bytes": "9\n", "memory.failcnt": "0\n"},
+    )
+    tree.cg_dir(
+        "/sys/fs/cgroup/cpuset", {"cpuset.effective_cpus": "0-15\n", "cpuset.cpus": "0-15\n"}
+    )
+    tree.cg_dir("/sys/fs/cgroup/systemd", {})
+
+
+@pytest.mark.parametrize("hybrid", [False, True], ids=["v1", "v1-and-0::/"])
+def test_v1_without_a_namespace_the_trial_pods_likely_layout(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, hybrid: bool
+) -> None:
+    _v1_trial(tree, hybrid)
+    cg, facts = _find(monkeypatch, tree)
+    cpu = "/sys/fs/cgroup/cpu,cpuacct"
+    assert cg["cpu.stat"] == tree.path(f"{cpu}/cpu.stat")
+    assert (ps.read(cg["cfs_quota"]) or "").strip() == "1600000"
+    assert cg["memory"] == tree.path("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+    assert cg["memory_max"] == tree.path("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+    assert cg["cpuset"] == tree.path("/sys/fs/cgroup/cpuset/cpuset.effective_cpus")
+    assert facts["dirs"] == {
+        "cpu": cpu,
+        "memory": "/sys/fs/cgroup/memory",
+        "cpuset": "/sys/fs/cgroup/cpuset",
+        "pressure": cpu,
+    }
+    lines = [h["line"] for h in facts["hierarchies"]]
+    assert lines == ["12:cpuset:/docker/x", "5:memory:/docker/x", "4:cpu,cpuacct:/docker/x"] + (
+        ["0::/"] if hybrid else []
+    )
+    if hybrid:
+        assert facts["hierarchies"][-1]["refused"] == "no visible cgroup2 mount"
+    assert facts["quota_levels"] == [
+        {
+            "levels_up": 0,
+            "dir": cpu,
+            "cpu.max": None,
+            "cfs_quota": "1600000",
+            "cfs_period": "100000",
+            "err": None,
+        }
+    ]
+    assert facts["quota_above"] == (
+        f"the mount's root is cgroup /docker/x: nothing above {cpu} is visible"
+    )
+    assert facts["quota_nearest_set"] == {
+        "levels_up": 0,
+        "dir": cpu,
+        "text": "cfs_quota_us 1600000, cfs_period_us 100000",
+    }
+    assert facts["sys_fs_cgroup"] == {
+        "mount_id": 20,
+        "fstype": "tmpfs",
+        "entries": ["cpu,cpuacct", "cpuset", "memory", "systemd"],
+        "entries_total": 4,
+        "entries_err": None,
+    }
+    assert [m["id"] for m in facts["mounts"]] == [1, 20, 21, 22, 23, 24]
+    # The old search's candidates are not there and not needed.
+    assert not (tree.root / "sys/fs/cgroup/cpu,cpuacct/docker/x").exists()
+
+
+@pytest.mark.parametrize("sub_dir", [True, False], ids=["sub-dir", "sub-dir-absent"])
+def test_v1_whole_tree_visible_reads_the_docker_dir_never_the_host_root(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, sub_dir: bool
+) -> None:
+    """v1 with the whole tree visible (mount root /): the engine's sub-directory is
+    chosen; without it nothing is read (THE SECOND FALSE-ZERO TEST: the host root's
+    cpu.stat at the mount point, nr_throttled 0, is never used)."""
+    mp = "/sys/fs/cgroup/cpu,cpuacct"
+    tree.cgroup("4:cpu,cpuacct:/docker/x\n")
+    tree.mountinfo(_mount(22, mp, "cgroup", "rw,cpu,cpuacct"))
+    tree.cg_dir(mp, {"cpu.stat": HOST_ROOT_STAT, "cpu.cfs_quota_us": "-1\n"})
+    tree.cg_dir(f"{mp}/docker", {"cpu.cfs_quota_us": "-1\n"}, procs=None)
+    if sub_dir:
+        tree.cg_dir(f"{mp}/docker/x", {"cpu.stat": CPU_STAT, "cpu.cfs_quota_us": "-1\n"})
+    cg, facts = _find(monkeypatch, tree)
+    [h] = facts["hierarchies"]
+    if sub_dir:
+        assert cg["cpu.stat"] == tree.path(f"{mp}/docker/x/cpu.stat")
+        assert [x["dir"] for x in facts["quota_levels"]] == [f"{mp}/docker/x", f"{mp}/docker", mp]
+        assert [x["cfs_quota"] for x in facts["quota_levels"]] == ["-1", "-1", "-1"]
+        assert facts["quota_nearest_set"] is None
+        assert facts["quota_above"].startswith(f"{mp} shows the root of this view's hierarchy")
+    else:
+        assert cg == {}
+        assert h["candidates"] == [
+            {"mount_id": 22, "dir": f"{mp}/docker/x", "member": "FileNotFoundError"}
+        ]
+        assert facts["dirs"]["cpu"] is None and facts["quota_levels"] == []
+
+
+def test_v1_with_a_namespace_reads_the_mount_point(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mp = "/sys/fs/cgroup/cpu,cpuacct"
+    tree.cgroup("4:cpu,cpuacct:/\n")
+    tree.mountinfo(_mount(22, mp, "cgroup", "rw,cpu,cpuacct"))
+    tree.cg_dir(mp, {"cpu.stat": CPU_STAT})
+    cg, facts = _find(monkeypatch, tree)
+    assert cg["cpu.stat"] == tree.path(f"{mp}/cpu.stat") and facts["dirs"]["cpu"] == mp
+
+
+@pytest.mark.parametrize("v1_member", [True, False], ids=["v1-cpu-checked", "v1-cpu-refused"])
+def test_hybrid_takes_cpu_from_v1_never_from_the_unified_dir(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, v1_member: bool
+) -> None:
+    """On a hybrid host the cpu controller sits on v1: cpu.stat comes from that hierarchy
+    only (the unified cpu.stat has no nr_throttled), even when v1's is refused: then no
+    counter rather than a wrong one. Pressure comes from the unified directory."""
+    v1, uni = "/sys/fs/cgroup/cpu,cpuacct", "/sys/fs/cgroup/unified"
+    tree.cgroup("4:cpu,cpuacct:/docker/x\n0::/docker/x\n")
+    tree.mountinfo(
+        _mount(20, "/sys/fs/cgroup", "tmpfs", "rw,mode=755"),
+        _mount(22, v1, "cgroup", "rw,cpu,cpuacct", "/docker/x"),
+        _mount(25, uni, "cgroup2", "rw,nsdelegate", "/docker/x"),
+    )
+    tree.cg_dir(v1, {"cpu.stat": CPU_STAT}, procs=f"{PID}\n" if v1_member else "1\n")
+    tree.cg_dir(
+        uni,
+        {
+            "cpu.stat": "usage_usec 5\nuser_usec 3\nsystem_usec 2\n",
+            "cpu.pressure": "some avg10=0.00 avg60=0.00 avg300=0.00 total=1\n",
+        },
+    )
+    cg, facts = _find(monkeypatch, tree)
+    assert cg["cpu.pressure"] == tree.path(f"{uni}/cpu.pressure")
+    assert facts["dirs"]["pressure"] == uni
+    if v1_member:
+        assert cg["cpu.stat"] == tree.path(f"{v1}/cpu.stat")
+    else:
+        assert "cpu.stat" not in cg and facts["dirs"]["cpu"] is None
+        assert facts["files_err"]["cpu.stat"] == f"no checked directory for cpu: {NO_DIR}"
+        assert facts["hierarchies"][0]["candidates"][0]["member"] == "no"
+
+
+def test_separate_cpu_and_cpuacct_hierarchies_read_cpu_stat_from_cpu(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree.cgroup("3:cpuacct:/\n4:cpu:/\n")
+    tree.mountinfo(
+        _mount(26, "/sys/fs/cgroup/cpuacct", "cgroup", "rw,cpuacct"),
+        _mount(27, "/sys/fs/cgroup/cpu", "cgroup", "rw,cpu"),
+    )
+    tree.cg_dir("/sys/fs/cgroup/cpuacct", {"cpu.stat": HOST_ROOT_STAT})
+    tree.cg_dir("/sys/fs/cgroup/cpu", {"cpu.stat": CPU_STAT})
+    cg, facts = _find(monkeypatch, tree)
+    assert cg["cpu.stat"] == tree.path("/sys/fs/cgroup/cpu/cpu.stat")
+    assert [h["line"] for h in facts["hierarchies"]] == ["4:cpu:/"]  # cpuacct alone: no domain
+
+
+def test_membership_no_or_unreadable_is_refused_and_v1_tasks_count(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Read, and the pid is not listed (4242 is not 42420).
+    _v2_ns(tree)
+    tree.put("/sys/fs/cgroup/cgroup.procs", "1\n42420\n")
+    cg, facts = _find(monkeypatch, tree)
+    assert cg == {} and facts["hierarchies"][0]["candidates"][0]["member"] == "no"
+    assert facts["hierarchies"][0]["refused"] == NO_DIR
+    # Not readable by the engine uid (the read helper refuses that one path; never a
+    # chmod, so the test holds as root too): refused, not taken on the path rule alone.
+    tree.put("/sys/fs/cgroup/cgroup.procs", f"{PID}\n")
+    real = ps.read_bounded
+
+    def refusing(path: str, limit: int = ps.CG_READ_MAX_BYTES) -> str:
+        if path.endswith("/sys/fs/cgroup/cgroup.procs"):
+            raise PermissionError(13, "Permission denied", path)
+        return real(path, limit)
+
+    monkeypatch.setattr(ps, "read_bounded", refusing)
+    cg, facts = _find(monkeypatch, tree)
+    assert cg == {} and facts["hierarchies"][0]["candidates"][0]["member"] == "PermissionError"
+    monkeypatch.setattr(ps, "read_bounded", real)
+    # v1 with no cgroup.procs, and tasks listing the pid: accepted.
+    v1 = Tree(tmp_path / "v1")
+    v1.cgroup("4:cpu,cpuacct:/\n")
+    v1.mountinfo(_mount(22, "/sys/fs/cgroup/cpu,cpuacct", "cgroup", "rw,cpu,cpuacct"))
+    v1.cg_dir("/sys/fs/cgroup/cpu,cpuacct", {"cpu.stat": CPU_STAT, "tasks": f"{PID}\n"}, None)
+    cg, _ = _find(monkeypatch, v1)
+    assert cg["cpu.stat"] == v1.path("/sys/fs/cgroup/cpu,cpuacct/cpu.stat")
+
+
+def test_a_read_past_its_bound_is_named(tmp_path: Path) -> None:
+    (tmp_path / "f").write_bytes(b"12345")
+    assert ps.read_bounded(str(tmp_path / "f"), limit=5) == "12345"
+    with pytest.raises(ps.ReadCut) as e:
+        ps.read_bounded(str(tmp_path / "f"), limit=4)
+    assert ps.err_name(e.value) == "cut at the read bound"
+
+
+@pytest.mark.parametrize(
+    ("proc_cgroup", "mounts", "refused"),
+    [
+        (  # the mount's root is not a component-wise prefix of the path
+            "4:cpu,cpuacct:/docker/xy\n",
+            [_mount(22, "/sys/fs/cgroup", "cgroup", "rw,cpu,cpuacct", "/docker/x")],
+            "the engine's path is not under any visible mount's root",
+        ),
+        (  # outside the reader's cgroup namespace root
+            "0::/../../system.slice/x.scope\n",
+            [_mount(30, "/sys/fs/cgroup", "cgroup2", "rw")],
+            "the engine's path is outside this reader's cgroup namespace root",
+        ),
+        (  # `..` in the mount's root
+            "0::/\n",
+            [_mount(30, "/sys/fs/cgroup", "cgroup2", "rw", "/../..")],
+            "the engine's path is not under any visible mount's root",
+        ),
+        ("0::/\n", [], "no visible cgroup2 mount"),
+        (  # shadowed: the same mount point mounted again later
+            "0::/\n",
+            [
+                _mount(30, "/sys/fs/cgroup", "cgroup2", "rw"),
+                _mount(31, "/sys/fs/cgroup", "tmpfs", "rw"),
+            ],
+            "no visible cgroup2 mount",
+        ),
+        (  # shadowed: a later mount on an ancestor
+            "4:cpu,cpuacct:/\n",
+            [
+                _mount(22, "/sys/fs/cgroup", "cgroup", "rw,cpu,cpuacct"),
+                _mount(31, "/sys/fs", "tmpfs", "rw"),
+            ],
+            "no visible cgroup cpu,cpuacct mount",
+        ),
+    ],
+    ids=["not-a-prefix", "dotdot-in-path", "dotdot-in-root", "no-mount", "same-point", "ancestor"],
+)
+def test_refused_mappings_read_nothing(
+    tree: Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    proc_cgroup: str,
+    mounts: list[str],
+    refused: str,
+) -> None:
+    tree.cgroup(proc_cgroup)
+    tree.mountinfo(*mounts)
+    # Files at every place a fallback could read, the engine pid listed.
+    tree.cg_dir("/sys/fs/cgroup", {"cpu.stat": HOST_ROOT_STAT})
+    tree.cg_dir("/sys/fs/cgroup/docker/x", {"cpu.stat": HOST_ROOT_STAT})
+    cg, facts = _find(monkeypatch, tree)
+    assert cg == {}
+    [h] = facts["hierarchies"]
+    assert h["refused"] == refused and h["candidates"] == [] and h["dir"] is None
+    if len(mounts) == 2:
+        assert [m["visible"] for m in facts["mounts"][1:]] == [False, True]
+
+
+def test_a_path_with_a_colon_maps_whole() -> None:
+    mounts, bad = ps.parse_mountinfo(
+        _mount(30, "/sys/fs/cgroup", "cgroup2", "rw") + "\nnot a line\n"
+    )
+    assert bad == 1
+    [h] = ps.cgroup_map("0::/a:b\n", mounts)
+    assert [d for _, d in h["cands"]] == ["/sys/fs/cgroup/a:b"] and h["refused"] is None
+
+
+def test_an_octal_escaped_mount_point(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree.cgroup("4:cpu,cpuacct:/\n")
+    tree.mountinfo(_mount(22, "/sys/fs/cgroup/my\\040cg", "cgroup", "rw,cpu,cpuacct"))
+    tree.cg_dir("/sys/fs/cgroup/my cg", {"cpu.stat": CPU_STAT})
+    cg, facts = _find(monkeypatch, tree)
+    assert cg["cpu.stat"] == tree.path("/sys/fs/cgroup/my cg/cpu.stat")
+    assert facts["mounts"][1]["mount_point"] == "/sys/fs/cgroup/my cg"
+
+
+def test_unreadable_proc_cgroup_or_mountinfo_reads_nothing(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _v2_ns(tree)
+    (tree.root / "proc" / str(PID) / "cgroup").unlink()
+    cg, facts = _find(monkeypatch, tree)
+    assert cg == {} and facts["hierarchies"] == []
+    assert facts["proc_cgroup"] is None and facts["proc_cgroup_err"] == "FileNotFoundError"
+    why = f"/proc/{PID}/cgroup not read: FileNotFoundError"
+    assert facts["files_err"]["cpu.stat"] == f"no checked directory for cpu: {why}"
+    _v2_ns(tree)
+    (tree.root / "proc" / "self" / "mountinfo").unlink()
+    cg, facts = _find(monkeypatch, tree)
+    assert cg == {} and facts["mountinfo_err"] == "FileNotFoundError"
+    assert facts["mounts"] == [] and facts["mounts_total"] == 0
+    why = "/proc/self/mountinfo not read: FileNotFoundError"
+    assert facts["files_err"]["cpu.stat"] == f"no checked directory for cpu: {why}"
+
+
+@pytest.mark.parametrize("fstype", ["tmpfs", "fuse.lxcfs"])
+def test_no_cgroup_mount_reads_nothing_and_records_what_is_there(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, fstype: str
+) -> None:
+    """No fallback: with no cgroup mount visible, the engine-listing cpu.stat at
+    /sys/fs/cgroup is never read; the mount that is there is on record."""
+    tree.cgroup("4:cpu,cpuacct:/\n0::/\n")
+    tree.mountinfo(_mount(20, "/sys/fs/cgroup", fstype, "rw"))
+    tree.cg_dir("/sys/fs/cgroup", {"cpu.stat": HOST_ROOT_STAT})
+    cg, facts = _find(monkeypatch, tree)
+    assert cg == {}
+    assert [h["refused"] for h in facts["hierarchies"]] == [
+        "no visible cgroup cpu,cpuacct mount",
+        "no visible cgroup2 mount",
+    ]
+    assert facts["mounts"][1]["fstype"] == fstype
+    assert facts["sys_fs_cgroup"]["fstype"] == fstype and facts["sys_fs_cgroup"]["mount_id"] == 20
+    assert facts["sys_fs_cgroup"]["entries"] == ["cgroup.procs", "cpu.stat"]
+
+
+def test_the_quota_walk_names_the_nearest_quota_and_stays_in_the_mount(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The engine in /child; the quota one level up (the view's root).
+    tree.cgroup("0::/child\n")
+    tree.mountinfo(_mount(30, "/sys/fs/cgroup", "cgroup2", "rw"))
+    tree.cg_dir("/sys/fs/cgroup", {"cpu.max": "1360000 100000\n"}, procs=None)
+    tree.cg_dir("/sys/fs/cgroup/child", {"cpu.stat": CPU_STAT, "cpu.max": "max 100000\n"})
+    _, facts = _find(monkeypatch, tree)
+    assert [(x["dir"], x["cpu.max"]) for x in facts["quota_levels"]] == [
+        ("/sys/fs/cgroup/child", "max 100000"),
+        ("/sys/fs/cgroup", "1360000 100000"),
+    ]
+    assert facts["quota_nearest_set"] == {
+        "levels_up": 1,
+        "dir": "/sys/fs/cgroup",
+        "text": "1360000 100000",
+    }
+    # No level has one.
+    tree.put("/sys/fs/cgroup/cpu.max", "max 100000\n")
+    _, facts = _find(monkeypatch, tree)
+    assert facts["quota_nearest_set"] is None
+    # Never above the mount point: a cpu.max above it is not read.
+    t2 = Tree(tmp_path / "t2")
+    t2.cgroup("0::/\n")
+    t2.mountinfo(_mount(25, "/sys/fs/cgroup/unified", "cgroup2", "rw"))
+    t2.cg_dir("/sys/fs/cgroup/unified", {"cpu.stat": CPU_STAT})
+    t2.put("/sys/fs/cgroup/cpu.max", "5 100000\n")
+    _, facts = _find(monkeypatch, t2)
+    assert facts["quota_levels"] == [
+        {
+            "levels_up": 0,
+            "dir": "/sys/fs/cgroup/unified",
+            "cpu.max": None,
+            "cfs_quota": None,
+            "cfs_period": None,
+            "err": "cpu.max: FileNotFoundError",
+        }
+    ]
+    assert facts["quota_nearest_set"] is None
+    # At most CG_QUOTA_LEVELS_MAX levels.
+    t3 = Tree(tmp_path / "t3")
+    deep = "/a/b/c/d/e/f/g/h/i"
+    t3.cgroup(f"0::{deep}\n")
+    t3.mountinfo(_mount(30, "/sys/fs/cgroup", "cgroup2", "rw"))
+    t3.cg_dir(f"/sys/fs/cgroup{deep}", {"cpu.stat": CPU_STAT})
+    t3.put("/sys/fs/cgroup/cpu.max", "7 100000\n")
+    _, facts = _find(monkeypatch, t3)
+    assert len(facts["quota_levels"]) == ps.CG_QUOTA_LEVELS_MAX == 8
+    assert facts["quota_levels"][-1]["dir"] == "/sys/fs/cgroup/a/b"
+    assert facts["quota_nearest_set"] is None
+
+
+def test_namespace_and_kernel_facts_come_from_the_helpers(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _v2_ns(tree)
+
+    def links(path: str) -> str:
+        if path.endswith("/proc/self/ns/cgroup"):
+            return "cgroup:[4026531835]"
+        raise PermissionError(13, "Permission denied", path)
+
+    def no_kernel() -> str:
+        raise OSError("no uname")
+
+    monkeypatch.setattr(ps, "readlink", links)
+    _, facts = _find(monkeypatch, tree, kernel=no_kernel)
+    assert facts["cgroup_ns_self"] == "cgroup:[4026531835]" and facts["cgroup_ns_self_err"] is None
+    assert facts["cgroup_ns_engine"] is None
+    assert facts["cgroup_ns_engine_err"] == "PermissionError"
+    assert facts["kernel"] is None
+
+
+def test_the_facts_are_bounded(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
+    # /proc/<pid>/cgroup over PROC_CGROUP_MAX_CHARS; more mounts than CG_MOUNTS_MAX; a
+    # string over CG_TEXT_MAX.
+    tree.cgroup("0::/" + "a" * 5000 + "\n")
+    many = [_mount(100 + i, f"/sys/fs/cgroup/m{i}", "cgroup2", "rw") for i in range(60)]
+    tree.mountinfo(*many, _mount(99, "/sys/fs/cgroup/long", "cgroup2", "rw," + "o" * 300))
+    _, facts = _find(monkeypatch, tree)
+    assert len(facts["proc_cgroup"]) == ps.PROC_CGROUP_MAX_CHARS and facts["proc_cgroup_cut"]
+    assert facts["mounts_total"] == 62 and len(facts["mounts"]) == ps.CG_MOUNTS_MAX
+    assert facts["texts_cut"] >= 1
+    # Non-ASCII text escaped to 6 bytes a character: the byte bound, not the cut, holds.
+    odd = "�" * 300
+    tree.mountinfo(
+        *[
+            _mount(100 + i, f"/sys/fs/cgroup/{i}{odd}", "cgroup2", f"rw,{odd}", odd)
+            for i in range(48)
+        ]
+    )
+    _, facts = _find(monkeypatch, tree)
+    size = len(json.dumps(facts, separators=(",", ":"), default=str))
+    assert size <= ps.CG_FACTS_MAX_BYTES
+    assert facts["facts_cut"] and facts["facts_cut"][0].startswith("mounts: ")
+    assert all(len(m["root"]) == ps.CG_TEXT_MAX for m in facts["mounts"][1:])
+
+
+def test_the_byte_bound_drops_in_its_order() -> None:
+    big = "�" * ps.CG_TEXT_MAX  # 1,536 bytes once escaped
+    facts: dict[str, Any] = {
+        "proc_cgroup": big * 16,
+        "proc_cgroup_cut": False,
+        "mounts": [{"source": big} for _ in range(ps.CG_MOUNTS_MAX)],
+        "sys_fs_cgroup": {"entries": [big] * ps.CG_LIST_MAX},
+        "hierarchies": [
+            {
+                "line": big,
+                "candidates": [{"dir": big} for _ in range(ps.CG_CANDIDATES_MAX)],
+                "dir": big,
+                "refused": big,
+                "controllers_file": big,
+            }
+            for _ in range(ps.CG_HIERARCHIES_MAX)
+        ],
+        "dirs": dict.fromkeys(("cpu", "memory", "cpuset", "pressure"), big),
+        "files_err": dict.fromkeys(ps.CG_FILES, big),
+        "quota_levels": [{"dir": big, "cpu.max": big} for _ in range(ps.CG_QUOTA_LEVELS_MAX)],
+        "facts_cut": [],
+    }
+    ps.bound_facts(facts)
+    assert len(json.dumps(facts, separators=(",", ":"))) <= ps.CG_FACTS_MAX_BYTES
+    assert [x.split(":")[0] for x in facts["facts_cut"]] == [
+        "mounts",
+        "sys_fs_cgroup.entries",
+        "hierarchies' candidates",
+        "quota_levels above level 0",
+        "proc_cgroup",
+        "hierarchies",
+    ]
+    assert facts["mounts"] == [] and len(facts["quota_levels"]) == 1
+    assert facts["proc_cgroup_cut"] and facts["dirs"]["cpu"] == big
+
+
+@pytest.mark.skipif(not LINUX, reason="Linux: start_line calls os.nice and os.sysconf")
+def test_the_start_line_carries_the_facts_as_ascii_json_version_3(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _v2_ns(tree)
+    cg, facts = _find(monkeypatch, tree)
+    line = ps.start_line(PID, 8000, cg, 1000, None, environ={}, facts=facts)
+    text = json.dumps(line, separators=(",", ":"), default=str)
+    assert text.isascii() and text.startswith('{"kind":"start"')
+    assert line["version"] == ps.VERSION == 3
+    assert line["cgroup_facts"] == facts
+    assert line["cpu_quota"] == {"cpu.max": "1360000 100000"}
