@@ -2270,24 +2270,19 @@ def bare_check_window(
     proposed in the package, NOT approved): from B's warm-up's end to its drain's end
     (t0 + warm-up, t0 + duration + the drain timeout), since B's measured requests keep
     streaming into the drain and are aborted at its end; with no start time from B (no
-    result, or none in it), B's real start is not known, so the union of the build's and
-    the package's spans: from the earlier of the driver's own planned start (`pod_start`,
-    on the pod's clock; warm-up included) and `BARE_NO_T0_BEFORE_S` before the planned
-    start + the warm-up, to the latest of the planned drain's end,
-    `BARE_NO_T0_AFTER_S` after the planned start + the duration, and the end of the
-    driver's call (`call_end_box` on the box's clock, moved to the pod's by `theta`), so
-    the signs are read whether or not B printed anything. Returns (start, end, "t0" or
+    result, or none in it), B's real start is not known, so the package's span (its item
+    28, "Signs in every B repetition"): from the driver's own planned start (`pod_start`,
+    on the pod's clock; warm-up included) to the later of the planned drain's end and the
+    end of the driver's call (`call_end_box` on the box's clock, moved to the pod's by
+    `theta`). That span holds all of B's load: B waits for its planned start, and its
+    client stops when the call ends (its stdin closes); the driver waits for the read
+    before it starts anything else, so nothing runs after it either. No number. The signs
+    are read whether or not B printed anything. Returns (start, end, "t0" or
     "planned")."""
     if isinstance(t0_unix, int | float) and not isinstance(t0_unix, bool):
         t0 = float(t0_unix)
         return t0 + rp.warmup_s, t0 + rp.duration_s + rp.drain_timeout_s, "t0"
-    start = min(pod_start, pod_start + rp.warmup_s - judge.BARE_NO_T0_BEFORE_S)
-    end = max(
-        pod_start + rp.planned_s,
-        pod_start + rp.duration_s + judge.BARE_NO_T0_AFTER_S,
-        call_end_box + theta,
-    )
-    return start, end, "planned"
+    return pod_start, max(pod_start + rp.planned_s, call_end_box + theta), "planned"
 
 
 def bare_read_at(

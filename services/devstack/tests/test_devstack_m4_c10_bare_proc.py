@@ -39,9 +39,20 @@ WAIT_S = 60.0  # generous: a loaded runner; nothing here is timed against it
 
 class Proc:
     """A process with its stdout read by line in a thread (stderr read too, so neither
-    pipe fills), stdin kept open until `close_stdin`."""
+    pipe fills), stdin kept open until `close_stdin`. The first write to stdin may meet a
+    process that has already exited without reading it all (more than a pipe's 64 KiB
+    buffer, and the reader gone): the error is recorded in `write_error` (its class
+    name; None when the write went through), as `m4_pod_checks.held_session` records its
+    own. Only a test that passes `allow_write_error` allows one (and then checks it);
+    elsewhere it is raised, as before."""
 
-    def __init__(self, argv: list[str], stdin: bytes = b"", env: dict[str, str] | None = None):
+    def __init__(
+        self,
+        argv: list[str],
+        stdin: bytes = b"",
+        env: dict[str, str] | None = None,
+        allow_write_error: bool = False,
+    ):
         self.p = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
         )
@@ -55,9 +66,16 @@ class Proc:
         for t in self.readers:
             t.start()
         assert self.p.stdin is not None
+        self.allow_write_error = allow_write_error
+        self.write_error: str | None = None
         if stdin:
-            self.p.stdin.write(stdin)
-            self.p.stdin.flush()
+            try:
+                self.p.stdin.write(stdin)
+                self.p.stdin.flush()
+            except (BrokenPipeError, ConnectionResetError) as e:
+                if not allow_write_error:
+                    raise
+                self.write_error = type(e).__name__
 
     def _out(self) -> None:
         assert self.p.stdout is not None
@@ -92,7 +110,12 @@ class Proc:
     def close_stdin(self) -> None:
         assert self.p.stdin is not None
         if not self.p.stdin.closed:
-            self.p.stdin.close()
+            try:
+                self.p.stdin.close()  # flushes what a broken write left in the buffer
+            except (BrokenPipeError, ConnectionResetError) as e:
+                if not self.allow_write_error:
+                    raise
+                self.write_error = self.write_error or type(e).__name__
 
     def finish(self, timeout: float = WAIT_S) -> int:
         self.close_stdin()
@@ -305,15 +328,22 @@ def test_the_launch_lines_under_bash() -> None:
 
 @pytest.mark.skipif(BASH is None, reason="needs bash (POSIX)")
 def test_bash_never_reads_the_frame_as_commands() -> None:
-    """No python3 to be found: one refusal line and exit 3; bash stops before the frame."""
+    """No python3 to be found: one refusal line and exit 3; bash stops before the frame.
+    The launch lines and the frame are more than a pipe's 64 KiB buffer, so bash, having
+    refused and exited without reading the rest, may leave the test's write with a broken
+    pipe: that, and only that, is allowed (the product's `held_session` records the same
+    as `write_error`)."""
     rid = new_id()
     assert BASH is not None
     script = bare.ssh_script("c10-bare-preflight", rid).encode()
+    stdin = script + frame({})
+    assert len(stdin) > 65536  # the case a refusal before the frame's end meets on Linux
     env = {"PATH": "/nonexistent-loom-test"}
-    with started([BASH, "-s"], script + frame({}), env=env) as proc:
+    with started([BASH, "-s"], stdin, env=env, allow_write_error=True) as proc:
         assert proc.finish() == 3
     assert proc.text() == f"{bare.REFUSED} no python3 on the pod\n"
     assert bare.FRAME_IN.encode() not in proc.err and b"__future__" not in proc.err
+    assert proc.write_error in (None, "BrokenPipeError"), proc.write_error
 
 
 def _uv_python(tag: str) -> list[str]:

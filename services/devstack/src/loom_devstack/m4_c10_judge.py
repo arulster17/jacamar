@@ -171,8 +171,20 @@ GEN_CPU_RUN = 3
 # The free CI agreement test (services/devstack/tests/test_devstack_m4_c10_bare_agree.py):
 # the bench's client as the direct path runs it (`m4_c10_direct`) and `m4_c10_bare`, fed
 # the same scripted stream, report TTFT p95 within this many ms (the note's proposal,
-# direct-path appendix.md:86; not measured).
+# direct-path appendix.md:86; not measured). Two forms: on a virtual clock (every stamp
+# exactly the scripted time, so only the clients' code can differ), and, the first page's
+# form (review of 2026-12-12, code-fix-r2: the virtual clock cannot see a real I/O-cost
+# gap between the clients), on real loopback sockets against the stub engine with known
+# first-token delays. On real sockets one repetition's p95 is set by two requests, so one
+# scheduler preemption on a loaded runner (several ms) moves it; the test therefore runs
+# BARE_CLIENT_AGREE_ROUNDS rounds, the two clients one after the other in each (the order
+# alternating), and the median over the rounds of (B's TTFT p95 - the bench client's)
+# must be within BARE_CLIENT_AGREE_MS either way. A gap in the clients' own I/O cost moves
+# every round, so it moves the median as much; noise must hit more than half the rounds
+# the same way to move it. 15: the builder's choice (odd, so the median is one round's;
+# no stored data; NOT a measured noise level), proposed, NOT approved.
 BARE_CLIENT_AGREE_MS = 0.5
+BARE_CLIENT_AGREE_ROUNDS = 15
 #
 # The allowances of rules (a) and (c) against B (the package's §2, A1-A3), read by
 # `judge_attempt` (proposed, not approved; the spec's text waits for the yes).
@@ -282,24 +294,20 @@ BARE_WINDOW_READ_AFTER_S = BARE_SAMPLER_MAX_GAP_S
 BARE_ROW_ROUNDING_MS = 0.001
 # With B printing no start time (no result, or a result without `t0_unix`), B's real
 # start is not known, so the window read for B's signs (and its other class (2) and (3)
-# checks) is the union of the two spans the build and the package named
-# (`m4_items_load.bare_check_window`; review of 2026-12-12, code-fix-r1): from the earlier
-# of the driver's own planned start (on the pod's clock: the box's plus the measured
-# offset's middle, or the box's when the offset was not measured; warm-up included) and
-# BARE_NO_T0_BEFORE_S before the planned start + the warm-up, to the latest of the planned
-# drain's end, BARE_NO_T0_AFTER_S after the planned start + the duration, and the end of
-# the driver's call. Proposed in the package, NOT approved (P3 (i)). The two numbers are
-# copied from the window read's margins (`m4_pod_checks.BARE_WINDOW_BEFORE_S`,
-# `BARE_WINDOW_AFTER_S`, a test pins them equal; the builder's judgement, no stored data):
-# signs are counted only inside the window passed to the read ((w0, w1],
-# `loom_poolmgr.podlogs.compiles_after`), so the read's own margins never widened it.
-# The 120 s end makes the read wait up to 60 s (8B) or 30 s (70B) longer than the planned
-# drain's end, in this case only. The pod's clock against the box's not measured: that
-# window may be off by the unmeasured offset, which nothing bounds (not known); the
-# attempt then has B's class (1) reason for the unmeasured offset as well, and a sign
-# still read in the window is a product event.
-BARE_NO_T0_BEFORE_S = 10.0
-BARE_NO_T0_AFTER_S = 120.0
+# checks) is the package's span (its item 28, "Signs in every B repetition"; proposed,
+# NOT approved, P3 (i)): from the driver's own planned start (on the pod's clock: the
+# box's plus the measured offset's middle, or the box's when the offset was not measured;
+# warm-up included) to the later of the planned drain's end and the end of the driver's
+# call (`m4_items_load.bare_check_window`). No number. That span holds all of B's load: B
+# waits for its planned start and its client stops when the call ends (its stdin
+# closes); the driver waits for the read before it starts anything else. Review of
+# 2026-12-12 (code-fix-r2): d44e523's wider union (10 s before the planned start + the
+# warm-up, 120 s after the planned start + the duration, both copied from the window
+# read's margins) is gone: it differed from the package's text, and its extra span held
+# no load (the driver only waits for the read there). The pod's clock against the box's
+# not measured: that window may be off by the unmeasured offset, which nothing bounds
+# (not known); the attempt then has B's class (1) reason for the unmeasured offset as
+# well, and a sign still read in the window is a product event.
 # The read's wait is bounded by the driver's own plan, never by B's printed start alone
 # (review of 2026-12-12, code-fix-r1: a pod clock stepped forward would otherwise make the
 # driver sleep that far): with B's t0, the read is made at the latest when the pod's clock
@@ -340,9 +348,10 @@ RULES = {
     f" {BARE_LOOP_LAG_ASYM_MS:g} ms; its program not started or not finished, its session"
     " lost, its output cut, a figure missing; its start more than"
     f" {BARE_START_ALIGN_MAX_S:g} s from the planned start its vLLM TTFT window is anchored"
-    " to, or the pod's clock not measured), or its preflight failed for such a cause ="
-    " invalid input, unless a miss stands; (2) slower or different for another reason (the"
-    " engine cgroup's cpu.stat nr_throttled, as the pod sampler reads it, rose in its"
+    " to, or the pod's clock not measured), or its preflight failed for such a cause (the"
+    " attempt that follows it only) = invalid input, unless a miss stands; (2) slower or"
+    " different for another reason (the engine cgroup's cpu.stat nr_throttled, as the pod"
+    " sampler reads it, rose in its"
     f" window; its cached share below the paired direct one's by more than"
     f" {BARE_CACHE_FRACTION_GAP:g}; vLLM's TTFT mean in its window above the paired direct"
     f" window's by more than {BARE_VLLM_TTFT_MEAN_GAP_MS:g} ms; its longest all-stream chunk"
@@ -355,8 +364,10 @@ RULES = {
     " a miss of them stands; (3) a stall or compile sign in its window = product event,"
     " read in every B window whether or not B printed a result and judged before any"
     " invalid-input reason; its window for (2) and (3) runs from its warm-up's end to its"
-    " drain's end (its start time, or with none the driver's planned start); a miss of (a)"
-    " or (c) stands when it misses on B's figures as read and, with B incomplete, still"
+    " drain's end, from its start time; with none, from the driver's planned start (warm-up"
+    " included) to the later of the planned drain's end and the end of the driver's call;"
+    " a miss of (a) or (c) stands when it misses on B's figures as read and, with B"
+    " incomplete, still"
     " misses with each failed or missing B request counted as never answered (TTFT and"
     " TPOT with no upper bound, no tokens for tok/s; a short request counts with its"
     " measured times and tokens and stays a reason of (2)); no bare-arm reason turns a miss"

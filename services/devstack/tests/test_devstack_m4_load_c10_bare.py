@@ -276,13 +276,11 @@ def test_a_sign_in_a_lost_b_repetitions_window_is_a_miss_not_a_re_run(
     data = _rep_calls(box)[1]["data"]
     planned = data["start_at_unix"]
     w0, w1 = box.bare_windows[1]["window"]
-    # The union of the planned start (warm-up included) and 10 s before the planned start
-    # + the warm-up (the kit's warm-up is 2 s), to the latest of the planned drain's end,
-    # the planned start + the duration + 120 s, and the call's end.
-    assert w0 == pytest.approx(min(planned, planned + data["warmup_s"] - 10.0), abs=1e-6)
-    assert w0 == pytest.approx(planned - 8.0, abs=1e-6)
+    # The package's span: the driver's planned start (warm-up included) to the later of
+    # the planned drain's end and the call's end (`bare_check_window`, pinned exactly in
+    # test_the_no_t0_window_is_the_packages_span_and_the_read_bound_follows_the_plan).
+    assert w0 == pytest.approx(planned, abs=1e-6)  # the driver's planned start
     assert w1 >= planned + data["duration_s"] + data["drain_timeout_s"] - 1e-6
-    assert w1 >= planned + data["duration_s"] + judge.BARE_NO_T0_AFTER_S - 1e-6
     assert len(reads) == 3 and len(fake.calls) == 3  # no re-run
 
 
@@ -410,29 +408,27 @@ def test_a_stop_during_the_window_reads_wait_is_seen_within_a_slice(
     assert judge.BARE_WINDOW_WAIT_SLICE_S == 1.0
 
 
-def test_the_no_t0_window_is_the_union_and_the_read_bound_follows_the_plan() -> None:
-    """`bare_check_window` with no t0: the union of the planned start (warm-up included)
-    and 10 s before the planned start + the warm-up, to the latest of the planned drain's
-    end, the planned start + the duration + 120 s, and the call's end; with a t0, B's own
-    window. `bare_read_at`: 2 s past the window's end, capped with a t0 at the driver's plan
-    (the planned drain's end + 0.5 s, or the call's end)."""
+def test_the_no_t0_window_is_the_packages_span_and_the_read_bound_follows_the_plan() -> None:
+    """`bare_check_window` with no t0: the package's span, from the planned start (warm-up
+    included) to the later of the planned drain's end and the call's end (moved to the
+    pod's clock); no other number (d44e523's union with 10 s and 120 s margins is gone);
+    with a t0, B's own window. `bare_read_at`: 2 s past the window's end, capped with a t0
+    at the driver's plan (the planned drain's end + 0.5 s, or the call's end)."""
     rp: Any = SimpleNamespace(warmup_s=30.0, duration_s=255.0, drain_timeout_s=60.0,
                               planned_s=315.0)  # fmt: skip
-    assert judge.BARE_NO_T0_BEFORE_S == 10.0 and judge.BARE_NO_T0_AFTER_S == 120.0
-    assert (judge.BARE_NO_T0_BEFORE_S, judge.BARE_NO_T0_AFTER_S) == (
-        checks.BARE_WINDOW_BEFORE_S,
-        checks.BARE_WINDOW_AFTER_S,
-    )  # copied from the window read's margins
+    assert not hasattr(judge, "BARE_NO_T0_BEFORE_S") and not hasattr(judge, "BARE_NO_T0_AFTER_S")
     w = load.bare_check_window(rp, 1000.0, 0.0, 1200.0, None)
-    assert w == (1000.0, 1000.0 + 255.0 + 120.0, "planned")  # 8B: +375 s, not +315 s
+    assert w == (1000.0, 1000.0 + 255.0 + 60.0, "planned")  # 8B: the planned drain's end
     late_call = load.bare_check_window(rp, 1000.0, 0.0, 1400.0, None)
-    assert late_call[1] == 1400.0
+    assert late_call[1] == 1400.0  # the call's end, when later
+    assert load.bare_check_window(rp, 1000.0, 5.0, 1400.0, None)[1] == 1405.0  # pod clock
+    assert load.bare_check_window(rp, 1005.0, 5.0, 1200.0, None)[:2] == (1005.0, 1320.0)
     short_warmup: Any = SimpleNamespace(warmup_s=2.0, duration_s=10.0, drain_timeout_s=2.0,
                                         planned_s=12.0)  # fmt: skip
-    assert load.bare_check_window(short_warmup, 1000.0, 0.0, 1000.0, None)[0] == 992.0
+    assert load.bare_check_window(short_warmup, 1000.0, 0.0, 1000.0, None)[0] == 1000.0
     seventy: Any = SimpleNamespace(warmup_s=30.0, duration_s=180.0, drain_timeout_s=90.0,
                                    planned_s=270.0)  # fmt: skip
-    assert load.bare_check_window(seventy, 1000.0, 0.0, 1100.0, None)[1] == 1300.0  # +300 s
+    assert load.bare_check_window(seventy, 1000.0, 0.0, 1100.0, None)[1] == 1270.0  # +270 s
     t0 = load.bare_check_window(rp, 1000.0, 0.0, 1200.0, 1000.2)
     assert t0 == (1030.2, 1000.2 + 315.0, "t0")
     assert load.bare_read_at(rp, 1000.0, 0.0, 1200.0, w) == w[1] + 2.0
@@ -913,7 +909,7 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
         "BARE_LOOP_LAG_ASYM_MS", "BARE_CACHE_FRACTION_GAP", "BARE_NR_THROTTLED_RISE_MAX",
         "BARE_VLLM_TTFT_MEAN_GAP_MS", "BARE_CHUNK_GAP_MS", "BARE_SAMPLER_MIN_LINES_FRACTION",
         "BARE_GUARD_SUMMARY_EVERY_S", "BARE_ROW_ROUNDING_MS", "BARE_START_ALIGN_MAX_S",
-        "BARE_SAMPLER_MAX_GAP_S",
+        "BARE_SAMPLER_MAX_GAP_S", "BARE_CLIENT_AGREE_ROUNDS",
     ]  # fmt: skip
     text = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.py")}
     for name in names:
