@@ -10,8 +10,8 @@ and commands keep it.
 **What is live today**
 
 - The API answers from a mock engine, not a real model. Real GPUs run only in paid test
-  sessions (acceptance test runs on rented RunPod GPUs, started by hand), and during one no
-  other account may hold a live API key.
+  sessions (acceptance test runs on rented RunPod GPUs, started by hand), and before each one
+  the operator revokes every other account's API keys ([spec](docs/phase1-m4-spec.md), §4 C0 and §8).
 - jacamar.dev has served since 2026-12-02 from one AWS box (web app, API gateway, billing,
   GPU pool manager) with Postgres on RDS; the AWS infrastructure is defined in Terraform.
   Its own acceptance run, on mock GPU pods, passed every check except one, the Stripe
@@ -53,7 +53,7 @@ curl https://api.jacamar.dev/v1/chat/completions \
   -d '{"model": "qwen3-8b", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-- Models: `qwen3-8b` and `llama-3.3-70b-instruct-fp8`. Every reply an outside API key gets comes from a mock engine, not a real model. In paid test sessions `qwen3-8b` runs on a real L40S GPU, but only the test driver's own account can call it then: no other account may hold a live key during a session ([spec](docs/phase1-m4-spec.md), §4 C0). The 70B has never run on a real GPU through the platform ([record](docs/phase1-m4-acceptance.md)).
+- Models: `qwen3-8b` and `llama-3.3-70b-instruct-fp8`. Every reply an outside API key gets comes from a mock engine, not a real model. In paid test sessions `qwen3-8b` runs on a real L40S GPU, but only the test driver's own account can call it then: before a session the operator revokes every other account's API keys, so a key you made earlier stops working and you make a new one afterwards ([spec](docs/phase1-m4-spec.md), §4 C0 and §8). The 70B has never run on a real GPU through the platform ([record](docs/phase1-m4-acceptance.md)).
 - Prices and live status: `GET https://api.jacamar.dev/v1/models` needs no key. Prices come from the lab's measured cost at the latency target ([how a model is priced](docs/how-to/price-a-model.md)).
 - Models start on demand. A model that is asleep or starting answers 503 with Retry-After.
 - A non-streaming response carries its cost in the `X-Loom-Cost-USD` header (Loom is the code name); a stream carries it as `usage.cost_micros` in its final usage chunk when the client asks for usage ([contracts](docs/phase1-contracts.md)). A key can have a spend limit. The dashboard shows usage by day, model and key, and has a playground.
@@ -138,9 +138,9 @@ Code is in `bench/`, `services/` and `apps/web/`; Terraform and deploy tooling a
 
 **Not done**
 
-- Real GPUs behind the live gateway: not passed. The latency-under-load check failed in all four paid Qwen3-8B sessions that measured it ([record](docs/phase1-m4-acceptance.md); the latest session is not in the record yet and is noted in [the real-GPU serving spec](docs/phase1-m4-spec.md), §9). In some sessions the spend-against-balance check and the gateway's added time at low load also failed, and other checks are still pending. The record lists each item's result for the second and third sessions, and for the first only its two failed checks (its passes do not count).
+- Real GPUs behind the live gateway: not passed. The latency-under-load check failed in all four paid Qwen3-8B sessions that measured it ([record](docs/phase1-m4-acceptance.md); the latest session is not in the record yet and is noted in [the real-GPU serving spec](docs/phase1-m4-spec.md), §9). In some sessions the spend-against-balance check and the gateway's added time at low load also failed, and one check, the 2026-12-10 session's teardown money check (its billing-page look not yet made), is still pending. The record lists each item's result for the second and third sessions, and for the first only its two failed checks (its passes do not count).
 - The FP8 smoke test (a short paid bench run before the 70B session) and the 70B session: not run; both wait until an 8B session passes every item ([record](docs/phase1-m4-acceptance.md)).
-- Pod certificate rollover (replacing the certificate authority behind the gateway-to-pod mTLS): partly. In each of the two latest recorded sessions, 4 requests got a 503 with Retry-After while the pool manager restarted, which the check's current rule allows; it is partly because the pod proxies' logs were not read over the whole rollover ([record](docs/phase1-m4-acceptance.md)). A rollover with no failed request is planned for later.
+- Pod certificate rollover on real GPU pods (replacing the certificate authority behind the gateway-to-pod mTLS): partly. On mock pods it passed in the AWS deployment's acceptance run ([record](docs/phase1-m3-acceptance.md)). In each of the two latest recorded real-GPU sessions, 4 requests got a 503 with Retry-After while the pool manager restarted, which the check's current rule allows; it is partly because the pod proxies' logs were not read over the whole rollover ([record](docs/phase1-m4-acceptance.md)). A rollover with no failed request is planned for later.
 - Stripe webhook retries: the retry schedule is measured for one failing delivery; the resend limit and a second failing delivery are not yet ([record](docs/phase1-m3-acceptance.md)).
 - The RunPod client that the lab and the pool manager share moved to RunPod's REST API v2 after the old API went away. The lab's paid smoke run has not yet passed end to end on it, and some v2 checks have never been seen live ([spec](docs/runpod-v2-migration-spec.md), §9).
 - Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval; settling it needs more IFEval-like items or a second host, and has not been done ([write-up](docs/perf/speculative-decoding.md)).
