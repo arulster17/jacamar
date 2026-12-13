@@ -9,10 +9,12 @@ when its row has `new_conn`, its connection was first used by it, `min_rtt_ms` a
 client had opened earlier was carrying another request or was last used 60 s or more
 before (the client's own keep-alive expiry), and no earlier request that failed before its
 headers (a row with no connection and a status not ok, warm-up included) ended less than
-60 s before the send, after it, or never. A qualifying request counts its TTFT less
-min(2 x min_rtt, wire - sent); every other request its whole TTFT. The figure is the
-summary's TTFT p95 when none qualifies, else the smaller of it and the values' p95 + the
-rows' rounding; any doubt about the rows gives the summary's p95 (the stricter figure).
+60 s before the send or never (one still in flight at the send was carrying; any earlier
+request without a finite end makes its named connection idle). A qualifying request
+counts its TTFT less min(2 x min_rtt, wire - sent); every other request its whole TTFT.
+The figure is the summary's TTFT p95 when none qualifies, else the smaller of it and the
+values' p95 + the rows' rounding; any doubt about the rows gives the summary's p95 (the
+stricter figure).
 """
 
 from __future__ import annotations
@@ -225,6 +227,8 @@ def failed_before(
     r = row(97, sent=s0, ttft=50.0, conn=5 if named else None, new=named, status="error",
             done=None if gap_ms is None else send - gap_ms, warmup=warmup,
             rtt=RTT if named else None)  # fmt: skip
+    if gap_ms is None:  # `row` fills a missing end in; this one has none (code-r3)
+        r["done_ms"] = None
     if not named:
         r.update(new_conn=None, wire_ms=None)
     return r
@@ -256,11 +260,15 @@ def test_an_earlier_failure_on_a_connection_named_or_not_keeps_the_whole_ttft() 
     ("gap_ms", "sent", "warmup", "qualifies"),
     [
         (None, None, False, False),  # no end: kept whole
-        (-50.0, None, False, False),  # still in flight at the send: kept whole
         (judge.A_IDLE_EXPIRY_MS - 0.001, 9_900.0 - 60_000.0, False, False),
         (8.0, None, True, False),  # a warm-up request counts too
         (judge.A_IDLE_EXPIRY_MS, 9_900.0 - 60_000.0, False, True),  # the client's own expiry
         (8.0, 10_000.0, False, True),  # sent at the same time, not earlier
+        # Still in flight at the send (sent 100 ms before, ended 50 ms after): carrying,
+        # as a named connection carrying a request is (review of 2026-12-12, code-r3; the
+        # package's "sent before its send, done after it"). Every named connection is
+        # carrying too (connection 0's warm-up request ends at 1e9), so it qualifies.
+        (-50.0, None, False, True),
     ],
 )
 def test_an_unnamed_failure_keeps_the_whole_ttft_unless_expired_or_not_earlier(
@@ -274,6 +282,67 @@ def test_an_unnamed_failure_keeps_the_whole_ttft_unless_expired_or_not_earlier(
     else:
         assert out["kept"] == {"an earlier request failed on a connection not named": 1}
         assert out["p95_ms"] == 400.0
+
+
+def test_an_unnamed_failure_in_flight_still_lets_an_idle_named_connection_keep_it_whole() -> None:
+    """The in-flight unnamed failure only stops being a reason by itself: an idle named
+    connection at the same send still keeps the request whole (code-r3)."""
+    rows = with_failed(failed_before(10_000.0, -50.0, named=False))
+    rows.insert(-2, row(96, sent=9_000.0, ttft=20.0, conn=4, new=True, done=9_995.0,
+                        warmup=True))  # fmt: skip
+    out = judged(rows)
+    assert out["qualified"] == 0 and out["kept"] == {"earlier connection 4 idle 5.000 ms": 1}
+    assert out["p95_ms"] == 400.0
+
+
+def rows_with_conn3(*extra: dict[str, Any]) -> list[dict[str, Any]]:
+    """`at_rank()` with warm-up rows on connection 3 sent before the new-connection
+    request (sent at 10 000 ms, the p95 rank)."""
+    rows = at_rank()
+    return [*rows[:-2], *extra, *rows[-2:]]
+
+
+def test_a_named_connection_with_any_earlier_request_without_a_finite_end_is_idle() -> None:
+    """Review of 2026-12-12 (code-r3, probe_newconn.py cases 2 and 3): connection 3 with one
+    request ended 70 s before the send and a later one sent 10 s before with no end was
+    used within 60 s: idle (no end), never expired. An infinite or NaN end is no end: never
+    carrying, never a gap."""
+    old = row(90, sent=10_000.0 - 70_100.0, ttft=20.0, conn=3, new=True, warmup=True,
+              done=10_000.0 - 70_000.0)  # fmt: skip
+    for end in (None, float("inf"), float("nan")):
+        late = row(91, sent=10_000.0 - 10_000.0, ttft=20.0, conn=3, new=False, warmup=True)
+        late["done_ms"] = end
+        out = judged(rows_with_conn3(old, late))
+        assert out["qualified"] == 0, (end, out)
+        assert out["kept"] == {"earlier connection 3 idle (no end)": 1}, (end, out)
+        assert out["p95_ms"] == 400.0
+    # Its only request with an infinite end: idle (no end), not carrying.
+    only = row(92, sent=9_000.0, ttft=20.0, conn=3, new=True, warmup=True)
+    only["done_ms"] = float("inf")
+    out = judged(rows_with_conn3(only))
+    assert out["qualified"] == 0 and out["kept"] == {"earlier connection 3 idle (no end)": 1}
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("wire_ms", float("nan"), "no wire time"),
+        ("wire_ms", float("inf"), "no wire time"),
+        ("min_rtt_ms", float("nan"), "no min_rtt"),
+        ("min_rtt_ms", float("inf"), "no min_rtt"),
+    ],
+)
+def test_a_non_finite_wire_or_min_rtt_keeps_the_whole_ttft(
+    field: str, value: float, reason: str
+) -> None:
+    """Review of 2026-12-12 (code-r3, probe_newconn.py case 5): a NaN wire time passed the
+    `wire < send` check and min(2 x rtt, NaN) took the full 2 x rtt off; a non-finite
+    number is no number."""
+    rows = at_rank()
+    rows[-2] = {**rows[-2], field: value}
+    out = judged(rows)
+    assert out["qualified"] == 0 and out["kept"] == {reason: 1}, out
+    assert out["p95_ms"] == 400.0 and out["source"] == "as measured"
 
 
 def test_a_ttft_figure_reads_d_when_the_repetitions_with_a_figure_are_not_ds() -> None:
@@ -312,6 +381,15 @@ def test_a_summary_p95_a_rounding_step_off_the_rows_still_applies_the_term() -> 
         ),
         (lambda rows: (table([{**rows[1], "warmup": "no"}, *rows[2:]]), 21), "warm-up"),
         (lambda rows: (table([{**rows[1], "sent_ms": None}, *rows[2:]]), 21), "send"),
+        (lambda rows: (table([{**rows[1], "sent_ms": float("nan")}, *rows[2:]]), 21), "send"),
+        (
+            lambda rows: (table([{**rows[1], "first_token_ms": float("inf")}, *rows[2:]]), 21),
+            "first-token",
+        ),
+        (  # a warm-up row's send not finite: not placed before or after any send
+            lambda rows: (table([{**rows[0], "sent_ms": float("inf")}, *rows[1:]]), 21),
+            "a request with a send time not finite",
+        ),
     ],
 )
 def test_any_doubt_about_the_rows_gives_the_summarys_p95(make: Any, reason: str) -> None:

@@ -141,7 +141,12 @@ def test_the_trials_pairs_record_readings_only(
     assert pairs[1]["request_ids"]["bare"] == 0 and pairs[1]["faults"]
     # The same repetition on both arms: the direct path's TTFT p95 less B's, information.
     beside = out["combined"]["beside"]["ttft_p95_ms"]
-    assert beside == {"direct": 295.0, "bare": 290.0, "direct_minus_bare": 5.0}
+    # The trial judges no rule (a), so it has no D': `direct_a` and its difference are None
+    # (an exact equality on the full dict, the keys `bare_beside_rules` always writes).
+    assert beside == {
+        "direct": 295.0, "bare": 290.0, "direct_minus_bare": 5.0,
+        "direct_a": None, "direct_a_minus_bare": None,
+    }  # fmt: skip
     # Every repetition's rows are kept for the records file, B's as path `bare`.
     paths = [r["path"] for r in ctx.shared["c10_requests"]]
     assert paths == ["direct", "bare", "direct"]  # the lost B printed no rows

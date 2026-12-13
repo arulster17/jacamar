@@ -654,6 +654,14 @@ def test_the_new_connection_term_is_exempt_by_the_owners_decision_only() -> None
     for a in (off, slow_hs, idle, unnamed):
         assert any(m.startswith(f"(a) direct {judge.A_TTFT_LABEL} ") for m in a["misses"])
         assert not any(m.startswith("(a) direct TTFT p95") for m in a["misses"])
+        # The observation names D' too (review of 2026-12-12, code-r3), with D' less the bound.
+        ga = a["gates"]["a"]["ttft_p95_ms"]
+        want = (
+            f"(a): the direct path's {judge.A_TTFT_LABEL} is {ga['value'] - ga['bound']:.1f}"
+            " ms over its bound against the bare arm"
+        )
+        assert want in a["observations"], a["observations"]
+        assert not any("without the gateway, is" in o for o in a["observations"])
     for a, dd in ((off, d), (on, d), (slow_hs, slow), (idle, d), (unnamed, d)):
         assert a["gates"]["b"]["bound"] == pytest.approx(dd + judge.GATEWAY_BUDGET_MS)
 

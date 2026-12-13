@@ -456,6 +456,11 @@ def _num(v: Any) -> bool:
     return isinstance(v, int | float) and not isinstance(v, bool)
 
 
+def _fin(v: Any) -> bool:
+    """A number (`_num`) that is finite: not NaN, not infinite."""
+    return _num(v) and math.isfinite(float(v))
+
+
 def out_of_pod(
     table: Any, first_byte_by_id: dict[str, float] | None, *, path: str
 ) -> tuple[list[float], dict[str, Any]]:
@@ -547,25 +552,29 @@ def _had_to_open(
 ) -> str | None:
     """Whether a measured direct request had to open its own connection (None: it did,
     so it qualifies for rule (a)'s new-connection term), else why it keeps its whole TTFT:
-    "reused" (not on a new connection), "its connection used before", "no min_rtt", "no
-    wire time" (none, or before the send), "an earlier request failed on a connection not
-    named", or "earlier connection <c> idle <gap> ms" (an earlier connection neither
-    carrying another request at the send nor idle `A_IDLE_EXPIRY_MS` or more; "(no end)"
-    when none of its requests before the send has an end). A connection counts as earlier
-    when one of its requests (warm-up included) was sent before this one; it is carrying
-    when one of those was sent before the send and done after it (a request with no end
-    never makes it carrying).
+    "reused" (not on a new connection), "its connection used before", "no min_rtt" (none,
+    or not finite), "no wire time" (none, not finite, or before the send), "an earlier
+    request failed on a connection not named", or "earlier connection <c> idle <gap> ms"
+    (an earlier connection neither carrying another request at the send nor idle
+    `A_IDLE_EXPIRY_MS` or more; "(no end)" when any of its requests sent before the send
+    has no finite end). A connection counts as earlier when one of its requests (warm-up
+    included) was sent before this one; it is carrying when one of those was sent before
+    the send and done after it, and all of those have a finite end (review of 2026-12-12,
+    code-r3: a request with no finite end, None, NaN or infinity, makes its connection
+    idle, never carrying nor expired).
 
-    `unnamed_failed`: the rows (warm-up included) with a numeric send time, no connection
+    `unnamed_failed`: the rows (warm-up included) with a finite send time, no connection
     and a status not ok: a request that failed before its response headers (the direct
     client names a request's connection only once the headers are back), on a connection
     the rows cannot name. Review of 2026-12-12 (code-r2; stricter than the design's part 7,
-    which made such rows never an earlier connection): one sent before this request and
-    ended less than `A_IDLE_EXPIRY_MS` before its send, or ended after it, or with no end,
-    makes the request keep its whole TTFT, since its connection (reset or closed by the
-    other end, or a dead reused one) may be why this request had to open a new one. The
-    boundary is the named connections' one: ended `A_IDLE_EXPIRY_MS` or more before the
-    send, it is the client's own expiry."""
+    which made such rows never an earlier connection): one sent before this request that
+    ended less than `A_IDLE_EXPIRY_MS` before its send, or with no finite end, makes the
+    request keep its whole TTFT, since its connection (reset or closed by the other end,
+    or a dead reused one) may be why this request had to open a new one. The boundary is
+    the named connections' one: ended `A_IDLE_EXPIRY_MS` or more before the send, it is
+    the client's own expiry. One still in flight at the send (a finite end after it) was
+    carrying, as a named connection carrying a request is (review of 2026-12-12, code-r3:
+    the package's "was carrying another request (sent before its send, done after it)")."""
     if row.get("new_conn") is not True:
         return "reused"
     s = float(row["sent_ms"])
@@ -573,15 +582,17 @@ def _had_to_open(
     own = rows_by_conn.get(conn) if conn is not None else None
     if not own or min(float(x["sent_ms"]) for x in own) < s:
         return "its connection used before"
-    if not _num(row.get("min_rtt_ms")):
+    if not _fin(row.get("min_rtt_ms")):
         return "no min_rtt"
     wire = _f(row.get("wire_ms"))
-    if wire is None or wire < s:
+    if wire is None or not math.isfinite(wire) or wire < s:
         return "no wire time"
     for x in unnamed_failed:
         if float(x["sent_ms"]) >= s:
             continue
         done = _f(x.get("done_ms"))
+        if done is not None and math.isfinite(done) and done > s:
+            continue  # in flight at the send: carrying (code-r3)
         if done is None or not math.isfinite(done) or s - done < A_IDLE_EXPIRY_MS:
             return "an earlier request failed on a connection not named"
     for c, xs in rows_by_conn.items():
@@ -590,13 +601,13 @@ def _had_to_open(
         before = [x for x in xs if float(x["sent_ms"]) < s]
         if not before:
             continue
-        if any(_num(x.get("done_ms")) and float(x["done_ms"]) > s for x in before):
-            continue  # carrying another request
-        dones = [float(x["done_ms"]) for x in before if _num(x.get("done_ms"))]
-        if dones and s - max(dones) >= A_IDLE_EXPIRY_MS:
-            continue  # the client's own expiry
-        if not dones:
+        if any(not _fin(x.get("done_ms")) for x in before):
             return f"earlier connection {c} idle (no end)"
+        dones = [float(x["done_ms"]) for x in before]
+        if max(dones) > s:
+            continue  # carrying another request
+        if s - max(dones) >= A_IDLE_EXPIRY_MS:
+            continue  # the client's own expiry
         return f"earlier connection {c} idle {s - max(dones):.3f} ms"
     return None
 
@@ -641,14 +652,17 @@ def direct_a_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> 
         d for d in docs
         if d["warmup"] is False and d.get("status") == "ok" and d.get("first_token_ms") is not None
     ]  # fmt: skip
-    if any(not (_num(d.get("sent_ms")) and _num(d.get("first_token_ms"))) for d in measured):
+    if any(not (_fin(d.get("sent_ms")) and _fin(d.get("first_token_ms"))) for d in measured):
         return fallback("a measured request without a send or first-token time")
     if len(measured) != ttft_n:
         return fallback(f"measured count {len(measured)} not the summary's {ttft_n}")
+    if any(_num(d.get("sent_ms")) and not _fin(d.get("sent_ms")) for d in docs):
+        # Not known to be before or after any send (code-r3): no row is placed by guess.
+        return fallback("a request with a send time not finite")
     by_conn: dict[Any, list[dict[str, Any]]] = {}
     unnamed_failed: list[dict[str, Any]] = []
     for d in docs:
-        if not _num(d.get("sent_ms")):
+        if not _fin(d.get("sent_ms")):
             continue
         if d.get("conn") is not None:
             by_conn.setdefault(d["conn"], []).append(d)
@@ -1878,9 +1892,15 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
     gates = attempt.get("gates") or {}
     a = (gates.get("a") or {}).get("ttft_p95_ms")
     if a and a["pass"] is False and a["value"] is not None and a["bound"] is not None:
+        # The figure named as the miss line names it: D' when (a) read it (review of
+        # 2026-12-12, code-r3), so the excess is never read as D's as measured.
+        d_rec = (gates.get("a") or {}).get("d_ttft_p95_ms")
+        if isinstance(d_rec, Mapping) and d_rec.get("note") is None:
+            what = f"the direct path's {A_TTFT_LABEL}"
+        else:
+            what = "the direct path, without the gateway,"
         out.append(
-            f"(a): the direct path, without the gateway, is {a['value'] - a['bound']:.1f} ms"
-            " over its bound against the bare arm"
+            f"(a): {what} is {a['value'] - a['bound']:.1f} ms over its bound against the bare arm"
         )
     bare = gates.get("bare") or {}
     if bare.get("source") == "bounded":
