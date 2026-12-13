@@ -18,7 +18,9 @@ It writes one JSON object per line to `<out>/podstats.jsonl`:
   a bare mount point), the mounts and listing of /sys/fs/cgroup, both cgroup namespace
   links, the kernel release, why a file is missing, and the CPU quota of each visible
   level above the engine's cgroup (`quota_levels`, `quota_nearest_set`), all as the
-  engine user sees them, bounded (`CG_FACTS_MAX_BYTES`); and, for telling hosts apart (part 3
+  engine user sees them, bounded (`CG_FACTS_MAX_BYTES`); when the search itself raised,
+  `cgroup_facts` is only `search_err` (the error, cut at `CG_TEXT_MAX`), no cgroup file is
+  read and the `s` lines carry `cg_cpu` null; and, for telling hosts apart (part 3
   of the pod fix for the C10 FAIL of 2026-12-10; the diagnosis's fix 8): `gpu_facts`, per
   GPU its `uuid`, `pci.bus_id`, `power.limit`, `enforced.power.limit` and `clocks.max.sm`
   as nvidia-smi names them (one query; when the driver refuses it, one query per field,
@@ -822,20 +824,54 @@ CG_DOMAIN = {
     "cpuset": "cpuset",
     **dict.fromkeys(("cpu.pressure", "memory.pressure", "io.pressure"), "pressure"),
 }
-# Size bounds of `cgroup_facts` (this build's choice, not rule numbers). Who needs them: the
-# start line is one JSON line read by the driver's check after the wake over pod-ssh (which
-# cuts stdout at m4_pod_checks.STDOUT_MAX, 512,000 characters), by the probe's 256 KiB tail
-# reads, by the pod-log fetch and by people; with CG_FACTS_MAX_BYTES the start line stays
-# under about 120 kB. A v1 host has about 12-14 hierarchies (usual kernels).
-PROC_CGROUP_MAX_CHARS = 4096  # the recorded /proc/<pid>/cgroup text
-CG_MOUNTS_MAX = 48  # mountinfo lines recorded
-CG_LIST_MAX = 64  # names in /sys/fs/cgroup recorded
-CG_HIERARCHIES_MAX = 16  # /proc/<pid>/cgroup lines searched and recorded
-CG_CANDIDATES_MAX = 4  # directories checked for one line
-CG_QUOTA_LEVELS_MAX = 8  # levels of the quota walk (the engine's own cgroup is level 0)
-CG_TEXT_MAX = 256  # characters of each recorded string (the paths read with are never cut)
-CG_FACTS_MAX_BYTES = 65536  # the facts' JSON with ASCII escapes: the real bound
-CG_READ_MAX_BYTES = 4 * 1024 * 1024  # one read of mountinfo, cgroup.procs or a quota file
+# Bounds of the cgroup search and of `cgroup_facts`. Each is a bound of this build, chosen
+# here, not a rule number: no gate reads it, and changing one changes no pass rule. Who
+# needs them: the start line is one bounded JSON line that the driver's check after the
+# wake copies over pod-ssh (which cuts stdout at m4_pod_checks.STDOUT_MAX, 512,000
+# characters), that the probe reads in 256 KiB tails, that the pod-log fetch copies and that
+# people read; with CG_FACTS_MAX_BYTES the start line stays under about 120 kB. Past a
+# record bound the facts say so (`*_total`, `*_cut`, `texts_cut`, `facts_cut`). Past a
+# search bound (CG_HIERARCHIES_MAX, CG_CANDIDATES_MAX, CG_QUOTA_LEVELS_MAX) what is not
+# searched is not read: never a directory taken without its membership check.
+#
+# The /proc/<pid>/cgroup text recorded (the search reads it whole, up to CG_READ_MAX_BYTES).
+# A v1 host has about 12-14 lines, each a path of at most about 200 characters for the usual
+# container layouts (Docker /docker/<64 hex>, Kubernetes' four-level kubepods paths), so
+# about 3 kB at most: 4096 holds it, and a longer text is cut and marked proc_cgroup_cut.
+PROC_CGROUP_MAX_CHARS = 4096
+# Mountinfo lines recorded (cgroup mounts, those under /sys/fs/cgroup and their ancestors;
+# mounts_total keeps the count). A v1 host shows about 15-20 such lines (one a hierarchy,
+# the tmpfs, /sys); 48 leaves room for a host that mounts some twice. Record only.
+CG_MOUNTS_MAX = 48
+# Names in /sys/fs/cgroup recorded (entries_total keeps the count). A v1 tmpfs there lists
+# about 15-20 names; a v2 cgroup directory lists several dozen interface files, so the list
+# may be cut there, at no cost: the listing never chooses a directory. Record only.
+CG_LIST_MAX = 64
+# /proc/<pid>/cgroup lines searched and recorded: a SEARCH bound. Only lines that serve a
+# domain count (cpu, memory or cpuset on v1, or the one v2 line); a v1 controller sits on one
+# hierarchy only, so a real kernel gives at most 4 such lines, and 16 never cuts one.
+CG_HIERARCHIES_MAX = 16
+# Directories checked for one line: a SEARCH bound (a further visible mount of the same
+# hierarchy whose root prefixes the path is never checked, so it is not read). A controller's
+# hierarchy is mounted once, or twice where a host also bind-mounts it; 4 covers both.
+CG_CANDIDATES_MAX = 4
+# Levels of the quota walk (the engine's own cgroup is level 0): a SEARCH bound, for
+# information only (the start line's cpu_quota reads level 0 alone). Container cgroups sit
+# 1-2 levels below a mount's root on Docker (/docker/<id>, /system.slice/docker-<id>.scope)
+# and 3-4 on Kubernetes (/kubepods/<qos>/pod<uid>/<id>); past 8 the walk stops, and its last
+# recorded level then is not the mount point.
+CG_QUOTA_LEVELS_MAX = 8
+# Characters of each recorded string (the paths the search opens are never cut): above the
+# about 200 characters of the longest usual container path, so a usual path is kept whole.
+CG_TEXT_MAX = 256
+# The facts' JSON with ASCII escapes, in bytes: the real record bound. A usual host's facts
+# are well under it; on an odd host bound_facts drops in its named order. 64 KiB keeps the
+# start line (with the GPU and CPU facts) under about 120 kB, inside both readers' cuts above.
+CG_FACTS_MAX_BYTES = 65536
+# One read of mountinfo, cgroup.procs (v1: tasks) or a quota file. A container's are a few
+# kB; a busy host's mountinfo or a root cgroup's pid list can reach a few MB. A read past it
+# is named "cut at the read bound" and never used (a cut pid list is never taken as "yes").
+CG_READ_MAX_BYTES = 4 * 1024 * 1024
 SYS_FS_CGROUP = "/sys/fs/cgroup"
 
 
@@ -854,6 +890,12 @@ def read_bounded(path: str, limit: int = CG_READ_MAX_BYTES) -> str:
 
 def err_name(e: BaseException) -> str:
     return "cut at the read bound" if isinstance(e, ReadCut) else type(e).__name__
+
+
+def ascii_int(text: str) -> int | None:
+    """`text` as an int when it is ASCII digits only, else None (`str.isdigit` alone also
+    accepts digits such as U+00B2 that `int` refuses)."""
+    return int(text) if text.isascii() and text.isdigit() else None
 
 
 def readlink(path: str) -> str:
@@ -987,6 +1029,27 @@ def member(d: str, pid: int, v2: bool) -> str:
     return "yes" if str(pid) in text.split() else "no"
 
 
+NOT_LISTED = "no checked directory lists the engine pid"
+
+
+def not_taken(members: Sequence[str]) -> str:
+    """Why none of a line's checked directories was taken, from their `member` results:
+    every one read and not listing the pid (NOT_LISTED), or a membership check that could
+    not be made (its error names), so an unreadable or cut cgroup.procs never reads as a
+    directory that was read and does not list the pid."""
+    failed = [m for m in members if m != "no"]
+    if not failed:
+        return NOT_LISTED
+    names = ", ".join(sorted(set(failed)))
+    if len(failed) == len(members):
+        return f"the membership check could not be made ({names})"
+    return (
+        f"the membership check could not be made for {len(failed)} of {len(members)}"
+        f" checked directories ({names}); every other one was read and does not list the"
+        " engine pid"
+    )
+
+
 def _cut_texts(obj: Any, cut: list[int]) -> Any:
     """`obj` with every string cut at CG_TEXT_MAX characters; `cut[0]` counts them."""
     if isinstance(obj, str) and len(obj) > CG_TEXT_MAX:
@@ -1112,7 +1175,7 @@ def find_cgroup(engine_pid: int, fs_root: str = "") -> tuple[dict[str, str], dic
                 h["dir"], h["mount"] = d, m
                 break
         if h["dir"] is None and h["refused"] is None:
-            h["refused"] = "no checked directory lists the engine pid"
+            h["refused"] = not_taken([c["member"] for c in checked])
         controllers = None
         if h["v2"] and h["dir"] is not None:
             try:
@@ -1190,7 +1253,8 @@ def find_cgroup(engine_pid: int, fs_root: str = "") -> tuple[dict[str, str], dic
             level["err"] = "; ".join(failed) or None
             levels.append(level)
             quota = (level["cpu.max"] or level["cfs_quota"] or "").split()
-            if nearest is None and quota and quota[0].isdigit() and int(quota[0]) > 0:
+            q = ascii_int(quota[0]) if quota else None
+            if nearest is None and q is not None and q > 0:
                 text_ = level["cpu.max"]
                 if not hc["v2"]:
                     text_ = f"cfs_quota_us {quota[0]}, cfs_period_us {level['cfs_period']}"
@@ -1213,6 +1277,18 @@ def find_cgroup(engine_pid: int, fs_root: str = "") -> tuple[dict[str, str], dic
     facts = {"proc_cgroup": proc_cgroup, **facts, "texts_cut": cut[0], "facts_cut": []}
     bound_facts(facts)
     return cg, facts
+
+
+def search_cgroup(engine_pid: int, complain: Complaints) -> tuple[dict[str, str], dict[str, Any]]:
+    """`find_cgroup`, never raising: an exception it did not expect (a bug, an odd host)
+    must not end the sampler before its start line. Then no cgroup file is read (`cg` {},
+    so every `s` line carries `cg_cpu` null: not found, never 0), the facts are only
+    `search_err` (the error, cut at CG_TEXT_MAX), and sampler.log gets one line."""
+    try:
+        return find_cgroup(engine_pid)
+    except Exception as e:
+        complain("cgroup", e)
+        return {}, {"search_err": f"{type(e).__name__}: {e}"[:CG_TEXT_MAX]}
 
 
 class Procs:
@@ -1442,7 +1518,7 @@ def run(
         t.start()
     # Once: a process's cgroup is set at fork and the layout is fixed for the host's life,
     # so every `s` line of one run reads the same files (the driver's check relies on it).
-    cg, facts = find_cgroup(engine_pid)
+    cg, facts = search_cgroup(engine_pid, complain)
     procs = Procs(engine_pid)  # the engine leads its session (setsid)
     gpu.facts_ready.wait(SMI_PROBE_TIMEOUT_S)
     out.write(start_line(engine_pid, port, cg, max_bytes, gpu, facts=facts))

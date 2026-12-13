@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import base64
 import http.server
+import io
 import itertools
 import json
 import os
@@ -277,7 +278,11 @@ def _lines(path: Path) -> list[dict[str, Any]]:
 
 
 def _run_sampler(
-    tmp_path: Path, port: int, refuse: str, env: dict[str, str] | None = None
+    tmp_path: Path,
+    port: int,
+    refuse: str,
+    env: dict[str, str] | None = None,
+    source: str | None = None,
 ) -> list[dict[str, Any]]:
     smi = tmp_path / "nvidia-smi"
     smi.write_text(FAKE_SMI.replace("@REFUSE@", refuse))
@@ -285,7 +290,7 @@ def _run_sampler(
     out = tmp_path / "out"
     out.mkdir()
     engine = subprocess.Popen(["sleep", "600"], start_new_session=True)
-    argv = [sys.executable, "-I", "-c", scripts.sampler_source()]
+    argv = [sys.executable, "-I", "-c", source or scripts.sampler_source()]
     argv += ["--engine-pid", str(engine.pid), "--port", str(port), "--out", str(out)]
     home = tmp_path / "engine-home"  # a watched directory (compile caches)
     home.mkdir()
@@ -363,6 +368,27 @@ def test_the_sampler_writes_a_line_a_second_and_stops_with_the_engine(
     slots = [float(x["slot"]) for x in samples]
     gaps = [b - a for a, b in itertools.pairwise(slots)]
     assert gaps and min(gaps) >= ps.EVERY_S - 0.002, gaps
+
+
+@pytest.mark.skipif(not LINUX or BASH is None, reason="Linux: /proc, cgroups, process groups")
+def test_a_cgroup_search_that_raises_still_writes_the_lines_with_no_counter(
+    tmp_path: Path, engine_http: int
+) -> None:
+    """As a process, with find_cgroup made to raise on its first line: the start line and
+    the `s` lines are still written, the start line names the error in
+    cgroup_facts.search_err, and every `s` line's cg_cpu is null (not found, never 0)."""
+    first = '    facts: dict[str, Any] = {"proc_cgroup": None, "proc_cgroup_cut": False}\n'
+    source = scripts.sampler_source()
+    assert source.count(first) == 1
+    planted = source.replace(first, '    raise ValueError("planted")\n' + first)
+    lines = _run_sampler(tmp_path, engine_http, refuse="none.such", source=planted)
+    start, stop = lines[0], lines[-1]
+    assert start["kind"] == "start" and start["cgroup"] == {} and start["cpu_quota"] == {}
+    assert start["cgroup_facts"] == {"search_err": "ValueError: planted"}
+    samples = [x for x in lines if x.get("kind") == "s"]
+    assert len(samples) >= 3 and all(x["cg_cpu"] is None for x in samples)
+    assert all(x["cg_mem"] is None and x["psi"] is None for x in samples)
+    assert stop["kind"] == "stop" and stop["why"] == "the engine is gone"
 
 
 def test_the_schedule_never_bursts_after_a_late_line() -> None:
@@ -853,8 +879,10 @@ def test_v2_false_zero_the_scope_missing_from_the_view_is_not_read(
     assert h["candidates"] == [
         {"mount_id": 30, "dir": f"/sys/fs/cgroup{SCOPE}", "member": "FileNotFoundError"}
     ]
-    assert h["dir"] is None and h["refused"] == NO_DIR
-    assert facts["files_err"]["cpu.stat"] == f"no checked directory for cpu: {NO_DIR}"
+    # The directory is not there: a check that could not be made, never "read, not listed".
+    absent = "the membership check could not be made (FileNotFoundError)"
+    assert h["dir"] is None and h["refused"] == absent
+    assert facts["files_err"]["cpu.stat"] == f"no checked directory for cpu: {absent}"
     assert facts["quota_levels"] == [] and facts["quota_nearest_set"] is None
     assert facts["quota_above"] is None
 
@@ -1066,6 +1094,9 @@ def test_membership_no_or_unreadable_is_refused_and_v1_tasks_count(
     monkeypatch.setattr(ps, "read_bounded", refusing)
     cg, facts = _find(monkeypatch, tree)
     assert cg == {} and facts["hierarchies"][0]["candidates"][0]["member"] == "PermissionError"
+    could_not = "the membership check could not be made (PermissionError)"
+    assert facts["hierarchies"][0]["refused"] == could_not
+    assert facts["files_err"]["cpu.stat"] == f"no checked directory for cpu: {could_not}"
     monkeypatch.setattr(ps, "read_bounded", real)
     # v1 with no cgroup.procs, and tasks listing the pid: accepted.
     v1 = Tree(tmp_path / "v1")
@@ -1082,6 +1113,85 @@ def test_a_read_past_its_bound_is_named(tmp_path: Path) -> None:
     with pytest.raises(ps.ReadCut) as e:
         ps.read_bounded(str(tmp_path / "f"), limit=4)
     assert ps.err_name(e.value) == "cut at the read bound"
+
+
+def test_a_membership_check_not_made_is_never_read_as_not_listed(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cut cgroup.procs, or one check of two refused, is named as a check that could not
+    be made, never as a directory that was read and does not list the engine pid."""
+    _v2_ns(tree)
+    real = ps.read_bounded
+    fail: dict[str, OSError] = {}
+
+    def reading(path: str, limit: int = ps.CG_READ_MAX_BYTES) -> str:
+        for end, e in fail.items():
+            if path.endswith(end):
+                raise e
+        return real(path, limit)
+
+    monkeypatch.setattr(ps, "read_bounded", reading)
+    fail["/sys/fs/cgroup/cgroup.procs"] = ps.ReadCut("cut at the read bound")
+    cg, facts = _find(monkeypatch, tree)
+    [h] = facts["hierarchies"]
+    assert cg == {} and h["candidates"][0]["member"] == "cut at the read bound"
+    cut = "the membership check could not be made (cut at the read bound)"
+    assert h["refused"] == cut
+    assert facts["files_err"]["cpu.stat"] == f"no checked directory for cpu: {cut}"
+    # Two candidates for the line: one read and not listing the pid, one refused.
+    tree.mountinfo(
+        _mount(30, "/sys/fs/cgroup", "cgroup2", "rw"), _mount(31, "/mnt/cg", "cgroup2", "rw")
+    )
+    tree.put("/sys/fs/cgroup/cgroup.procs", "1\n")
+    fail.clear()
+    fail["/mnt/cg/cgroup.procs"] = PermissionError(13, "Permission denied")
+    cg, facts = _find(monkeypatch, tree)
+    [h] = facts["hierarchies"]
+    assert cg == {} and [c["member"] for c in h["candidates"]] == ["no", "PermissionError"]
+    assert h["refused"] == (
+        "the membership check could not be made for 1 of 2 checked directories"
+        " (PermissionError); every other one was read and does not list the engine pid"
+    )
+    # Every check made, none listing the pid: the plain "no".
+    assert ps.not_taken(["no", "no"]) == NO_DIR == ps.NOT_LISTED
+
+
+def test_a_quota_with_a_digit_int_refuses_is_not_a_quota(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """cpu.max holding U+00B2 (`str.isdigit` True, `int` refuses): the search goes on and
+    names no quota, instead of raising."""
+    _v2_ns(tree)
+    tree.put("/sys/fs/cgroup/cpu.max", "² 100000\n")
+    cg, facts = _find(monkeypatch, tree)
+    assert cg["cpu.stat"] == tree.path("/sys/fs/cgroup/cpu.stat")
+    assert facts["quota_levels"][0]["cpu.max"] == "² 100000"
+    assert facts["quota_nearest_set"] is None
+    assert [ps.ascii_int(x) for x in ("1360000", "²", "-1", "max", "")] == [
+        1360000,
+        None,
+        None,
+        None,
+        None,
+    ]
+
+
+def test_a_search_that_raises_gives_no_cgroup_and_names_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An exception find_cgroup did not expect never ends the sampler: no cgroup file
+    (so `cg_cpu` null, not found), the facts only `search_err`, one sampler.log line."""
+
+    def boom(engine_pid: int, fs_root: str = "") -> Any:
+        raise ValueError("odd host " + "x" * 400)
+
+    monkeypatch.setattr(ps, "find_cgroup", boom)
+    err = io.StringIO()
+    cg, facts = ps.search_cgroup(PID, ps.Complaints(err))
+    assert cg == {}
+    assert facts == {"search_err": ("ValueError: odd host " + "x" * 400)[: ps.CG_TEXT_MAX]}
+    assert len(facts["search_err"]) == ps.CG_TEXT_MAX
+    assert " pod_sampler cgroup: ValueError: odd host x" in err.getvalue()
 
 
 @pytest.mark.parametrize(
