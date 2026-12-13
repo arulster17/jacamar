@@ -239,7 +239,7 @@ export function Results() {
       <div className={`${container} flex flex-col gap-10 py-16 lg:py-24`}>
         <div className="flex flex-wrap items-baseline-last justify-between gap-x-12 gap-y-4">
           <h2 id="results-heading" className={h2}>
-            Measured before it is priced.
+            Measured, then priced.
           </h2>
           <a href={RESULTS_URL} className={`${textLink} inline-flex min-h-11 items-center font-semibold underline`}>
             See all results
