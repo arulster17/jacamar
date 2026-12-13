@@ -9,7 +9,7 @@ Jacamar is an OpenAI-compatible API for open-weight LLMs, with prepaid billing. 
 - **The benchmark lab:** it has swept engines (vLLM, SGLang), precisions and GPUs on RunPod and AWS, finding the highest load each setup holds within the latency target, pricing it per 1M tokens and gating it on quality. Every run records its config hash and full provenance, and `bench reproduce <id>` re-runs a stored run.
 - **What it found:** Llama 3.3 70B in FP8 on a 2x H100 pod measured at $0.546 per 1M blended tokens, passing the quality gate on every task; and the gate caught two engines breaking strict tool calling on Qwen3-8B, one of them reported upstream with a fix submitted ([details](#what-the-lab-found)).
 
-Status: real-GPU serving through the platform is in acceptance testing and has not passed yet; until it does, the public API answers from a mock engine. See [what is and is not done](#what-is-and-is-not-done).
+Status: real-GPU serving through the platform is in acceptance testing and has not passed yet; today the public API answers from a mock engine. See [what is and is not done](#what-is-and-is-not-done).
 
 [Use the API](#use-the-api) · [Run the lab free](#quick-start-free-no-gpu) · [What is and is not done](#what-is-and-is-not-done) · [All results](docs/benchmark-lab.md#headline-results) · [Docs](docs/README.md)
 
@@ -120,7 +120,7 @@ Code is in `bench/`, `services/` and `apps/web/`; Terraform and deploy tooling a
 - Benchmark lab: of its 19 acceptance items, 16 met, 1 changed by a recorded decision, 1 deferred to a later phase by the original project brief, and 1 partly done (the results site, below) ([record](docs/phase0-acceptance.md)).
 - The whole platform on a laptop with mock GPUs: all ten checks passed. Gateway median added latency 4.9 ms; zero balance overshoot under 64 concurrent requests; a revoked key refused 3 ms after the revoke commits ([record](docs/phase1-m1-acceptance.md)).
 - The GPU pool manager, tested offline against fakes: the full-stack test run passed every check ([record](docs/phase1-m2-acceptance.md)).
-- The AWS deployment at jacamar.dev: live; its acceptance checks, run from 2026-12-02 to 2026-12-08 (one of them, the secrets check, passed after a recorded failure and a fix), have all passed but one: the Stripe retry-and-resend check, which is partly done. On mock pods the gateway added a median of 6.294 ms ([record](docs/phase1-m3-acceptance.md)).
+- The AWS deployment at jacamar.dev: live; its live acceptance checks, run from 2026-12-02 to 2026-12-08 (some passed only after a recorded failure and a fix, among them the secrets check), have all passed but one: the Stripe retry-and-resend check, which is partly done. On mock pods the gateway added a median of 6.294 ms ([record](docs/phase1-m3-acceptance.md)).
 
 **Not done**
 
@@ -139,7 +139,7 @@ Code is in `bench/`, `services/` and `apps/web/`; Terraform and deploy tooling a
 **What it costs**
 
 - Benchmark GPU spend has a $399.75 overall cap. It counts every billable run in the results database in use, plus two amounts carried over from databases no longer in use: $142.40 from the first 41 experiments (that database was lost) and $3.904562 from a later smoke test ([bench/budget.yaml](bench/budget.yaml)). Manual diagnostic pods run outside the bench runner are not in it (for example the $3.40 70B tuning pod in the [run notes](docs/benchmark-lab.md#70b-tuning)).
-- Real-GPU platform test spend up to 2026-12-10: $3.6251 as counted by our test driver, $3.5914 settled by RunPod ([money table](docs/phase1-m4-acceptance.md#money)). Paid pod runs after 2026-12-10 are not in that table yet: the diagnostic probe pod of 2026-12-11 (recorded in the [spec](docs/phase1-m4-spec.md), §9 item 27) and the session of 2026-12-12. The four bench pods of 2026-12-11 that the same item records are not platform test spend: they were a bench measurement paid from the benchmark budget ([record](docs/phase1-m4-acceptance.md)).
+- Real-GPU platform test spend up to 2026-12-10: $3.6251 as counted by our test driver, $3.5914 settled by RunPod ([money table](docs/phase1-m4-acceptance.md#money)). Paid pod runs after 2026-12-10 are not in that table yet, among them the diagnostic probe pod of 2026-12-11 (recorded in the [spec](docs/phase1-m4-spec.md), §9 item 27) and the session of 2026-12-12. The four bench pods of 2026-12-11 that the same item records are not platform test spend: they were a bench measurement paid from the benchmark budget ([record](docs/phase1-m4-acceptance.md)).
 - Hosting: about $102 a month at AWS list prices for the whole AWS platform (the box, now a c8g.large, plus RDS, storage, secrets and monitoring), an estimate, not a bill ([cost table](docs/phase1-m3-spec.md#14-costs-and-the-stage-b-cap)).
 
 ## Docs and write-ups
