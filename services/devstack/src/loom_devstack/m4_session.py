@@ -291,7 +291,9 @@ class StopRequested(SessionStop):
 # D (the owner's rule of 2026-12-13T09:51:27.958Z, M4 spec §3 stop rules, "No cgroup
 # counter after the wake (D)", §9 item 29): right after the wake the driver checks that the
 # pod sampler reads the engine cgroup's `nr_throttled` (`m4_items_pod.cgroup_check`), and
-# with no counter it stops the session with this reason. Such a session never started
+# with no counter it stops the session with this reason. By the owner's answer of
+# 2026-12-13T14:39:32.669Z the same reason is used when the sampler wrote no line within 60 s
+# after the wake (`cgroup_check` outcome "no_sampler_lines"). Such a session never started
 # measuring: NOT RUN, not a pass and not a FAIL; nothing of it counts for any item (reading
 # 1); its money counts in M4's total; a new session may start once C0's money check allows
 # (reading 2). The probe's bare trial stops the same way (`exit_reason`).

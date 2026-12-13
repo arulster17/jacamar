@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -53,13 +54,12 @@ STARTED = T0 - dt.timedelta(days=5)
 
 
 def test_the_owner_answered_p1_before_this_ships() -> None:
-    """FAILS ON PURPOSE until the owner answers P1 (design section 14): whether a sampler
-    that wrote no line after the wake stops the session. `NO_LINES_STOPS` is set to True or
-    False only from that answer, quoted exactly with its time; until then this PR cannot
-    go green. Every other test covers both values."""
-    assert isinstance(pod.NO_LINES_STOPS, bool), (
-        "P1 is not answered yet: m4_items_pod.NO_LINES_STOPS is None"
-    )
+    """The owner answered P1 (design section 14) at 2026-12-13T14:39:32.669Z: a sampler
+    that wrote no line within 60 s after the wake stops the session as a D stop.
+    `NO_LINES_STOPS` holds that answer, quoted with its time beside it; this guards that it
+    stays a bool and stays the answer (True). The stop itself is tested below."""
+    assert isinstance(pod.NO_LINES_STOPS, bool), "m4_items_pod.NO_LINES_STOPS is not a bool"
+    assert pod.NO_LINES_STOPS is True, "the owner's answer to P1 is yes: NO_LINES_STOPS True"
 
 
 # ---------------------------------------------------------------------------- the parse
@@ -152,6 +152,21 @@ def test_no_sampler_lines_is_its_own_outcome(kw: dict[str, Any], why: str) -> No
         (output(unreadable=1, files=0, start="none", s_lines=0, with_counter=0), "not be read"),
         (output(unreadable=1), "could not be read"),  # beside a counter: still not read
         ("", "no end line"),
+        # Counts the script cannot print together are never a missing line or counter.
+        (output(files=0, with_counter=0), "lines counted from no file"),
+        (output(files=0, s_lines=0, with_counter=0), "lines counted from no file"),
+        (
+            output(files=0, start="none", s_lines=0, with_counter=0, partial=1),
+            "lines counted from no file",
+        ),
+        (
+            output(s_lines=0, with_counter=0).replace("last_t none", "last_t 12.0"),
+            "s line times with no s line",
+        ),
+        (
+            output(with_counter=0).replace("last_nr_throttled none", "last_nr_throttled 4"),
+            "a counter value with no line holding it",
+        ),
     ],
 )
 def test_a_read_that_did_not_work_is_never_no_counter(text: str, why: str) -> None:
@@ -358,14 +373,21 @@ def test_the_pod_command_wraps_the_script() -> None:
 # ---------------------------------------------------------------------------- the check's wait
 
 
-def ssh_box(ctx: SessionCtx, k: Kit, answers: list[dict[str, Any]]) -> list[float]:
+def ssh_box(
+    ctx: SessionCtx,
+    k: Kit,
+    answers: list[dict[str, Any]],
+    took: Callable[[float], float] = lambda t: 0.0,
+) -> list[float]:
     """A ready pod with an SSH endpoint; `pod-ssh` gives `answers` in turn (the last one
-    again after them). Returns the clock times of the reads."""
+    again after them), each read taking `took(its start time)` seconds of the clock.
+    Returns the clock times the reads started."""
     k.platform.add_row("pod1", ready=True, public_ip="198.51.100.7", ssh_port=40022)
     at: list[float] = []
 
     def pod_ssh(args: list[str], stdin: str) -> str:
         at.append(k.clock.t)
+        k.clock.t += took(k.clock.t)
         return json.dumps(answers[min(len(at), len(answers)) - 1])
 
     k.runner.scripts["pod-ssh"] = pod_ssh
@@ -385,13 +407,48 @@ def test_the_check_reads_again_until_the_sampler_has_lines(tmp_path: Path) -> No
     assert rec["pod_id"] == "pod1" and rec["waited_s"] == 5.0
 
 
-def test_the_check_waits_at_most_60_s(tmp_path: Path) -> None:
+def test_the_check_waits_60_s(tmp_path: Path) -> None:
     ctx, k = make_ctx(tmp_path)
     at = ssh_box(ctx, k, [ok(output(s_lines=0, with_counter=0))])
     rec = pod.cgroup_check(ctx)
     assert rec["outcome"] == "no_sampler_lines" and at[-1] == pod.CGROUP_CHECK_WAIT_S
     assert at == [5.0 * i for i in range(13)] and rec["reads"] == 13
+    assert rec["last_read_s"] == 60.0
     assert "no s line after the sampler's start line after 60.0 s (13 reads)" in rec["why"]
+
+
+def test_slow_reads_still_end_on_a_read_at_60_s(tmp_path: Path) -> None:
+    """Each read takes 2 s: the reads start at 0, 7, ..., 56 s, and the last sleep is cut
+    to 2 s so one more read starts at 60 s. Before, the check gave up after the read at
+    56 s and could stop on a sampler whose first line came at 58 s (within the owner's
+    60 s)."""
+    ctx, k = make_ctx(tmp_path)
+    at = ssh_box(ctx, k, [ok(output(s_lines=0, with_counter=0))], took=lambda t: 2.0)
+    rec = pod.cgroup_check(ctx)
+    assert at == [7.0 * i for i in range(9)] + [60.0]
+    assert rec["outcome"] == "no_sampler_lines" and rec["last_read_s"] == 60.0
+    assert rec["reads"] == 10 and rec["waited_s"] == 62.0
+
+
+def test_a_read_that_spans_the_60_s_mark_is_followed_by_one_more(tmp_path: Path) -> None:
+    """The read that starts at 55 s takes 10 s: it started before 60 s, so one more read
+    starts at once (65 s), and only that one ends the wait."""
+    ctx, k = make_ctx(tmp_path)
+    nothing = ok(output(s_lines=0, with_counter=0))
+    at = ssh_box(ctx, k, [nothing], took=lambda t: 10.0 if t == 55.0 else 0.0)
+    rec = pod.cgroup_check(ctx)
+    assert at == [5.0 * i for i in range(12)] + [65.0]
+    assert rec["outcome"] == "no_sampler_lines" and rec["last_read_s"] == 65.0
+
+
+def test_lines_in_the_last_read_are_no_stop(tmp_path: Path) -> None:
+    """The sampler's first lines arrive between the 56 s read and 60 s: the read at 60 s
+    finds them, so the outcome is no "no_sampler_lines" stop."""
+    ctx, k = make_ctx(tmp_path)
+    nothing = ok(output(s_lines=0, with_counter=0))
+    at = ssh_box(ctx, k, [nothing] * 9 + [ok(output())], took=lambda t: 2.0)
+    rec = pod.cgroup_check(ctx)
+    assert at[-1] == 60.0 and rec["outcome"] == "counter_found" and rec["reads"] == 10
 
 
 def test_a_failed_ssh_read_is_not_read_at_once(tmp_path: Path) -> None:
@@ -453,6 +510,9 @@ class Table:
 
 NO_COUNTER = {"outcome": "no_counter", "why": "3 s line(s)", "pod_id": "pod1", "s_lines": 3}
 NO_LINES = {"outcome": "no_sampler_lines", "why": "no pod sampler file", "pod_id": "pod1"}
+NO_LINES_LEAD = (
+    "a read for the pod sampler's lines that started 60 s or more after the check's first read"
+)
 
 
 def session(
@@ -563,19 +623,71 @@ def test_an_unknown_outcome_is_not_read(tmp_path: Path) -> None:
     assert ctx.report.stop is None
 
 
-@pytest.mark.parametrize(("value", "stops"), [(True, True), (False, False), (None, False)])
-def test_no_sampler_lines_stops_only_when_the_owner_said_so(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: bool | None, stops: bool
+@pytest.mark.parametrize("phase", ["8b", "70b"])
+def test_no_sampler_lines_stops_the_session_as_not_run(tmp_path: Path, phase: str) -> None:
+    """The owner's answer of 2026-12-13T14:39:32.669Z, as built (no monkeypatch): a sampler
+    that wrote no line in a read that started 60 s or more after the check's first read is
+    a D stop, named by its own outcome and by what that read found."""
+    t = Table(NO_LINES)
+    ctx, _, events = session(tmp_path, t, phase)
+    r = ctx.report
+    assert t.calls == ["c0", "c7", "c18"] and saved_before_stop(events)
+    assert r.stop is not None and r.stop["reason"] == CGROUP_STOP and r.exit_code == 4
+    assert r.not_run_stop and not r.failed and not r.passed
+    detail = r.stop["detail"]
+    assert detail.startswith(f"pod1: {NO_LINES_LEAD} found no pod sampler file (no_sampler_lines;")
+    assert "2026-12-13T14:39:32.669Z" in detail and "no_counter;" not in detail
+    rec = r.session["cgroup_check"]
+    assert rec["outcome"] == "no_sampler_lines" and rec["stops"] is True
+    assert "2026-12-13T14:39:32.669Z" in rec["rule"]
+    _, incomplete = m4.report_items_problems(r.to_json(), phase)
+    assert f"{NO_LINES_LEAD} found no pod sampler file (no_sampler_lines;" in incomplete[0]
+    assert "no cgroup counter found" not in incomplete[0]
+
+
+def test_a_start_line_only_d_stop_says_what_the_read_found(tmp_path: Path) -> None:
+    """A sampler that wrote its start line and then no s line: the stop text leads with the
+    record's own why (no s line after the start line), not "wrote no line"."""
+    ctx, k = make_ctx(tmp_path)
+    ssh_box(ctx, k, [ok(output(s_lines=0, with_counter=0))])
+    into: dict[str, Any] = {}
+    with pytest.raises(SessionStop) as e:
+        m4.after_wake_cgroup_check(ctx, "8b", pod.cgroup_check, into, lambda: None)
+    found = "found no s line after the sampler's start line after 60.0 s (13 reads)"
+    want = f"pod1: {NO_LINES_LEAD} {found} (no_sampler_lines; D,"
+    assert e.value.reason == CGROUP_STOP and e.value.detail.startswith(want)
+    assert "2026-12-13T14:39:32.669Z" in e.value.detail and "wrote no line" not in e.value.detail
+    assert into["cgroup_check"]["outcome"] == "no_sampler_lines"
+    assert m4.d_stop_what(into["cgroup_check"]) == e.value.detail.removeprefix("pod1: ")
+
+
+@pytest.mark.parametrize(("value", "stops"), [(True, True), (False, False)])
+def test_no_sampler_lines_stops_by_the_constant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: bool, stops: bool
 ) -> None:
+    """The stop follows `NO_LINES_STOPS` (True, the owner's answer); False is kept as the
+    control that the constant, not something else, makes this stop."""
     monkeypatch.setattr(pod, "NO_LINES_STOPS", value)
     ctx, _, events = session(tmp_path, Table(NO_LINES))
     r = ctx.report
     assert r.session["cgroup_check"]["stops"] is stops
     if stops:
         assert r.stop is not None and r.stop["reason"] == CGROUP_STOP and r.exit_code == 4
-        assert "wrote no line after the wake" in r.stop["detail"] and saved_before_stop(events)
+        assert "found no pod sampler file" in r.stop["detail"] and saved_before_stop(events)
     else:
         assert r.stop is None and r.passed and not r.not_run_stop
+
+
+def test_the_texts_tell_a_no_counter_stop_from_a_no_line_stop() -> None:
+    assert m4.d_stop_what({"outcome": "no_counter"}).startswith("no cgroup counter found")
+    no_lines = m4.d_stop_what({"outcome": "no_sampler_lines"})
+    assert "(no_sampler_lines;" in no_lines and "no cgroup counter" not in no_lines
+    assert no_lines.startswith(f"{NO_LINES_LEAD} found no sampler line (its why not recorded)")
+    assert "not recorded (None;" in m4.d_stop_what(None)
+    doc = d_stopped()
+    doc["session"]["cgroup_check"]["outcome"] = "no_sampler_lines"
+    _, incomplete = m4.report_items_problems(doc, "8b")
+    assert "(no_sampler_lines;" in incomplete[0] and "no cgroup counter" not in incomplete[0]
 
 
 def test_a_signal_during_the_save_before_a_d_stop_exits_1(tmp_path: Path) -> None:
@@ -725,6 +837,19 @@ def test_a_d_stop_on_disk_exits_4(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert code == 4
     doc = json.loads((ctx.acceptance_dir / "m4-8b.json").read_text())
     assert doc["session"]["cgroup_check"]["stops"] is True and doc["not_run_stop"] is True
+
+
+def test_a_no_line_d_stop_on_disk_exits_4_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, ctx = run_cmd(tmp_path, monkeypatch, None, NO_LINES)
+    assert code == 4
+    doc = json.loads((ctx.acceptance_dir / "m4-8b.json").read_text())
+    assert doc["session"]["cgroup_check"]["outcome"] == "no_sampler_lines"
+    assert doc["session"]["cgroup_check"]["stops"] is True and doc["not_run_stop"] is True
+    out = capsys.readouterr().out
+    assert f"NOT RUN (exit 4): stopped right after the wake, {NO_LINES_LEAD} found no pod" in out
+    assert "no cgroup counter found" not in out
 
 
 def test_a_d_stop_outside_the_acceptance_dir_exits_1(

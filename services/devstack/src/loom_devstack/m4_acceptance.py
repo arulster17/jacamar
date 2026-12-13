@@ -46,8 +46,10 @@ refuses to write over it); 2 a usage error (an
 steps cannot lower it: stop and go to the user); 4 incomplete: nothing failed, but an item
 was NOT RUN (a MANUAL step's timeout, C19 left mid-rollover, C3 without the other-IP host's
 report) or is missing (an `--only` run), or the session was stopped right after the wake
-with no cgroup counter found (D, `no_cgroup_counter`: NOT RUN, not a pass and not a FAIL;
-§3 stop rules): that never passes (§9 Q11, the user's rule of 2026-12-05).
+by D (`no_cgroup_counter`: no cgroup counter found, or, by the owner's answer of
+2026-12-13T14:39:32.669Z, the pod sampler wrote no line within 60 s after the wake; NOT
+RUN, not a pass and not a FAIL; §3 stop rules): that never passes (§9 Q11, the user's
+rule of 2026-12-05).
 The teardown is two runs (§9 Q17, D9): `teardown-money` while the box is still in an M4
 mode (the money step; refused by `loom-deploy` in mode m3), then `teardown` after the switch
 (`teardown` in mode m4 exits 1 by design: C18 checks the mode m3). M4 passes only when
@@ -1148,10 +1150,11 @@ def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], l
     items hold, never a pass and never a FAIL (reading 1), with its cleanup problems named
     (`M4Report.d_stop_problems`, recomputed from the report)."""
     if not_run_stop(doc):
+        session = doc.get("session")
+        record = session.get("cgroup_check") if isinstance(session, dict) else None
         text = (
-            "stopped right after the wake with no cgroup counter found (D, the owner's rule of"
-            " 2026-12-13T09:51:27.958Z): NOT RUN, not a pass and not a FAIL; nothing of it"
-            " counts (reading 1); incomplete"
+            f"stopped right after the wake, {d_stop_what(record)}: NOT RUN, not a pass and"
+            " not a FAIL; nothing of it counts (reading 1); incomplete"
         )
         problems = M4Report.judged(doc).d_stop_problems
         if problems:
@@ -1715,7 +1718,8 @@ def cgroup_row_problems(ctx: SessionCtx, numbers: dict[str, Any], *, ask: bool) 
     if not ask:
         return [refusal]
     prompt = (
-        "two paid starts in a row stopped right after the wake with no cgroup counter (D)."
+        "two paid starts in a row stopped right after the wake by D (no cgroup counter found,"
+        " or the pod sampler wrote no line within 60 s after the wake)."
         " The owner's rule (2026-12-13T09:51:27.958Z): 'after two such stops in a row, stop"
         ' and ask me\'. Answer only with the owner\'s word to go on: {"owner_words": "<the'
         ' owner\'s words, exact>", "owner_words_at": "<their time, ISO 8601 UTC>"}'
@@ -1955,8 +1959,29 @@ def run_step(ctx: SessionCtx, step: Step, table: ItemTable) -> None:
 # The record's `rule` (D, M4 spec §3 stop rules and §9 item 29).
 CGROUP_RULE = (
     "D, the owner's rule of 2026-12-13T09:51:27.958Z (M4 spec §3 stop rules, 'No cgroup"
-    " counter after the wake (D)', §9 item 29): a stop is NOT RUN, not a pass and not a FAIL"
+    " counter after the wake (D)', §9 item 29), with the owner's answer of"
+    " 2026-12-13T14:39:32.669Z (a pod sampler that wrote no line within 60 s after the wake"
+    " is a D stop): a stop is NOT RUN, not a pass and not a FAIL"
 )
+_D_RULE_AT = "the owner's rule of 2026-12-13T09:51:27.958Z"
+_D_NO_LINES_AT = "the owner's answer of 2026-12-13T14:39:32.669Z"
+
+
+def d_stop_what(record: Any) -> str:
+    """What a D stop found, by its check's record (both outcomes stop with the one reason
+    `no_cgroup_counter`; the outcome tells them apart in every text for the owner)."""
+    outcome = record.get("outcome") if isinstance(record, dict) else None
+    if outcome == "no_counter":
+        return f"no cgroup counter found (no_counter; D, {_D_RULE_AT})"
+    if outcome == "no_sampler_lines":
+        why = record.get("why") or "no sampler line (its why not recorded)"
+        return (
+            "a read for the pod sampler's lines that started 60 s or more after the check's"
+            f" first read found {why} (no_sampler_lines; D, {_D_RULE_AT}, and {_D_NO_LINES_AT})"
+        )
+    return f"its check's outcome not recorded ({outcome!r}; D, {_D_RULE_AT})"
+
+
 # The record a session with no pod sampler writes in place of D's check.
 CGROUP_SKIPPED = {
     "outcome": "skipped",
@@ -1977,7 +2002,9 @@ def after_wake_cgroup_check(
     trial, `m4_probe.run_probe`; `run` is "8b", "70b" or "trial"): `fn` reads the wake
     pod's sampler lines (`m4_items_pod.cgroup_check`); its record goes to
     `into["cgroup_check"]` with `checked_at` and `stops`. The stop outcomes: "no_counter",
-    and "no_sampler_lines" only when `m4_items_pod.NO_LINES_STOPS is True`. On a stop the
+    and "no_sampler_lines" (no line in a read that started 60 s or more after the check's
+    first read), by the owner's answer of
+    2026-12-13T14:39:32.669Z (`m4_items_pod.NO_LINES_STOPS`, True). On a stop the
     record is saved first (`save`: on disk before the pod is stopped, so a driver killed
     during the stop's wait still leaves it for the two-in-a-row count), then
     `SessionStop(CGROUP_STOP)` is raised; the loop's exit path stops the model, waits for
@@ -2021,13 +2048,11 @@ def after_wake_cgroup_check(
     if outcome == "no_counter":
         what = (
             f"the pod sampler's {record.get('s_lines')} s lines after its start line hold no"
-            " integer cg_cpu.nr_throttled"
+            f" integer cg_cpu.nr_throttled (no_counter; D, {_D_RULE_AT})"
         )
     else:
-        what = f"the pod sampler wrote no line after the wake ({record['why']})"
-    raise SessionStop(
-        CGROUP_STOP, f"{pod}: {what} (D, the owner's rule of 2026-12-13T09:51:27.958Z)"
-    )
+        what = d_stop_what(record)
+    raise SessionStop(CGROUP_STOP, f"{pod}: {what}")
 
 
 def _not_run(why: str) -> None:
@@ -2398,11 +2423,11 @@ def summary(ctx: SessionCtx) -> None:
             )
         else:
             say(
-                "NOT RUN (exit 4): stopped right after the wake, no cgroup counter found (D,"
-                " the owner's rule of 2026-12-13): not a pass and not a FAIL; nothing of this"
-                " session counts for any item; its money counts in M4's total; a new session"
-                " may start on this release once C0's money check allows; after two such"
-                " stops in a row, stop and ask the owner"
+                "NOT RUN (exit 4): stopped right after the wake,"
+                f" {d_stop_what(r.session.get('cgroup_check'))}: not a pass and not a FAIL;"
+                " nothing of this session counts for any item; its money counts in M4's"
+                " total; a new session may start on this release once C0's money check"
+                " allows; after two such stops in a row, stop and ask the owner"
             )
         for i in r.items:
             if i.status == "FAIL":

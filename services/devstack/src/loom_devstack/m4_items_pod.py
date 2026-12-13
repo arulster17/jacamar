@@ -497,21 +497,28 @@ out.write("""
 CGROUP_LOG_DIR = "/var/log/loom/podstats"  # serve_bootstrap's LOG_DIR + the sampler's own
 # How long the check waits for the sampler's first lines, and how often it reads again:
 # when the read worked but found no sampler file, no start line, or no `s` line after it, it
-# reads again every CGROUP_CHECK_EVERY_S, starting no new read later than
-# CGROUP_CHECK_WAIT_S after its first one. Who needs them: D's check. Where they come from:
-# the sampler writes its start line at most SMI_PROBE_TIMEOUT_S (30 s) after it starts, then
-# an `s` line every EVERY_S (1 s) (pod_sampler.py), doubled: bounds of this build's choosing,
-# not rule numbers. One SSH call takes at most CGROUP_CHECK_SSH_TIMEOUT_S + 60 s (pod_sh's
-# exec margin), so the check takes about 150 s at worst (COMPUTED); a failed call is not
-# retried (it is not "no counter"). No time box, plan or cap number changes for it.
+# reads again every CGROUP_CHECK_EVERY_S until a read that started at least
+# CGROUP_CHECK_WAIT_S after its first one (the last sleep is cut short to land on it; a read
+# that started before then and ended after it is followed by one more at once), so a
+# "no_sampler_lines" stop always rests on a read made 60 s or more after the wake. Who needs
+# them: D's check. Where they come from: the sampler writes its start line at most
+# SMI_PROBE_TIMEOUT_S (30 s) after it starts, then an `s` line every EVERY_S (1 s)
+# (pod_sampler.py), doubled: bounds of this build's choosing, not rule numbers (the 60 s is
+# the one the owner's answer below names). One SSH call takes at most
+# CGROUP_CHECK_SSH_TIMEOUT_S + 60 s (pod_sh's exec margin), so the check takes about 240 s at
+# worst (COMPUTED: 60 + 90 + 90 s, a read of 90 s that started just before the 60 s, then
+# one more of 90 s); a failed call is not retried (it is not "no counter"). No time box,
+# plan or cap number changes for it.
 CGROUP_CHECK_WAIT_S = 60.0
 CGROUP_CHECK_EVERY_S = 5.0
 CGROUP_CHECK_SSH_TIMEOUT_S = 30.0
-# NOT ANSWERED YET (P1, put to the owner 2026-12-13): the owner decides whether a sampler
-# that wrote no line after the wake stops the session. Set to True or False only from the
-# owner's answer, quoted here exactly with its time.
-# (The driver treats only `is True` as a stop: None, the value until then, goes on.)
-NO_LINES_STOPS: bool | None = None
+# D's no-line case (P1). The operator's question, as sent at 2026-12-13T14:20:29.946Z (the
+# operator's words, not the owner's): "Should a pod sampler that wrote no line at all within 60 s
+# after the wake stop the session as a D stop?" The owner's answer, typed at
+# 2026-12-13T14:39:32.669Z (exact): "Yes: a sampler that wrote no line within 60 s after the wake
+# stops the session as a D stop. Your four design choices stand." So a read that worked and found no
+# sampler line after the check's wait ("no_sampler_lines") is a D stop.
+NO_LINES_STOPS: bool = True
 CGROUP_OUTCOMES = ("counter_found", "no_counter", "no_sampler_lines", "not_read")
 _COUNTS = ("files", "unreadable", "s_lines", "with_counter", "bad_lines", "partial")
 
@@ -579,14 +586,17 @@ def parse_cgroup_check(stdout: str) -> dict[str, Any]:
     - "no_counter": the read worked, a parsed start line, at least one parsed `s` line
       after it, none with the counter, and no unparsable line: the stop;
     - "no_sampler_lines": the read worked and found no sampler file, no start line, or no
-      `s` line after the start line (`cgroup_check` reads again while it waits; whether it
-      stops is `NO_LINES_STOPS`);
+      `s` line after the start line (`cgroup_check` reads again while it waits; after the
+      wait it is a D stop, `NO_LINES_STOPS`, the owner's answer of
+      2026-12-13T14:39:32.669Z);
     - "not_read", with its cause: no python3, no end line (output cut or the script died),
       output that does not parse, a sampler file that exists but could not be read
       (`unreadable`, even beside a counter: the file not read may hold the last start
       line), an unparsable start line or unparsable sampler lines with no counter, or `s`
-      lines with no start line before them. A read that failed is never "no counter
-      found" and never "no sampler file"."""
+      lines with no start line before them, or counts that contradict each other (lines
+      counted from no file, `s` line times or a counter with no `s` line or no counter
+      counted). A read that failed is never "no counter found" and never "no sampler
+      file"."""
     lines = [ln.strip() for ln in stdout.splitlines()]
     if "no-python3" in lines:
         return _not_read("no python3 on the pod")
@@ -618,6 +628,15 @@ def parse_cgroup_check(stdout: str) -> dict[str, Any]:
                 raise ValueError("the start line's keys are not an object")
         if rec["with_counter"] > rec["s_lines"]:
             raise ValueError("more lines with a counter than s lines")
+        # Counts the script cannot print together: never read as a missing line or counter.
+        if rec["files"] == 0 and (
+            start is not None or rec["s_lines"] or rec["bad_lines"] or rec["partial"]
+        ):
+            raise ValueError("lines counted from no file")
+        if rec["s_lines"] == 0 and (rec["first_t"] is not None or rec["last_t"] is not None):
+            raise ValueError("s line times with no s line")
+        if rec["with_counter"] == 0 and rec["last_nr_throttled"] is not None:
+            raise ValueError("a counter value with no line holding it")
     except (ValueError, TypeError) as e:
         return _not_read(f"output that does not parse: {type(e).__name__}: {e}"[:300])
     if isinstance(start, dict):
@@ -659,18 +678,22 @@ def parse_cgroup_check(stdout: str) -> dict[str, Any]:
 def cgroup_check(ctx: SessionCtx) -> dict[str, Any]:
     """D's read of the wake pod's sampler lines (`parse_cgroup_check` gives the outcome):
     one SSH call as root over the manager's pinned SSH (`pod_sh`); while the outcome is
-    "no_sampler_lines" it reads again every `CGROUP_CHECK_EVERY_S`, starting no new read
-    later than `CGROUP_CHECK_WAIT_S` after its first. A failed call is not retried: the
-    outcome is "not_read" with its cause, at once (it is not "no counter found"). Lets a
-    `SessionStop` (a signal, the time box during its sleeps) through. The stop itself, and
-    whether "no_sampler_lines" stops (`NO_LINES_STOPS`), are decided by
-    `m4_acceptance.after_wake_cgroup_check`."""
+    "no_sampler_lines" it reads again every `CGROUP_CHECK_EVERY_S` until a read that
+    started at least `CGROUP_CHECK_WAIT_S` after its first (the last sleep cut short to
+    land on it), so "no_sampler_lines" is returned only from such a read (`last_read_s`).
+    A failed call is not retried: the outcome is "not_read" with its cause, at once (it is
+    not "no counter found"). Lets a `SessionStop` (a signal, the time box during its
+    sleeps) through. The stop itself is made by `m4_acceptance.after_wake_cgroup_check`:
+    "no_counter", and "no_sampler_lines" by the owner's answer of 2026-12-13T14:39:32.669Z
+    (`NO_LINES_STOPS`)."""
     row = ctx.ready_pod()
     script = cgroup_check_script()
     t0 = ctx.clock.monotonic()
     reads = 0
+    last_read_s = 0.0
     while True:
         reads += 1
+        last_read_s = ctx.clock.monotonic() - t0
         try:
             out = pod_sh(ctx, row, script, timeout_s=CGROUP_CHECK_SSH_TIMEOUT_S)
         except SessionStop:
@@ -679,15 +702,17 @@ def cgroup_check(ctx: SessionCtx) -> dict[str, Any]:
             rec = _not_read(f"the read over SSH failed: {type(e).__name__}: {e}"[:300])
             break
         rec = parse_cgroup_check(out)
-        if rec["outcome"] != "no_sampler_lines":
+        if rec["outcome"] != "no_sampler_lines" or last_read_s >= CGROUP_CHECK_WAIT_S:
             break
-        if ctx.clock.monotonic() - t0 + CGROUP_CHECK_EVERY_S > CGROUP_CHECK_WAIT_S:
-            break
-        ctx.sleep(CGROUP_CHECK_EVERY_S)
+        left = CGROUP_CHECK_WAIT_S - (ctx.clock.monotonic() - t0)
+        if left > 0:
+            ctx.sleep(min(CGROUP_CHECK_EVERY_S, left))
+        else:  # this read started before the wait's end and ended after it: one more now
+            ctx.checkpoint()
     waited = round(ctx.clock.monotonic() - t0, 1)
     if rec["outcome"] == "no_sampler_lines":
         rec["why"] = f"{rec['why']} after {waited} s ({reads} reads)"
-    rec.update(pod_id=row.pod_id, reads=reads, waited_s=waited)
+    rec.update(pod_id=row.pod_id, reads=reads, waited_s=waited, last_read_s=round(last_read_s, 1))
     return rec
 
 

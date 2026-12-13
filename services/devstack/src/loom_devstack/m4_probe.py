@@ -24,8 +24,10 @@ a pass or a FAIL, and its numbers never set or move an allowance, a validity num
 other value. In this mode the probe runs, on one paid 8B pod, within the probe's own money
 plan below (its cap, $2.50 at most, its time box, M4's own rule): C7's wake; then D's
 check of the pod sampler's lines (`cgroup_check`, since the release after 8b8a19c; with no
-cgroup counter the run stops, `exit_reason` `no_cgroup_counter`: NOT RUN, and the stop
-counts toward the two-in-a-row limit); every arm's C10 preflight once (the gateway's,
+cgroup counter, or, by the owner's answer of 2026-12-13T14:39:32.669Z, no sampler line
+within 60 s after the wake, the run stops, `exit_reason` `no_cgroup_counter` and the
+record's outcome `no_counter` or `no_sampler_lines`: NOT RUN, and the stop counts toward
+the two-in-a-row limit); every arm's C10 preflight once (the gateway's,
 the direct path's and B's, `m4_items_load.c10_preflight` with the bare arm; B's is
 recorded by cause, `faults`, and as in C10 a failed one does not stop the run); then
 `BARE_TRIAL_ORDER`, paired direct and bare repetitions of the one fixed repetition
@@ -1970,9 +1972,10 @@ def cmd_probe(args: argparse.Namespace, table: ProbeTable | None = None) -> int:
     """Exit 0: the probe ran every step it was asked to (a step's error is in its record);
     1: it stopped (refused before the wake, a stop rule, a signal, a driver error); 3: its
     money does not fit (before the preflight). Never a verdict. A bare trial stopped right
-    after the wake with no cgroup counter (D) exits 1 with `exit_reason`
-    `no_cgroup_counter` naming it: NOT RUN, counted toward the two-in-a-row limit, and not
-    "the second trial pod" (reading 4)."""
+    after the wake by D (no cgroup counter, or no sampler line within 60 s after the wake:
+    its `cgroup_check` outcome) exits 1 with `exit_reason` `no_cgroup_counter` naming it:
+    NOT RUN, counted toward the two-in-a-row limit, and not "the second trial pod"
+    (reading 4)."""
     try:
         with drv.session_lock(Path(args.acceptance_dir)):
             return _probe(args, table)
