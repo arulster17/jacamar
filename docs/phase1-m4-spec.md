@@ -508,8 +508,9 @@ playground.
   automatically detected invalid measurement); its stop stays recorded as it is.
 - **No cgroup counter after the wake (D)** (the user, 2026-12-13T09:51:27.958Z, §9 item 29, exact: "D: stop the session right after the wake when no cgroup counter is found. My rule for recording such a stop: the session never started measuring, so it is NOT RUN, not a pass and not a FAIL; its money counts in M4's total; a new session may start at once on the same release, like the slow-download case; after two such stops in a row, stop and ask me. Put that wording in the PR. If you see a problem with it, tell me before you build on it.";
   "reading 1" to "reading 4" below are the operator's readings, which the user said yes to
-  at 10:04:16.998Z, §9 item 29; the rest is the operator's build, and each choice in it is
-  marked). In the 8B and the 70B session right after C7 (before C13 and before the trickle
+  at 10:04:16.998Z, §9 item 29; everything else in this bullet, outside the user's quoted
+  words and the four readings, is the operator's build, whether or not a choice is marked
+  as the operator's). In the 8B and the 70B session right after C7 (before C13 and before the trickle
   starts), and in the trial pod (`probe --bare-trial`) right after its wake, the driver
   reads the pod sampler's file on the wake pod over the manager's SSH
   (`m4_items_pod.cgroup_check`): the sampler's last `start` line (its `version`, `cgroup`,
@@ -518,13 +519,15 @@ playground.
   line with an integer `cg_cpu.nr_throttled` (reading 3's test; "integer" is the
   operator's reading of its "number", the judge's own reading of the counter), the driver
   saves the check's record in the report and stops the session (`SessionStop`
-  `no_cgroup_counter`): it stops the model, waits for no live pod, runs the session's C18,
-  writes the report and exits 4. The report records `stop.reason` `no_cgroup_counter` and
-  `not_run_stop` true; its C0 and C7 keep what they recorded, but nothing of the session
+  `no_cgroup_counter`): it stops the model and waits for no live pod; in the 8B and the 70B
+  session it then runs the session's C18, writes the report and exits 4; the trial pod's
+  `probe` runs no C18, writes its report and exits 1, as on every probe stop, with
+  `stop.reason` and `exit_reason` `no_cgroup_counter` (§7). The session's report records
+  `stop.reason` `no_cgroup_counter` and `not_run_stop` true; its C0 and C7 keep what they recorded, but nothing of the session
   counts for any item and the next session measures everything again (reading 1), so a C7
   FAIL recorded before the stop does not stand, and the operator tells the user when that
   happens; `verdict`, C0's checks of an earlier report and the 70B's C0 read it as
-  incomplete, never a pass and never a FAIL. If the stop's own cleanup failed
+  incomplete, never a pass and never a FAIL. If a session's D stop's own cleanup failed
   (`d_stop_problems`: its C18 FAIL or NOT RUN, or no C18 recorded at all; the run ended as
   another stop, such as a signal during the save just before the D stop, whose C18 is NOT
   RUN and whose `teardown-money` is owed; pods still live after the stop; or the pod rows
@@ -548,10 +551,12 @@ playground.
   the same two-in-a-row limit"); only a check that found a counter, or the user's word,
   ends a row (the operator's stricter reading; a read that failed ends no row). After two
   D stops in a row they refuse every paid start unless the operator answers the MANUAL
-  step `cgroup-reopen` with the user's words and their time, given after the second stop;
+  step `cgroup-reopen` with the user's words and their time, given after the second stop
+  (a time not after that stop, or later than the driver's clock, is refused);
   the driver keeps that answer in `m4-cgroup-reopens.json` (how "stop and ask me" is
   enforced is the operator's choice). A read that failed (the SSH call, no `python3` on
-  the pod, the output cut, unparsable sampler lines) is recorded (`cgroup_check.outcome`
+  the pod, the output cut, unparsable sampler lines, a sampler file that exists but could
+  not be opened or read, or is not a regular file) is recorded (`cgroup_check.outcome`
   `not_read`, with the cause) and is not a stop: it is not the user's
   "no cgroup counter is found".
   Not in the rehearsal (mock pods run no sampler): its report records the check
@@ -711,7 +716,8 @@ kept). None of this is read by a pass rule, and none of it changes C9's, C10's o
   engine's cgroup from the engine's `/proc/<pid>/cgroup` and its own `/proc/self/mountinfo`
   (cgroup v2, v1 and hybrid, with or without a cgroup namespace, a sub-tree bind-mounted or
   the whole tree visible), uses a directory only when it lies at the engine's path under
-  the mount's root and its `cgroup.procs` lists the engine's pid (else that domain's files
+  the mount's root and its `cgroup.procs` lists the engine's pid (on a v1 hierarchy only,
+  `tasks` when the directory has no `cgroup.procs`; else that domain's files
   are not read; never a bare mount point, which could be the host's root cgroup and give a
   false zero rise), and records `cgroup_facts` in its start line (`version` 3): the raw
   `/proc/<pid>/cgroup` text, the mounts at, under and above `/sys/fs/cgroup` and every
@@ -719,7 +725,12 @@ kept). None of this is read by a pass rule, and none of it changes C9's, C10's o
   the kernel release, each hierarchy's candidate directories and their check, the
   directories chosen, why each missing file is missing, and the CPU quota of the engine's
   cgroup and of each visible level above it up to its mount (`quota_levels`,
-  `quota_nearest_set`). These are the engine user's view (uid 10003); root's view is not
+  `quota_nearest_set`). When the membership check could not be made (the sampler's user
+  could not read the pid list), the hierarchy's refusal says so in words, distinct from
+  the refusal for a list that was read and does not hold the engine's pid. When the search
+  itself raised an unexpected error, `cgroup_facts.search_err` names it and the sampler
+  still writes its start line and `s` lines, with `cg_cpu` null: the counter reads as not
+  found, never as zero. These are the engine user's view (uid 10003); root's view is not
   recorded. C10's B validity reads its `nr_throttled` (item 28) and D reads its lines
   right after the wake (§3 stop rules). At most about 2 x 32 MiB on the pod. What it records
   follows the read-only research on vLLM 0.30.0 pauses of 2026-12-09 (operator notes,
@@ -2661,11 +2672,12 @@ answer recorded in 19 (2026-12-10: the probe pod).
     2. "A new session may start at once." C0 refuses a start until RunPod's bill for the stopped pod has settled. That took 59 minutes on 12-12, and today's trial pod was still not settled 39 minutes after it ended. My reading: "at once" means no new ask, as soon as C0's money check allows.
     3. "No cgroup counter is found." My test would be the one the judge uses: after the wake, the sampler's lines hold no `nr_throttled` number. Your wording does not cover a counter that is found but can never rise because the CPU quota sits on a parent cgroup. Under the approved package that reads as a zero rise. My reading for that case: B records the quota, the report shows it, and I tell you when it happens; no stop unless you say so.
     4. Scope. My reading: D applies to the 8B, the 70B and the trial pod alike. A trial pod stopped by D would not use up "the second trial pod", under the same two-in-a-row limit. On the 70B each such stop costs about $1.10 to $2.93 (an estimate from its cold-start time and price); on the 8B about $0.10.
+
     The user's answer, typed at 2026-12-13T10:04:16.998Z (user.txt line 325), exact: "Yes to all four readings as you wrote them. Record that, then tell me and I will clear you." So the four readings are the operator's readings that the user said yes to; they are not the user's words.
     - "No pin": `deploy/serving.m4-8b.yaml` keeps `placement.data_center_prefixes: ["US-"]`.
     - "The rule for an unread counter stays as approved": item 28's class (2) for an unread `nr_throttled` (the package's rule 4: "C10 is NOT RUN, never a pass, and not re-run", docs/m4-c10-bare-arm-package.md) and every text, allowance and B validity number of the package are unchanged; a new session after a D stop is a new session, not a re-run of C10 within one.
     - B, as built (the operator's): §5, "Pod-side records" (`pod_sampler.py`, `version` 3, `cgroup_facts`, with the quota of each visible level above the engine's cgroup; the engine user's view only).
-    - D, as built (the operator's): §3 stop rules, "No cgroup counter after the wake (D)"; §4 C0; §7 exit codes and verdict. The two-in-a-row count is read from the session and probe reports; a D stop whose cleanup failed exits 1. It adds no pass limit; its only number from the user is "two"; its waits are bounds of the build's choosing.
+    - D, as built (the operator's): §3 stop rules, "No cgroup counter after the wake (D)"; §4 C0; §7 exit codes and verdict. The two-in-a-row count is read from the session and probe reports; a session's D stop exits 4, or 1 when its cleanup failed or its report is not on disk; the trial pod's `probe` exits 1 on every stop, this one included. It adds no pass limit; its only number from the user is "two"; its waits are bounds of the build's choosing.
     - The second trial pod: item 28's "A second trial pod needs a new yes." is answered by the user's line "Yes to a second trial pod on the new release, cap 2.50, same overrun terms as the first."; a trial pod stopped by D is not that second trial pod (reading 4).
 
 The questions as first asked:
