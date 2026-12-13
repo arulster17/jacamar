@@ -137,7 +137,7 @@ export function Pricing({ models }: { models: HomeModel[] | null }) {
             Priced per million tokens, from measured cost.
           </h2>
           <a href={COST_MODEL_URL} className={`${textLink} inline-flex min-h-11 items-center font-semibold underline`}>
-            How prices are set
+            How cost is measured
           </a>
         </div>
         <PriceTable models={models} />

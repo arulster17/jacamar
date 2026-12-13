@@ -129,15 +129,17 @@ function ResultCards() {
       {RESULT_ROWS.map((r) => (
         <li key={r.detail} className={`flex flex-col gap-3 p-5 ${r.selected ? "bg-home-raised" : "bg-home-ground"}`}>
           <div className="flex items-start justify-between gap-3">
-            <span className="font-display text-[18px] leading-[1.25] font-semibold">{r.name}</span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="font-display text-[18px] leading-[1.25] font-semibold">{r.name}</span>
+              <p className={`${mono} text-[13px] text-home-muted`}>
+                <DetailParts detail={r.detail} />
+              </p>
+            </div>
             <span className="flex shrink-0 flex-col items-end gap-1.5">
               <span className={fieldLabel}>Lab verdict</span>
               <Verdict selected={r.selected} />
             </span>
           </div>
-          <p className={`${mono} text-[13px] text-home-muted`}>
-            <DetailParts detail={r.detail} />
-          </p>
           {/* Three columns from md: below it a third column is too narrow for the gate's note, which does not wrap. */}
           <dl className="grid grid-cols-2 gap-4 md:grid-cols-3">
             <div className="flex flex-col gap-1.5">
