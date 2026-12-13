@@ -1,0 +1,28 @@
+// Shared class strings for the home page (Tailwind utilities on the home-* tokens in
+// globals.css). Rufous is the main action only; gold is hover and focus.
+
+export const focusRing =
+  "focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-home-gold focus-visible:outline-solid";
+
+/** The same ring drawn inside: for a control at the edge of a box that clips (the code card). */
+export const focusRingInset =
+  "focus-visible:outline-2 focus-visible:-outline-offset-3 focus-visible:outline-home-gold focus-visible:outline-solid";
+
+export const container = "mx-auto w-full max-w-[1120px] px-5 sm:px-8";
+
+export const mono = "font-code tabular-nums";
+
+export const eyebrow = `${mono} text-[13px] uppercase tracking-[0.1em] text-home-emerald`;
+
+export const h2 =
+  "font-display text-[clamp(30px,6vw,44px)] font-bold leading-[1.05] tracking-[-0.02em] text-balance";
+
+export const btnMain = `inline-flex items-center justify-center gap-2.5 rounded-[3px] bg-home-rufous font-semibold text-home-ink no-underline transition-colors hover:bg-home-rufous-hover hover:text-home-ink ${focusRing}`;
+
+export const btnGhost = `inline-flex items-center justify-center rounded-[3px] border border-home-line font-semibold text-home-text no-underline transition-colors hover:border-home-gold hover:text-home-gold ${focusRing}`;
+
+export const textLink = `text-home-emerald underline-offset-4 transition-colors hover:text-home-gold ${focusRing}`;
+
+export const navLink = `inline-flex min-h-11 items-center text-home-text no-underline transition-colors hover:text-home-gold ${focusRing}`;
+
+export const tableHead = `${mono} px-6 py-3.5 text-[12px] font-medium uppercase tracking-[0.06em] text-home-muted`;

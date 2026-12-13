@@ -1,0 +1,132 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+
+import { CODE_LINES, codeText, type CodeToken } from "./content";
+import { CopyButton } from "./copy-button";
+import { ArrowShort, Square } from "./icons";
+import { btnGhost, btnMain, container, mono, textLink } from "./styles";
+
+const TOKEN_CLASS: Record<NonNullable<CodeToken["kind"]>, string> = {
+  kw: "text-home-muted",
+  str: "text-home-emerald",
+  val: "text-home-gold",
+};
+
+function Tokens({ tokens }: { tokens: CodeToken[] }): ReactNode {
+  return tokens.map((tok, i) =>
+    tok.kind ? (
+      <span key={i} className={TOKEN_CLASS[tok.kind]}>
+        {tok.text}
+      </span>
+    ) : (
+      tok.text
+    ),
+  );
+}
+
+/** The code card: the shown text and the copied text come from the same lines. */
+function CodeCard({ apiBase }: { apiBase: string }) {
+  const lines = CODE_LINES(apiBase);
+  return (
+    <div>
+      <figure className="m-0 overflow-hidden rounded-[3px] border border-home-line bg-home-surface">
+        <div aria-hidden="true" className="h-[3px] bg-[linear-gradient(90deg,#0F7D5C,#34C491,#DDB65E,#E0722F)]" />
+        <figcaption
+          className={`${mono} flex h-11 items-center justify-between gap-4 border-b border-home-line pl-4 text-[12px] tracking-[0.04em] sm:pl-6`}
+        >
+          <span className="truncate text-home-muted">Python · OpenAI SDK</span>
+          <span className="flex h-full shrink-0 items-center">
+            <span className="hidden text-home-gold min-[400px]:inline">Change two lines</span>
+            <span aria-hidden="true" className="ml-4 hidden h-5 w-px bg-home-line min-[400px]:block" />
+            <CopyButton text={codeText(apiBase)} />
+          </span>
+        </figcaption>
+        <pre
+          className={`${mono} overflow-x-auto p-4 text-[12.5px] leading-5 text-home-text sm:p-6 sm:text-[14px] sm:leading-[22px]`}
+        >
+          <code className="block min-w-max">
+            {lines.map((line, i) => {
+              const nl = i < lines.length - 1 ? "\n" : "";
+              return line.highlight ? (
+                <span
+                  key={i}
+                  className="-mx-4 block bg-home-raised px-4 shadow-[inset_2px_0_0_#DDB65E] sm:-mx-6 sm:px-6"
+                >
+                  <Tokens tokens={line.tokens} />
+                  {nl}
+                </span>
+              ) : (
+                <span key={i}>
+                  <Tokens tokens={line.tokens} />
+                  {nl}
+                </span>
+              );
+            })}
+          </code>
+        </pre>
+      </figure>
+      <p className={`${mono} mt-3 text-[12px] text-home-muted`}>
+        Each response carries its cost in the X-Loom-Cost-USD header.
+      </p>
+    </div>
+  );
+}
+
+export function Hero({ apiBase }: { apiBase: string }) {
+  return (
+    <section aria-labelledby="hero-heading">
+      <div className={`${container} pt-12 pb-14 lg:pt-20 lg:pb-[72px]`}>
+        <div className="flex items-center gap-4">
+          <p className={`${mono} text-[13px] tracking-[0.08em] whitespace-nowrap text-home-muted uppercase`}>
+            Inference for open-weight LLMs
+          </p>
+          <span aria-hidden="true" className="flex flex-1 items-center">
+            <span className="h-px flex-1 bg-home-line" />
+            <Square />
+          </span>
+        </div>
+        <h1
+          id="hero-heading"
+          className="mt-8 font-display text-[clamp(34px,8.5vw,64px)] leading-[1.02] font-bold tracking-[-0.025em]"
+        >
+          <span className="block">Open-weight models.</span>
+          <span className="block">
+            <span className="whitespace-nowrap">OpenAI-compatible</span> API.
+          </span>
+          <span className="block">
+            Prices set by <span className="text-home-emerald">measurement.</span>
+          </span>
+        </h1>
+        <div className="mt-10 grid grid-cols-1 items-start gap-10 lg:mt-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14">
+          <div className="flex flex-col gap-8">
+            <p className="max-w-[46ch] text-[17px] leading-[1.6] text-pretty text-home-muted sm:text-[19px]">
+              Works with the OpenAI SDKs: change the base URL and the key. Every price starts from what the model
+              measured to cost at our latency target, on rented GPUs.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/signin" className={`${btnMain} min-h-[52px] px-6 text-[16px]`}>
+                Request access
+                <ArrowShort />
+              </Link>
+              <a href="#pricing" className={`${btnGhost} min-h-[52px] px-6 text-[16px]`}>
+                See pricing
+              </a>
+            </div>
+            <div className="flex flex-col gap-2 text-[14px] text-home-muted">
+              <p>
+                Approved accounts start with <span className={`${mono} text-home-text`}>$5</span> of free credit.
+              </p>
+              <p className="md:hidden">
+                Have an account?{" "}
+                <Link href="/signin" className={textLink}>
+                  Sign in
+                </Link>
+              </p>
+            </div>
+          </div>
+          <CodeCard apiBase={apiBase} />
+        </div>
+      </div>
+    </section>
+  );
+}
