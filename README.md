@@ -17,7 +17,7 @@ and commands keep it.
   retry-and-resend check, which is partly done ([record](docs/phase1-m3-acceptance.md)).
 - Anyone can request an account at [jacamar.dev](https://jacamar.dev) by signing in with an
   email link or Google. A person reviews each one, and approved accounts start with $5 of
-  free credit ([local development](docs/local-dev.md#the-whole-stack)). Payments run in
+  free credit ([record](docs/phase1-m3-acceptance.md)). Payments run in
   Stripe test mode, so no real money changes hands.
 - Real-GPU serving through the platform has **not passed** its acceptance test. Qwen3-8B on
   one L40S GPU has served through the live gateway in paid test sessions, and the
@@ -30,10 +30,10 @@ and commands keep it.
 
 Measured on RunPod and AWS GPUs; [how the lab measures](#how-the-lab-measures).
 
-- **Llama 3.3 70B in FP8 held 2 req/s on a 2x H100 pod where BF16 held 0.5**, and passed the quality gate on every task. Blended cost fell from $2.37 to $0.546 per 1M tokens, still 2.60x DeepInfra's FP8 list price. Both loads are grid points (FP8 failed at 4 req/s), and the BF16 result is untrusted (its run-to-run variation was over 10%). [Write-up](docs/writeups/70b-fp8-on-h100.md).
+- **Llama 3.3 70B in FP8 cut blended cost from $2.37 to $0.546 per 1M tokens on a 2x H100 pod** against BF16, and passed the quality gate on every task. That is still 2.60x DeepInfra's FP8 list price; the BF16 result is untrusted (its run-to-run variation was over 10%), and the load gain is bounded by the search grid. [Write-up](docs/writeups/70b-fp8-on-h100.md).
 - **The quality gate caught two engines breaking strict tool calling on Qwen3-8B.** SGLang 0.5.21 scored 11.11 points lower than vLLM on it ([result](docs/benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)). TensorRT-LLM in BF16 scored 13.83 points lower than vLLM BF16, because its parser forced a prefix without the space Qwen3 writes. That was reported upstream as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), and a fix was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906). TensorRT-LLM has since been removed from the lab ([TensorRT-LLM archive](docs/archive/tensorrt-llm.md)).
 - **The cheaper 8B setups did not ship.** FP8 weights with an FP8 KV cache served Qwen3-8B chat at 2.4x BF16's rate for 45% of its blended cost. Its gate was inconclusive on RunPod and failed IFEval on AWS, so BF16 stays the only shipped 8B setup ([sweep](docs/benchmark-lab.md#qwen3-8b-config-sweep-result-7a8237d0-2026-10-10)).
-- **Why that setup gave 2.4x and not the ~2.8-3.1x decode alone would give:** at its goodput it handles 2.4x the prompts, but FP8 prefill is only 1.3x faster per token, so steps that carry a prompt chunk take 33% of its GPU time against 17% for BF16, and those slow steps are the tokens the p95 counts ([roofline and profiling](docs/perf/roofline-and-profiling.md)).
+- **Why that setup gave only 2.4x:** decode alone would give ~2.8-3.1x, but FP8 prefill is only 1.3x faster per token, and the slow steps that carry a prompt chunk are the tokens the p95 counts ([roofline and profiling](docs/perf/roofline-and-profiling.md)).
 
 ![Qwen3-8B config sweep: goodput and cost per config, gate verdict marked](docs/img/8b-config-sweep.png)
 
@@ -128,30 +128,30 @@ Code is in `bench/`, `services/` and `apps/web/`; Terraform and deploy tooling a
 
 ## What is and is not done
 
-**Done**
+**Built and checked** (exceptions named in each line and under Not done)
 
-- Benchmark lab: of its 19 acceptance items, 16 met, 1 changed by a recorded decision, 1 deferred to a later phase by the brief, and 1 partly done (the results site, below) ([record](docs/phase0-acceptance.md)).
+- Benchmark lab: of its 19 acceptance items, 16 met, 1 changed by a recorded decision, 1 deferred to a later phase by the original project brief, and 1 partly done (the results site, below) ([record](docs/phase0-acceptance.md)).
 - The whole platform on a laptop with mock GPUs: all ten checks passed. Gateway median added latency 4.9 ms; zero balance overshoot under 64 concurrent requests; a revoked key refused 3 ms after the revoke commits ([record](docs/phase1-m1-acceptance.md)).
-- The GPU pool manager, tested offline against fakes: the stack run passed every check ([record](docs/phase1-m2-acceptance.md)).
-- The AWS deployment at jacamar.dev: every live check passed except the Stripe retry-and-resend check, which is partly done. On mock pods the gateway added a median of 6.294 ms ([record](docs/phase1-m3-acceptance.md)).
+- The GPU pool manager, tested offline against fakes: the full-stack test run passed every check ([record](docs/phase1-m2-acceptance.md)).
+- The AWS deployment at jacamar.dev: live; all live checks passed but one, the Stripe retry-and-resend check, which is partly done. On mock pods the gateway added a median of 6.294 ms ([record](docs/phase1-m3-acceptance.md)).
 
 **Not done**
 
-- Real GPUs behind the live gateway: not passed ([record](docs/phase1-m4-acceptance.md)). The latency-under-load check failed in every paid Qwen3-8B session that measured it: on 2026-12-05, 2026-12-09, 2026-12-10 and 2026-12-12. The record covers the sessions up to 2026-12-10; the 2026-12-12 failure is so far recorded only in [the M4 spec](docs/phase1-m4-spec.md), §9 item 28. In the recorded sessions, the check of our spend against RunPod's bill failed on 2026-12-09 and is pending for 2026-12-10, and the gateway overhead check at low load passed on 2026-12-09 and 2026-12-10 and failed on 2026-12-05.
-- The FP8 smoke test (a short paid bench run before the 70B session) and the 70B session: not run; both wait until an 8B session passes every item.
-- Pod certificate rollover (replacing the certificate authority behind the gateway-to-pod mTLS): partly in the sessions of 2026-12-09 and 2026-12-10. Each time, 4 requests got a 503 with Retry-After while the pool manager restarted, which the check's current rule allows; the check is partly because the pod proxies' logs were not read over the whole rollover. A rollover with no failed request is planned for a later milestone.
+- Real GPUs behind the live gateway: not passed ([record](docs/phase1-m4-acceptance.md)). The latency-under-load check failed in all four paid Qwen3-8B sessions that measured it. The record holds the first three; the fourth is not in it yet, and its failure is stated in [the real-GPU serving spec](docs/phase1-m4-spec.md), §9 item 28 ("The FAILs of 12-09, 12-10 and 12-12 stand"). Other checks also failed in some of those sessions (our spend against RunPod's bill, and the gateway's added time at low load) or are still pending; the record lists each session's results.
+- The FP8 smoke test (a short paid bench run before the 70B session) and the 70B session: not run; both wait until an 8B session passes every item ([record](docs/phase1-m4-acceptance.md)).
+- Pod certificate rollover (replacing the certificate authority behind the gateway-to-pod mTLS): partly. In each of the two latest recorded sessions, 4 requests got a 503 with Retry-After while the pool manager restarted, which the check's current rule allows; it is partly because the pod proxies' logs were not read over the whole rollover ([record](docs/phase1-m4-acceptance.md)). A rollover with no failed request is planned for later.
 - Stripe webhook retries: the retry schedule is measured for one failing delivery; the resend limit and a second failing delivery are not yet ([record](docs/phase1-m3-acceptance.md)).
 - Our RunPod client moved to RunPod's REST API v2 after the old API went away; the new client has no end-to-end smoke pass yet ([spec](docs/runpod-v2-migration-spec.md)).
-- Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval; settling it is not approved or run ([write-up](docs/perf/speculative-decoding.md)).
+- Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval; settling it needs more IFEval-like items or a second host, and has not been done ([write-up](docs/perf/speculative-decoding.md)).
 - Opening the API to real traffic on real GPUs, both models: not started ([plan](docs/phase1-runpod-plan.md)).
-- Public results site and its waitlist sign-up form: site built, not published; no waitlist backend ([docs/site.md](docs/site.md)).
-- Live payments: Stripe test mode only.
+- A separate static benchmark-results site (not the jacamar.dev web app) and its waitlist form: built, not published; no waitlist backend ([docs/site.md](docs/site.md), [record](docs/phase0-acceptance.md)).
+- Live payments: Stripe test mode only ([record](docs/phase1-m3-acceptance.md)).
 
 **What it costs**
 
 - Benchmark GPU spend has a $399.75 overall cap. It counts every billable run in the results database in use, plus two amounts carried over from databases no longer in use: $142.40 from the first 41 experiments (that database was lost) and $3.904562 from a later smoke test ([bench/budget.yaml](bench/budget.yaml)). Manual diagnostic pods run outside the bench runner are not in it (for example the $3.40 70B tuning pod in the [run notes](docs/benchmark-lab.md#70b-tuning)).
-- Real-GPU platform test spend up to 2026-12-10: $3.6251 by our driver, $3.5914 settled by RunPod ([money table](docs/phase1-m4-acceptance.md#money)). The probe pod of 2026-12-11 and the session of 2026-12-12 are not in that table yet.
-- Hosting: about $102 a month at AWS list prices for the current box, an estimate, not a bill ([cost table](docs/phase1-m3-spec.md#14-costs-and-the-stage-b-cap)).
+- Real-GPU platform test spend up to 2026-12-10: $3.6251 as counted by our test driver, $3.5914 settled by RunPod ([money table](docs/phase1-m4-acceptance.md#money)). A separate probe pod run on 2026-12-11 and the session of 2026-12-12 are not in that table yet.
+- Hosting: about $102 a month at AWS list prices for the whole AWS platform (the box, now a c8g.large, plus RDS, storage, secrets and monitoring), an estimate, not a bill ([cost table](docs/phase1-m3-spec.md#14-costs-and-the-stage-b-cap)).
 
 ## Docs and write-ups
 
