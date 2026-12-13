@@ -165,7 +165,11 @@ TITLES = {
     "c7": "Cold start recorded (wake, stages, ready before bootstrap_timeout_s)",
     "c8": "Gateway-to-pod RTT recorded",
     "c9": "GPU metrics recorded (nvidia-smi and the RunPod API)",
-    "c10": "Load test against the Lab (TTFT, TPOT, tokens/s, errors)",
+    # The package's C10 row title (the package of 2026-12-12, approved 2026-12-13).
+    "c10": (
+        "Load test against the bare engine on the same pod, and against the pod itself, per"
+        " model (§9 Q3, Q10, item 28)"
+    ),
     "c11": "Gateway p50 added overhead < 10 ms against the real pod",
     "c12": "No prompt text in any log (pod and containers)",
     "c13": "Pod setup (README 1-3)",
@@ -200,10 +204,12 @@ class Step:
     """One step of a session (§3 "Steps within a session"). `planned_s` is the planned
     length, MANUAL waits included, for the budget rule (§6's table at one attempt; C10's
     re-runs check the budget again through `ctx.require_budget`). C10's is
-    `m4_items_load.attempt_planned_s` of the phase's set plus its preflights (both paths,
-    3 repetitions each: 8B 6 x (255 + 60 + 30) + 3 x 20 + 30 = 2160 s; 70B 6 x (180 + 90 +
-    30) + 3 x 20 + 30 = 1890 s); C11's holds its 400 pairs in 20 epochs, each with a
-    rotation and 2 warm pairs (§6)."""
+    `m4_items_load.attempt_planned_s` of the phase's set with the bare arm, plus its
+    preflights: 3 repetitions on each of three arms (gateway, direct, bare; the owner's
+    decision of 2026-12-12T18:42Z and the package of 2026-12-12's §6, approved
+    2026-12-13): 8B 9 x (255 + 60 + 30) + 6 x 20 + 30 = 3255 s (2160 s before the bare
+    arm); 70B 9 x (180 + 90 + 30) + 6 x 20 + 30 = 2850 s (1890 s before). C11's holds its
+    400 pairs in 20 epochs, each with a rotation and 2 warm pairs (§6)."""
 
     key: str
     planned_s: float
@@ -229,7 +235,7 @@ STEPS: dict[str, tuple[Step, ...]] = {
         Step("c16", 60),
         Step("c17", 120),
         Step("c11", 180, quiet=True),
-        Step("c10", 2160, companions=C10_COMPANIONS),
+        Step("c10", 3255, companions=C10_COMPANIONS),
         Step("c19", 1200),
         Step("c12", 180),
         Step("c6", 420, creates=True),
@@ -247,7 +253,7 @@ STEPS: dict[str, tuple[Step, ...]] = {
         Step("c16", 60),
         Step("c17", 120),
         Step("c11", 240, quiet=True),
-        Step("c10", 1890, companions=C10_COMPANIONS),
+        Step("c10", 2850, companions=C10_COMPANIONS),
         Step("c19", 1200),
         Step("c12", 180),
         Step("c6", 60),
@@ -259,7 +265,8 @@ STEPS: dict[str, tuple[Step, ...]] = {
         Step("c5b", 240, quiet=True),
         Step("c11", 180, quiet=True),
         # One pair of the 8B set's rep 2 at its own window (m4_items_load.REHEARSAL_REP):
-        # 2 x (255 + 60 + 30) + 20 + 30 s of preflights (§3 step 1, §5).
+        # 2 x (255 + 60 + 30) + 20 + 30 s of preflights (§3 step 1, §5). No bare arm: the
+        # mock pods have no SSH.
         Step("c10", 740),
     ),
 }
@@ -2769,6 +2776,12 @@ def parser() -> argparse.ArgumentParser:
     pr.add_argument("--skip-sampler-ab", action="store_true", help="skip (c), the sampler A/B")
     pr.add_argument(
         "--skip-pod-logs", action="store_true", help="skip both pod-log copies (after (b), and (d))"
+    )
+    pr.add_argument(
+        "--bare-trial",
+        action="store_true",
+        help="the bare-arm trial instead of (a)-(c): every arm's C10 preflight, then paired"
+        " direct and bare repetitions (the owner's one trial pod, 2026-12-12; readings only)",
     )
     _box_options(pr)
     return p

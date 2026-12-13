@@ -98,10 +98,12 @@ def test_the_guard_lies_between_the_70bs_wake_and_the_lost_manager_bound(tmp_pat
     plan_70b = m4.plan_verdict(
         "70b", m4.run_order("70b"), [], M4Start(), T0, lease_ttl_s=lease
     ).estimate_micros
-    assert plan_70b == usd_micros("23.87")
+    # With C10's bare arm (the package of 2026-12-12's §6, approved 2026-12-13): $28.798 ($23.87
+    # before it, whose lower bound was 26.13 + 2.9267 = 29.0567).
+    assert plan_70b == usd_micros("28.798")
     balance = usd_micros(SERVING_BALANCE_MAX_USD)
     guard = usd_micros(SERVING_GUARD_USD)
-    lower = balance - plan_70b + reserve  # 26.13 + 2.9267 = 29.0567
+    lower = balance - plan_70b + reserve  # 21.202 + 2.9267 = 24.1287
     assert lower <= guard
     tail = step_need_micros(
         [], 0, 0, create_per_hr_micros=usd_micros(PRICE_CEILING_USD_PER_H["70b"])
@@ -251,10 +253,12 @@ def test_the_ratio_price_70b_stops_near_the_spec_point(tmp_path: Path) -> None:
 def test_plan_fits_both_sessions_from_a_clean_start() -> None:
     v8 = m4.plan_verdict("8b", m4.run_order("8b"), [], M4Start(), T0, lease_ttl_s=1200)
     assert v8.ok
-    # 8B: its steps and two C10 re-runs exceed the 157 min box, so the box bounds it.
-    assert v8.session_s == 9420
-    # Its box and a lease (10620 s) are longer than the reaper's tail (9000 s): $3.422.
-    assert v8.estimate_micros == usd_micros("3.422")
+    # 8B: its steps and two C10 re-runs exceed the 193.5 min box (C10 with its bare arm,
+    # the package's §6), so the box bounds it.
+    assert v8.session_s == 11610
+    # Its box and a lease (12810 s) are longer than the reaper's tail (9000 s): $4.127667
+    # ($3.422 before the bare arm).
+    assert v8.estimate_micros == usd_micros("4.127667")
     assert v8.open_cap_micros == 50_000_000 and v8.smoke_runs_left == 2
     v70 = m4.plan_verdict(
         "70b",
@@ -265,10 +269,10 @@ def test_plan_fits_both_sessions_from_a_clean_start() -> None:
         lease_ttl_s=1200,
         smoke_runs=[SmokeRun("r1", Decimal("0.93"))],
     )
-    assert v70.ok and v70.session_s == 8100
-    # The 70B's box and a lease (9300 s) are above the reaper's tail (9000 s): 9300 s at
-    # $9.24/h, $23.87.
-    assert v70.estimate_micros == usd_micros("23.87")
+    assert v70.ok and v70.session_s == 10020
+    # The 70B's box and a lease (11220 s) are above the reaper's tail (9000 s): 11220 s at
+    # $9.24/h, $28.798 ($23.87 before the bare arm).
+    assert v70.estimate_micros == usd_micros("28.798")
     # One counted run is still allowed (for a new 70B release, §9 answer 21): its $1.25
     # stays held out, so the open cap is $52.50 - $0.93 - $1.25 = $50.32.
     assert v70.to_date_micros == 930_000 and v70.smoke_runs_left == 1
@@ -294,7 +298,7 @@ def test_plan_refuses_with_exit_3_when_m4_to_date_is_high() -> None:
     )
     spent = [row("p", 30_000_000, T0 - 5 * HOUR, T0 - 4 * HOUR)]
     v = m4.plan_verdict("70b", m4.run_order("70b"), spent, start, T0, lease_ttl_s=1200)
-    assert not v.ok  # 30 + 1.19 + 1.25 (one counted run still held out) + 23.87 > 52.50
+    assert not v.ok  # 30 + 1.19 + 1.25 (one counted run still held out) + 28.798 > 52.50
     doc = v.to_json()
     assert doc["ok"] is False and doc["cap_usd"] == "52.50"
     # On the 70B the reaper's tail sets the floor: fewer steps still wake a pod, which a
@@ -307,20 +311,20 @@ def test_plan_refuses_with_exit_3_when_m4_to_date_is_high() -> None:
 @pytest.mark.parametrize(
     ("phase", "full", "short", "edge_full", "edge_short"),
     [
-        ("8b", "3.422", "2.90", "46.578", "47.10"),
-        ("70b", "23.87", "23.10", "26.45", "27.22"),
+        ("8b", "4.127667", "2.90", "45.872333", "47.10"),
+        ("70b", "28.798", "23.10", "21.522", "27.22"),
     ],
 )
 def test_the_plan_is_the_box_or_the_reaper_tail(
     phase: str, full: str, short: str, edge_full: str, edge_short: str
 ) -> None:
     # §6 "Bounds": every session wakes a pod and counts at least the reaper's tail. Both
-    # boxes and a lease (8B 10620 s, 70B 9300 s; §9 Q10's longer C10) are above the tail
-    # (9000 s), so a full session costs more than a short one, which counts the tail. The
-    # open cap at the edge: the 8B's $50.00 less the estimate; before the 70B the smoke
-    # passed at $0.93 and one counted run is still allowed for a new release (§9 answer
-    # 21), so r is 1 and the pods' edge is $52.50 - $0.93 - $1.25 - the estimate ($26.45
-    # for the full session, $27.22 for a short one).
+    # boxes and a lease (8B 12810 s, 70B 11220 s; C10 with its bare arm, the
+    # package's §6) are above the tail (9000 s), so a full session costs more than a short
+    # one, which counts the tail. The open cap at the edge: the 8B's $50.00 less the
+    # estimate; before the 70B the smoke passed at $0.93 and one counted run is still
+    # allowed for a new release (§9 answer 21), so r is 1 and the pods' edge is $52.50 -
+    # $0.93 - $1.25 - the estimate ($21.522 for the full session, $27.22 for a short one).
     smoke = [SmokeRun("r1", Decimal("0.93"))] if phase == "70b" else []
     start = M4Start(started_at=T0 - 5 * HOUR)
     for items, tail, edge in (
@@ -347,15 +351,23 @@ def test_each_time_box_holds_the_steps_and_one_c10_rerun(phase: str, slack: int)
     assert TIME_BOX_S[phase] + 1200 > REAPER_TAIL_S
 
 
-@pytest.mark.parametrize(("phase", "planned"), [("8b", 2160), ("70b", 1890)])
-def test_c10s_step_is_both_paths_at_the_labs_window(phase: str, planned: float) -> None:
-    """C10's planned length: `attempt_planned_s` of 3 repetitions at §5's window, plus
-    its preflights (30 s)."""
+@pytest.mark.parametrize(
+    ("phase", "planned", "two_paths", "bare_each"),
+    [("8b", 3255, 2160, 365), ("70b", 2850, 1890, 320)],
+)
+def test_c10s_step_is_every_arm_at_the_labs_window(
+    phase: str, planned: float, two_paths: float, bare_each: float
+) -> None:
+    """C10's planned length: `attempt_planned_s` of 3 repetitions at §5's window on the
+    three arms, plus its preflights (30 s): the two paths' as before and the bare arm's
+    3 x (window + drain + 30 s + 20 s), the package's §6 (8B 3 x 365, 70B 3 x 320)."""
     duration, warmup, drain = load.LAB_WINDOW[phase]
     plans = [
         load.RepPlan(i, i, [], [], duration, warmup, drain, 600.0, 4096, 2.0) for i in range(3)
     ]
-    assert load.attempt_planned_s(plans) + 30 == planned
+    assert load.attempt_planned_s(plans, bare=False) + 30 == two_paths
+    assert load.attempt_planned_s(plans, bare=True) + 30 == planned == two_paths + 3 * bare_each
+    assert bare_each == duration + drain + load.C10_REP_OVERHEAD_S + load.BARE_START_LEAD_S
     step = next(s for s in m4.STEPS[phase] if s.key == "c10")
     assert step.planned_s == planned
 
@@ -367,7 +379,7 @@ def test_the_rehearsals_c10_step_is_one_pair_at_the_8bs_window_and_fits_its_box(
     duration, warmup, drain = load.LAB_WINDOW["8b"]
     plan = [load.RepPlan(load.REHEARSAL_REP, 0, [], [], duration, warmup, drain, 600.0, 4096, 2.2)]
     step = next(s for s in m4.STEPS["rehearse"] if s.key == "c10")
-    assert load.attempt_planned_s(plan) + 30 == step.planned_s == 740
+    assert load.attempt_planned_s(plan, bare=False) + 30 == step.planned_s == 740
     steps = m4.session_steps("rehearse", m4.run_order("rehearse"))
     total = sum(s.planned_s for s in steps)
     assert total == 1760

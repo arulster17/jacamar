@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from devstack_m4_c10_kit import KEY, TOKEN, prompt, run_c10, setup, stats_lines, write_set
 
+from loom_devstack import m4_c10_direct as direct
 from loom_devstack import m4_c10_judge as judge
 from loom_devstack import m4_items_load as load
 from loom_devstack.acceptance import AcceptanceError
@@ -267,15 +268,17 @@ def test_the_local_pipe_runs_the_program_with_its_data_on_stdin() -> None:
 def test_c10_writes_its_records_file_beside_the_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every repetition's per-request rows on both paths (send to last token, tokens,
-    status, the gateway's request id) and the docker-stats timeline of every container,
-    gzipped JSON in `<acceptance dir>/c10/`, never `m4-*.json`; no key, token or prompt."""
+    """Every repetition's per-request rows on every arm (send to last token, tokens,
+    status, the gateway's request id; the bare arm's as a third path, `bare`, with the
+    direct path's fields, min_rtt null and its t0 on the pod's clock) and the docker-stats
+    timeline of every container, gzipped JSON in `<acceptance dir>/c10/`, never
+    `m4-*.json`; no key, token or prompt."""
     ctx, _, _, box = setup(tmp_path, monkeypatch)
     res = run_c10(ctx)
     assert res.status == "PASS", res.notes
     rec = res.numbers["records_file"]
     assert rec["file"].startswith("c10/c10-8b-") and rec["file"].endswith(".json.gz")
-    assert rec["repetitions"] == 6 and rec["request_rows"] > 0
+    assert rec["repetitions"] == 9 and rec["request_rows"] > 0
     path = ctx.acceptance_dir / rec["file"]
     data = path.read_bytes()
     assert len(data) == rec["bytes"]
@@ -285,8 +288,16 @@ def test_c10_writes_its_records_file_beside_the_report(
     assert doc["format"] == load.RECORDS_FORMAT and doc["phase"] == "8b"
     reps = doc["repetitions"]
     assert sorted((r["path"], r["rep"]) for r in reps) == sorted(
-        (p, n) for n in range(3) for p in ("gateway", "direct")
+        (p, n) for n in range(3) for p in ("gateway", "direct", "bare")
     )
+    assert doc["bare_arm"] == "on"
+    bare = [r for r in reps if r["path"] == "bare"]
+    assert all(r["clock"] == "pod" for r in bare)
+    assert all("clock" not in r for r in reps if r["path"] != "bare")
+    for r in bare:
+        assert r["table"]["fields"] == list(direct.REQUEST_FIELDS)
+        row = dict(zip(r["table"]["fields"], r["table"]["rows"][0], strict=True))
+        assert row["x_request_id"] is None and row["min_rtt_ms"] is None
     gw = next(r for r in reps if r["path"] == "gateway")
     fields = gw["table"]["fields"]
     assert {"sent_ms", "first_byte_ms", "first_token_ms", "last_token_ms", "x_request_id",
@@ -299,7 +310,8 @@ def test_c10_writes_its_records_file_beside_the_report(
     assert len(tl["rows"]) == len(box.docker_calls) == 12
     assert all(r["source"] == "window" and r["t"] for r in tl["rows"])
     assert "other-web-1" in tl["rows"][0]["containers"]
-    # Each repetition held the gap sampler from before its client started to its end.
+    # Each gateway and direct repetition held the gap sampler from before its client
+    # started to its end; the bare arm's (its load on the pod) does not.
     assert len(tl["held"]) == 6 and all(a <= b for a, b in tl["held"])
     text = gzip.decompress(data).decode()
     assert KEY not in text and TOKEN not in text and prompt(0, 0) not in text
@@ -311,7 +323,7 @@ def test_the_records_file_is_written_when_c10_fails(
 ) -> None:
     ctx, _, _, _ = setup(tmp_path, monkeypatch, {"tpot": 0.050})
     res = run_c10(ctx)
-    assert res.status == "FAIL" and res.numbers["records_file"]["repetitions"] == 6
+    assert res.status == "FAIL" and res.numbers["records_file"]["repetitions"] == 9
 
 
 def test_the_timeline_samples_between_windows_and_never_during_one(

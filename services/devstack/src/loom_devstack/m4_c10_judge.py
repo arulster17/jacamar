@@ -1,25 +1,53 @@
 """C10's verdict (docs/phase1-m4-spec.md §4 C10, §5 "Load test", §9 Q3, Q10 and Q11): pure
 functions of what an attempt measured, so the rules are tested without a run.
 
-An attempt is 3 repetitions on each of two paths, on the same pod, interleaved in pairs
-that send the same requests at the same times (`m4_items_load.C10_ORDER`):
+The owner decided on 2026-12-12 (18:42Z), by name, that rules (a) and (c) are judged
+against a bare-engine arm on the same pod plus an allowance, not against the October Lab
+row; that rule (b), c2, (r) and the error limits stay as they are; that the Lab row and
+each arm's reading against it are information only; and that sessions without a bare arm
+are NOT RUN, never a pass. The allowances, B's validity numbers and classes, and the
+bounding rule for an incomplete B below are the package of 2026-12-12, approved by the
+owner on 2026-12-13T03:39:01Z (M4 spec §9 item 28; the package's full texts, sha256
+d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf, in the repository as
+docs/m4-c10-bare-arm-package.md with the record PR): fixed before any bare-arm data,
+never moved after a run. Their values live in one block below.
+
+An attempt is 3 repetitions on each of three arms, on the same pod, interleaved so that
+each repetition's arms send the same requests at the same times (`m4_items_load.C10_ORDER`):
 
 - the gateway path: the Lab's requests through `http://gateway:8080/v1` (as before);
 - the direct path: the same requests straight to the pod from the poolmgr container, with
-  the manager's client certificate (`m4_c10_direct`).
+  the manager's client certificate (`m4_c10_direct`);
+- the bare arm B: the same requests from a loopback client on the pod itself
+  (`m4_c10_bare`), plain HTTP to the engine; never in the rehearsal (mock pods have no SSH).
 
-Gates, with G and D the attempt's combined figures (bench `log_mean_ci`, geometric mean
-over the 3 repetitions) on the gateway and direct paths:
+Gates, with G, D and B the attempt's combined figures (bench `log_mean_ci`, geometric mean
+over the 3 repetitions) on the gateway path, the direct path and the bare arm:
 
-- (c) the rule of §9 Q3 on the gateway path: G TTFT p95 <= Lab high + R_c + 10 ms; G TPOT
-  p95 <= Lab high; G tok/s >= Lab low; errors <= 1%. R_c, the RTT term, is never a value
-  placed inside a histogram bucket above the samples (§9 Q11, audit 2.7): the smaller of
-  the histogram's interpolated p95 and either the exact p95 of the gateway log's raw
-  `upstream_min_rtt_us` (when the log holds every sample the histogram counted) or the
-  lower edge of the bucket that holds the p95 (`m4_items_load.run_attempt`).
-- (a) the direct path against the Lab: D TTFT p95 <= Lab high + R_raw (R_raw: the exact
-  p95 of the direct connections' kernel min RTT, the smaller of the per-request and the
-  per-connection figure); D TPOT p95 <= Lab high; D tok/s >= Lab low; errors <= 1%.
+- (c) on the gateway path: G TTFT p95 <= B TTFT p95 + `BARE_TTFT_ALLOWANCE_MS` + R_c +
+  10 ms (§9 Q3's own 10 ms, unchanged); G TPOT p95 <= B TPOT p95 +
+  `BARE_TPOT_ALLOWANCE_MS`; G tok/s >= `BARE_TOK_S_FRACTION` x B tok/s; errors <= 1%. R_c,
+  the RTT term (unchanged), is never a value placed inside a histogram bucket above the
+  samples (§9 Q11, audit 2.7): the smaller of the histogram's interpolated p95 and either
+  the exact p95 of the gateway log's raw `upstream_min_rtt_us` (when the log holds every
+  sample the histogram counted) or the lower edge of the bucket that holds the p95
+  (`m4_items_load.run_attempt`).
+- (a) the direct path: D' TTFT p95 <= B TTFT p95 + `BARE_TTFT_ALLOWANCE_MS` + R_raw (R_raw,
+  unchanged: the exact p95 of the direct connections' kernel min RTT, the smaller of the
+  per-request and the per-connection figure); D TPOT p95 <= B TPOT p95 +
+  `BARE_TPOT_ALLOWANCE_MS`; D tok/s >= `BARE_TOK_S_FRACTION` x B tok/s; errors <= 1%. D'
+  is D without the direct test client's own handshake round trips (the owner's answer of
+  2026-12-12T23:41:01Z; `direct_a_ttft`, `a_ttft_figure`): in each direct repetition a
+  request that had to open its own connection (every connection the client opened
+  before was carrying another request, or idle `A_IDLE_EXPIRY_MS` or more, and no earlier
+  request that failed before its headers, its connection not named, ended less than
+  `A_IDLE_EXPIRY_MS` before the send, or never) counts its
+  TTFT less min(`HANDSHAKE_ROUND_TRIPS` x its connection's min_rtt, its time before the
+  wire); D' is never above D. (b), c2, (r), the error limits and (a)'s TPOT and tok/s
+  read D as measured, every handshake in.
+- The Lab row is no pass limit in (a) or (c): each arm's reading against it is recorded as
+  information (`m4_items_load.bare_beside_rules`); it stays the source of the request set,
+  its rate and its window.
 - (b) the gateway's budget: G TTFT p95 <= D TTFT p95 + 10 ms.
 - (c2) next to (b), never instead of it (the user's decision D3, 2026-12-09): per request,
   the time outside the pod round trip (client TTFT minus the pod round trip's first byte:
@@ -28,8 +56,46 @@ over the 3 repetitions) on the gateway and direct paths:
   repetition, combined as (b) combines TTFT p95s: G2 <= D2 + 10 ms (`out_of_pod`,
   `c2_figures`). Its inputs' validity is (b)'s. A measured request without its value
   (not joined, a field missing) makes c2 "not run": never a pass, never re-run.
-- (r) connection reuse, per pair: the new gateway-to-pod connections in the gateway
-  repetition's window exceed the direct repetition's by at most `reuse_slack`.
+- (r) connection reuse, per pair (G's and D's repetition n): the new gateway-to-pod
+  connections in the gateway repetition's window exceed the direct repetition's by at
+  most `reuse_slack`.
+
+B's validity, in the package's three classes (approved 2026-12-13, §9 item 28; `bare_validity`):
+(1) B's test client fell behind or failed (saturated; no send-lag sample or send lag p99
+over the limit; its CPU at its limit; its loop lag over the paired direct repetition's;
+its program not started or not finished, its SSH session lost, its output cut, a figure
+missing; and, this build's addition, its start off the planned start that its vLLM TTFT
+window is anchored to, `BARE_START_ALIGN_MAX_S`), and a B preflight failed for such a
+cause (on the attempt that follows it only, as the package's item 28 has it): an invalid
+input, so the attempt is invalid unless a miss stands; (2) B slower or different for another reason
+(the engine cgroup's `cpu.stat` `nr_throttled`, as the pod sampler reads it, rose in its
+window; its cached share below the paired direct one's; vLLM's TTFT mean in its window
+above the paired direct window's; its longest all-stream chunk gap above the paired direct
+repetition's; its measured request ids not exactly the paired direct repetition's, or for
+any of them its scheduled time, prompt tokens or completion tokens not the paired direct
+row's; a measured request not ok or short of its tokens; the compile guard or the sampler
+not covering its window, this build's reading of "covering" being `_coverage`'s), and a B
+preflight failed for another cause (a non-200, no first token, `cache_salt` refused, no
+cached prompt tokens): (a) and (c) not measured unless a miss of them stands; (3) a stall
+or compile sign in B's window (counted when stamped up to its end + `BARE_SIGN_LATENCY_S`,
+the guard's own detection latency): a product event, a miss, read in every B window
+whether or not that repetition printed a result (with no start time from B, over the
+driver's planned window, `BARE_WINDOW_READ_AFTER_S`'s block) and judged before any
+invalid-input reason.
+B's window for (2) and (3) runs from the end of its warm-up to the end of its drain (its
+measured requests keep streaming into the drain); vLLM's TTFT mean, B's CPU, loop lag and
+send lag stay on its measured window. B's preflight is judged with this validity at the
+attempt's end (its test-client causes on the attempt that follows it, its other causes on
+every attempt); the attempt still runs G, D
+and B (`m4_items_load.bare_preflight`, `bare_inputs`). A miss of (a) or (c) stands when it
+misses on B's figures as read and, with B incomplete (a repetition without a result, a
+measured request failed or missing), still misses with each failed or missing B request
+counted the way that most favours the platform: as never answered, its TTFT and TPOT with
+no upper bound and no tokens for tok/s (`bare_rep_bound`, `_bare_check`). A short B
+request (ok, fewer tokens than it asked for) is not counted as never answered: its
+measured times and its tokens count, and it stays a class (2) reason on its own. This
+replaces the Lab terms of (a) and (c) for every C10 the driver judges, on any release: a
+paid session without a bare arm has (a) and (c) NOT RUN.
 
 Verdict (`verdict`, §9 Q11: "A miss is a fail", the user, 2026-12-05). Each rule is
 judged on its own inputs:
@@ -37,21 +103,31 @@ judged on its own inputs:
 1. Product events are misses whatever else was measured (`product`): the gateway at its
    CPU limit ("gateway CPU-bound"), the gateway restarted or reloaded its client
    certificate in a window, the gateway did not answer its metrics page, the ready pod
-   changed or was missing, gateway 5xx answers over 1%.
-2. A rule whose inputs are valid and that missed is a miss, whatever is invalid elsewhere.
+   changed or was missing (on any arm), gateway 5xx answers over 1%, a stall or compile
+   sign in a bare window.
+2. A rule whose inputs are valid and that missed is a miss, whatever is invalid elsewhere;
+   no bare-arm reason turns a miss into anything else.
 3. Otherwise, any invalid input of any rule makes the attempt invalid (the only kind that
    is re-run, once): the test client fell behind (client_saturated_count, send lag), the
    `acceptance` container at its CPU limit, a missing measurement (a docker-stats sample,
    send-lag samples, the generator's CPU slices, a figure the direct script must print);
-   and the like-for-like rules of the direct path (its generator, loop lag, cache share,
-   connections), which only judge (a), (b), (c2) and (r).
-4. Else, c2 without its per-request data makes the attempt "not run" (C10 NOT RUN).
+   the like-for-like rules of the direct path (its generator, loop lag, cache share,
+   connections), which only judge (a), (b), (c2) and (r); B's test-client faults.
+4. Else, c2 without its per-request data, or (a) and (c) not measured for a bare-arm
+   reason (no bare arm at all in a paid session, B's class (2), a B preflight failed for
+   a cause other than the test client), makes the attempt "not run" (C10 NOT RUN, never a
+   pass, never re-run). The rehearsal has no bare arm (mock pods have no SSH); that is not
+   a bare-arm reason: its (a) and (c) check their errors only and are labelled "not
+   measured: no bare arm (errors within 1%)", never "pass".
 5. Else pass.
 
 A (b) or (r) miss stands when its only invalid inputs make it easier to pass (a slow
 direct generator, a gateway with more cache hits, a direct path with more new
 connections): the miss is then more certain, not less. So a pass needs every rule passed
-on valid inputs and no product event: everything the old rule needed on the same data.
+on valid inputs and no product event: everything the old rule needed on the same data,
+but for the Lab-row terms of (a) and (c), which the owner replaced by the bare arm, and
+(a)'s new-connection term (D' in place of D in (a)'s TTFT), which the owner asked for at
+2026-12-12T23:41:01Z.
 
 Nothing here infers a cause. `observations` states measured differences only.
 """
@@ -62,7 +138,8 @@ import datetime as dt
 import json
 import math
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from loom_bench.metrics.summary import RunSummary
@@ -70,6 +147,9 @@ from loom_bench.stats import log_mean_ci, percentile
 
 GATEWAY_BUDGET_MS = 10.0  # §9 Q3's "+10 ms": the gateway's overhead budget, (b) and (c)
 MAX_ERROR_RATE = 0.01
+# §5's invalid-run rule: a test client whose send lag p99 is over this fell behind (read
+# by `m4_items_load.SEND_LAG_P99_MS`; here so that the bare arm's copy below is this one).
+SEND_LAG_P99_MS = 50.0
 # (r): a gateway window may open this many more new upstream connections than the paired
 # direct window: max(5, 2% of the requests). A pool that reuses its connections opens new
 # ones only when concurrency rises above its size or an idle one expires, the same on
@@ -94,24 +174,264 @@ LOOP_LAG_ASYM_MS = 1.0
 GEN_CPU_AT_LIMIT_PCT = 95.0
 GEN_CPU_RUN = 3
 
+# C10's same-pod bare arm B (`m4_c10_bare`; the owner's decision of 2026-12-12T18:42Z that
+# rules (a) and (c) are judged against it plus an allowance). Every allowance and validity
+# number of the arm lives here and nowhere else.
+# APPROVED by the owner on 2026-12-13T03:39:01Z with the package of 2026-12-12 (M4 spec §9
+# item 28; the package's full texts, sha256
+# d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf, in the repository as
+# docs/m4-c10-bare-arm-package.md with the record PR): fixed before any bare-arm data,
+# never moved after a run (the trial pod's run included).
+# The package also has it that after the trial pod this block, `bare_validity` and
+# `m4_c10_bare` change only to fix a plumbing fault the trial found, each named in the
+# record with its evidence, never because of the trial's TTFT, TPOT or tok/s figures.
+# The yes's time, recorded with the allowances in each attempt (`gates.bare.allowances`).
+APPROVED_ON = "2026-12-13T03:39:01Z"
+#
+# The free CI agreement test (services/devstack/tests/test_devstack_m4_c10_bare_agree.py):
+# the bench's client as the direct path runs it (`m4_c10_direct`) and `m4_c10_bare`, fed
+# the same scripted stream, report TTFT p95 within this many ms (the note's proposal,
+# direct-path appendix.md:86; not measured), on a virtual clock: every stamp is exactly
+# the scripted time, so only the clients' code can differ. Not on real sockets: a
+# real-socket form (d136d2c: both clients against the stub engine on loopback, the median
+# of 15 rounds' TTFT p95 gaps within this bound) failed 5 of the 20 runs of CI's flake
+# check (run 49045144205; medians -0.545 to -1.251 ms, B's TTFT p95 lower than the bench
+# client's, MEASURED), and a wall-clock bound of 0.5 ms cannot be held under that load
+# (no timing-flaky test; the bound is never widened to make a test pass), so it was
+# removed (the operator's decision D3 of 2026-12-12). How far the two clients differ on
+# real sockets is not gated: on CI's loaded loopback B read lower by 0.5-1.3 ms at the
+# median in 5 of 20 runs (a B that reads lower makes (a) and (c) stricter by as much, a
+# B that reads higher would make them looser); on a pod, NOT KNOWN.
+BARE_CLIENT_AGREE_MS = 0.5
+#
+# The allowances of rules (a) and (c) against B (the package's §2, A1-A3), read by
+# `judge_attempt` (approved 2026-12-13, §9 item 28).
+# A1, TTFT, in (a) and in (c): copied from §9 Q3's 10 ms gateway budget (the value of
+# GATEWAY_BUDGET_MS; a name of its own, so moving one never moves the other). (c) keeps
+# its own GATEWAY_BUDGET_MS on top, and both rules keep their RTT terms.
+BARE_TTFT_ALLOWANCE_MS = 10.0
+# A2, TPOT on both paths: the operator's choice of about 4 x 0.237 ms (0.237 ms: the
+# same-pod noise between two arms in a 3-repetition difference, computed from 2026-12-10's
+# and 2026-12-12's per-repetition G - D); the factor chosen so that a 0.3 ms shift fails
+# under 0.2%.
+BARE_TPOT_ALLOWANCE_MS = 1.0
+# A3, tok/s on both paths: at least this share of B's; copied from the 1% error limit.
+BARE_TOK_S_FRACTION = 0.99
+#
+# B's validity numbers (the package's §2; `bare_validity`). Copied from the direct path's
+# checks (`m4_items_load.bare_rep` applies the send-lag one, through `judge_outcome`'s
+# `send_lag_max_ms`):
+BARE_SEND_LAG_P99_MS = SEND_LAG_P99_MS
+# The start lead (the package's "the 20 s start lead"): B's client is sent its planned
+# start this long after the driver starts its SSH session (`m4_items_load.bare_rep`), copied
+# from the direct path's `m4_items_load.DIRECT_START_LEAD_S` (a test pins the two equal).
+BARE_START_LEAD_S = 20.0
+# This build's reading (review of 2026-12-12), taken into §9 item 28 and approved with the
+# package on 2026-12-13: B's vLLM TTFT mean comes from engine-page reads on the box's clock at the
+# planned start + warm-up and + duration, while B's client starts on the pod's clock. B's
+# start may be at most this far from that planned start, its lateness on the pod's clock
+# plus half the width of the measured pod-box clock offset's bounds; past it, or with the
+# offset not measured, a test-client fault (class (1)). The value is copied from the gateway
+# client's `m4_items_load.GATEWAY_START_LATE_MAX_S` (a test pins the two equal), for the same
+# reason (the window's observer anchored to the planned start), but the consequence is not
+# the gateway's: a late gateway client fails C10 (`m4_items_load` raises), while a late or
+# unaligned B is class (1), the attempt invalid with its one re-run unless a miss stands.
+BARE_START_ALIGN_MAX_S = 0.5
+BARE_CPU_AT_LIMIT_PCT = GEN_CPU_AT_LIMIT_PCT  # for BARE_CPU_RUN slices of 5 s in a row
+BARE_CPU_RUN = GEN_CPU_RUN
+BARE_LOOP_LAG_ASYM_MS = LOOP_LAG_ASYM_MS  # B's loop lag p99 over the paired direct one's
+BARE_CACHE_FRACTION_GAP = CACHE_FRACTION_GAP  # B's cached share under the paired direct one's
+# New: no tolerance: any rise of the engine cgroup's `cpu.stat` `nr_throttled` (as the pod
+# sampler reads it, `m4_pod_checks.engine_throttling`) in B's window (any throttling in
+# B's window could slow B).
+BARE_NR_THROTTLED_RISE_MAX = 0
+# New: vLLM's own TTFT mean in B's window at most this far above the paired direct
+# window's (the largest stored same-pod gap between two arms' vLLM TTFT means in a
+# repetition without a gateway pause or stall, 178.418 - 174.824 = 3.594 ms, computed
+# from 2026-12-09's repetition 2, plus a margin the operator chose). The mean alone lets
+# B's p95 rise by up to about 40 ms per repetition (the package's estimate under an
+# inferred pause model): the chunk-gap check below exists for that.
+BARE_VLLM_TTFT_MEAN_GAP_MS = 5.0
+# New: B's longest all-stream chunk gap (`m4_c10_bare.longest_chunk_gap_ms`: the longest
+# time in the window when no measured stream got a chunk while at least one had its first
+# token and was not done) at most this far above the paired direct repetition's. 50 ms is
+# copied from the send-lag p99 limit, another check (its own name here, so moving one
+# never moves the other); how long the gap is normally is not known.
+BARE_CHUNK_GAP_MS = 50.0
+# "The compile guard or the sampler not covering B's window" (class (2)), which the
+# package's first text named without a number. This build's reading, taken into §9 item 28
+# and approved with the package on 2026-12-13: the pod sampler covers the window when its
+# `s` lines in it are at least this share of the window's seconds (copied from the probe's
+# `m4_probe.SAMPLER_ON_MIN_LINES_FRACTION`: one line a second, `pod_sampler.EVERY_S`; 0.9
+# is the probe's own choice, not measured) ...
+BARE_SAMPLER_MIN_LINES_FRACTION = 0.9
+# ... and no gap between its `s` lines, the window's edges included
+# (`m4_pod_checks.bare_window_summary`'s `max_gap_s`), is longer than this: the stall sign
+# is read from each line, so a hole in the lines would hide a stall (review of 2026-12-12;
+# the line count alone let one hole of about 21 s pass in an 8B window). Twice the
+# sampler's line period (`pod_sampler.EVERY_S`, 1 s): one missed line passes, two in a row
+# do not. The largest gap the review measured under load: 1.0 s in probe-1's sampler lines
+# (release 2bf3a65) and 1.002-1.005 s in every C10 window of the 2026-12-12 session
+# (e231259). Also this build's reading, taken into §9 item 28 and approved with it ...
+BARE_SAMPLER_MAX_GAP_S = 2.0
+# ... and the compile guard covers it when it started before the window, did not stop in
+# it, and wrote at least one `summary` line per this many seconds of it (copied from
+# `pod_compile_guard.SUMMARY_EVERY_S`, 60 s, that file's own choice) ...
+BARE_GUARD_SUMMARY_EVERY_S = 60.0
+# ... and no gap between its `summary` lines, the window's edges included
+# (`m4_pod_checks.bare_window_summary`'s guard `max_gap_s`), is longer than this. In the
+# package, approved 2026-12-13 (review of 2026-12-12, round 3: the count alone let a guard
+# that hung after its first summaries pass, and its own sign lines in the hole go unseen).
+# Twice the guard's own 60 s period, the same factor as the sampler's 2.0 s (twice its 1 s
+# period; the operator's factor, not measured with B on the pod). The guard's period
+# measured at most 61.02 s in every stored guard file (review of 2026-12-12). The two-
+# readings rule (P2): "covers" read as count and no long hole, the stricter.
+BARE_GUARD_MAX_GAP_S = 2 * BARE_GUARD_SUMMARY_EVERY_S
+# Where B's window ends for its class (2) and (3) checks (the stall and compile signs, the
+# guard's and the sampler's cover, the engine cgroup's throttling bracket, B's chunk gap):
+# not at the end of its measured window but at the end of its drain, t0 + duration +
+# the drain timeout (8B 60 s, 70B 90 s; `m4_items_load.LAB_WINDOW`), since B's measured
+# requests keep streaming into the drain and are aborted at its end. In the
+# package, approved 2026-12-13 (review of 2026-12-12, round 3: about 21% of the 8B's measured
+# requests end after the measured window, and a 3 s pause there raised B's TPOT p95 from
+# 43.000 to 45.933 ms with no check firing; the reviewer's figures, computed on a model).
+# No number: the plan's own window and drain. vLLM's TTFT mean, B's CPU slices, loop lag
+# and send lag stay on the measured window, like the paired direct figures they are
+# compared with; B's chunk gap over its window and drain is compared with the paired
+# direct repetition's over its measured window (the stricter of the two readings: a
+# longer D window could only raise D's figure and so loosen the check).
+#
+# B's stall and compile signs count when stamped up to that end + BARE_SIGN_LATENCY_S
+# (the operator's decision D2 of 2026-12-12, after the review of round 3): the compile
+# guard stamps a `sign` line with the time it writes it, not the compile's, and finds a
+# written compile file only on its file walk (every `pod_compile_guard.WALK_EVERY_S`) and
+# a compiler process or a monitor line on its look (every `LOOK_EVERY_S`), so a compile in
+# the window's last seconds is stamped after its end (the sampler's new-file list comes on
+# the same 5 s walk, its compiler processes on its 1 s line). Not a choice: the guard's two
+# periods, copied (the judge cannot import the pod's script; a test pins them to
+# `loom_poolmgr.scripts.pod_compile_guard`'s), added. Cover and throttling stay on the
+# window itself. A sign stamped in that span counts as B's: stricter, and the span holds
+# no B load. In the package, approved 2026-12-13.
+BARE_GUARD_WALK_EVERY_S = 5.0  # pod_compile_guard.WALK_EVERY_S
+BARE_GUARD_LOOK_EVERY_S = 1.0  # pod_compile_guard.LOOK_EVERY_S
+BARE_SIGN_LATENCY_S = BARE_GUARD_WALK_EVERY_S + BARE_GUARD_LOOK_EVERY_S
+# The window read waits until the pod's clock is this far past the end of the signs' span
+# (the window's end + BARE_SIGN_LATENCY_S; `m4_items_load.bare_read_at`), so a sign
+# stamped up to that end and the sampler's first line at or after the window's end (the
+# throttling bracket's end, the cover's last edge) can exist: the sampler's own gap bound
+# above, copied (one missed line still found), so neither is a race.
+BARE_WINDOW_READ_AFTER_S = BARE_SAMPLER_MAX_GAP_S
+# Not a choice: B's and the direct path's per-request rows hold times rounded to 0.001 ms
+# (`m4_c10_direct.request_rows`, `m4_c10_bare.request_rows`); B's figures recomputed from
+# the rows for the bounding rule add this, in the platform's favour.
+BARE_ROW_ROUNDING_MS = 0.001
+# Rule (a)'s direct TTFT figure without the direct test client's own new-connection cost
+# (`direct_a_ttft`; the owner's answer of 2026-12-12T23:41:01Z, "1. Take the test client's
+# own new-connection cost out of rule (a). Design it and put it on the same page, so there
+# is still one yes."; the design newconn-final; in the package, approved 2026-12-13).
+# Not a choice: TCP's handshake (RFC 9293) and TLS 1.3's full handshake (RFC 8446 §2) cost
+# one round trip each before the request can go; the direct client and the pod proxy
+# allow TLS 1.3 only. So a request that had to open its own connection counts its TTFT
+# less this many of its connection's min_rtt (never more than its time before the wire).
+HANDSHAKE_ROUND_TRIPS = 2
+# Copied from `m4_c10_direct.KEEPALIVE_S` (a test pins the two equal): an earlier
+# connection idle this long at a request's send was let expire by the client itself, so
+# opening a new one is still the client's own cost; one idle for less (closed by the
+# other end, or not yet back in the pool) makes the request keep its whole TTFT.
+A_IDLE_EXPIRY_MS = 60_000.0
+# Rule (a)'s TTFT label in its miss text when it reads D' (`judge_attempt`): "direct TTFT
+# p95" names D as measured, the figure the estimates show.
+A_TTFT_LABEL = "D' TTFT p95 (the client's own handshake round trips out)"
+# With B printing no start time (no result, or a result without `t0_unix`), B's real
+# start is not known, so the window read for B's signs (and its other class (2) and (3)
+# checks) is the package's span (its item 28, "Signs in every B repetition"; approved
+# 2026-12-13, P3 (i)): from the driver's own planned start (on the pod's clock: the
+# box's plus the measured offset's middle, or the box's when the offset was not measured;
+# warm-up included) to the later of the planned drain's end and the end of the driver's
+# call (`m4_items_load.bare_check_window`). No number. That span holds all of B's load: B
+# waits for its planned start and its client stops when the call ends (its stdin
+# closes); the driver waits for the read before it starts anything else. Review of
+# 2026-12-12 (code-fix-r2): d44e523's wider union (10 s before the planned start + the
+# warm-up, 120 s after the planned start + the duration, both copied from the window
+# read's margins) is gone: it differed from the package's text, and its extra span held
+# no load (the driver only waits for the read there). The pod's clock against the box's
+# not measured: that window may be off by the unmeasured offset, which nothing bounds
+# (not known); the attempt then has B's class (1) reason for the unmeasured offset as
+# well, and a sign still read in the window is a product event. On this branch too, signs
+# count up to the span's end + BARE_SIGN_LATENCY_S (D2).
+# The read's wait is bounded by the driver's own plan, never by B's printed start alone
+# (review of 2026-12-12, code-fix-r1: a pod clock stepped forward would otherwise make the
+# driver sleep that far): with B's t0, the read is made at the latest when the pod's clock
+# is BARE_SIGN_LATENCY_S + BARE_WINDOW_READ_AFTER_S past the later of the planned drain's
+# end + BARE_START_ALIGN_MAX_S (a later start is a class (1) alignment fault anyway) and
+# the end of the driver's call. A window whose end lies beyond that is still read as it is (its
+# missing end line: not covering, class (2)). No new number. The wait is made in slices
+# of at most BARE_WINDOW_WAIT_SLICE_S, each through the session's checkpoint (a stop or
+# the time box seen within a slice, as the C19 polls do; a size of this build's choosing,
+# not a rule's number, below C10's longest other wait, `m4_items_load.LOG_REREAD_WAIT_S`,
+# 5 s).
+BARE_WINDOW_WAIT_SLICE_S = 1.0
+
 KNOWN_DIFFERENCES = (
     "known configuration differences, not measured causes:",
-    "(a) adds mTLS, the pod proxy and the network round trip to the Lab's loopback;"
-    " (b) adds the gateway",
+    "(a) adds mTLS, the pod proxy and the network round trip to the bare arm's loopback on"
+    " the same pod; (b) adds the gateway",
     "the served engine adds --enable-prompt-tokens-details (plan §9)",
     "the gateway asks for usage on every chunk (continuous_usage_stats, plan §8); the direct"
     " path sends the same body",
 )
 
+_APPROVED = " (approved 2026-12-13, §9 item 28)"
 RULES = {
-    "c": "gateway TTFT p95 <= Lab high + RTT p95 (the smaller of the gateway histogram's"
-    " interpolated p95 and the log's raw p95 or the bucket's lower edge) + 10 ms; gateway"
-    " TPOT p95 <= Lab high; gateway tok/s >= Lab low; gateway errors <= 1%",
-    "a": "direct TTFT p95 <= Lab high + RTT p95 (raw min_rtt, exact, the smaller of per"
-    " request and per connection); direct TPOT p95 <= Lab high; direct tok/s >= Lab low;"
-    " direct errors <= 1%",
+    "c": f"gateway TTFT p95 <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (the"
+    " smaller of the gateway histogram's interpolated p95 and the log's raw p95 or the"
+    f" bucket's lower edge) + {GATEWAY_BUDGET_MS:g} ms; gateway TPOT p95 <= bare TPOT p95 +"
+    f" {BARE_TPOT_ALLOWANCE_MS:g} ms; gateway tok/s >= {BARE_TOK_S_FRACTION:g} x bare tok/s;"
+    " gateway errors <= 1%; the Lab row information only" + _APPROVED,
+    "a": "direct TTFT p95 with the direct client's own handshake round trips out"
+    f" ({HANDSHAKE_ROUND_TRIPS} x min_rtt on each request that had to open its own"
+    " connection, §9 item 28)"
+    f" <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (raw"
+    " min_rtt, exact, the smaller of per request and per connection); direct TPOT p95 <="
+    f" bare TPOT p95 + {BARE_TPOT_ALLOWANCE_MS:g} ms; direct tok/s >= {BARE_TOK_S_FRACTION:g}"
+    " x bare tok/s; direct errors <= 1%; the Lab row information only" + _APPROVED,
+    "bare": "B, the same-pod bare arm, each figure the geometric mean of its 3 repetitions;"
+    " (1) its test client fell behind or failed (saturated; send lag p99 over"
+    f" {BARE_SEND_LAG_P99_MS:g} ms or no sample; its CPU at {BARE_CPU_AT_LIMIT_PCT:g}% for"
+    f" {BARE_CPU_RUN} slices of 5 s in a row; loop lag p99 over the paired direct one's +"
+    f" {BARE_LOOP_LAG_ASYM_MS:g} ms; its program not started or not finished, its session"
+    " lost, its output cut, a figure missing; its start more than"
+    f" {BARE_START_ALIGN_MAX_S:g} s from the planned start its vLLM TTFT window is anchored"
+    " to, or the pod's clock not measured), or its preflight failed for such a cause (the"
+    " attempt that follows it only) = invalid input, unless a miss stands; (2) slower or"
+    " different for another reason (the engine cgroup's cpu.stat nr_throttled, as the pod"
+    " sampler reads it, rose in its"
+    f" window; its cached share below the paired direct one's by more than"
+    f" {BARE_CACHE_FRACTION_GAP:g}; vLLM's TTFT mean in its window above the paired direct"
+    f" window's by more than {BARE_VLLM_TTFT_MEAN_GAP_MS:g} ms; its longest all-stream chunk"
+    f" gap above the paired direct repetition's by more than {BARE_CHUNK_GAP_MS:g} ms; its"
+    " measured request ids not exactly the paired direct repetition's, or for any of them"
+    " its scheduled time, prompt tokens or completion tokens not the paired direct row's; a"
+    " measured request not ok or short of its tokens; the compile guard or the sampler not"
+    " covering its window), or its preflight failed for another cause (non-200, no first"
+    " token, cache_salt refused, no cached prompt tokens) = (a) and (c) not measured unless"
+    " a miss of them stands; (3) a stall or compile sign in its window (counted when"
+    f" stamped up to its end + {BARE_SIGN_LATENCY_S:g} s, the compile guard's file walk and"
+    " look periods; cover and throttling on the window itself) = product event,"
+    " read in every B window whether or not B printed a result and judged before any"
+    " invalid-input reason; its window for (2) and (3) runs from its warm-up's end to its"
+    " drain's end, from its start time; with none, from the driver's planned start (warm-up"
+    " included) to the later of the planned drain's end and the end of the driver's call;"
+    " a miss of (a) or (c) stands when it misses on B's figures as read and, with B"
+    " incomplete, still"
+    " misses with each failed or missing B request counted as never answered (TTFT and"
+    " TPOT with no upper bound, no tokens for tok/s; a short request counts with its"
+    " measured times and tokens and stays a reason of (2)); no bare-arm reason turns a miss"
+    " into anything else; no bare arm in a paid session = (a) and (c) not measured, never"
+    " a pass" + _APPROVED,
     "b": f"gateway TTFT p95 <= direct TTFT p95 + {GATEWAY_BUDGET_MS:g} ms",
-    "r": f"per pair: gateway new upstream connections in the window <= direct's +"
+    "r": "per pair (G's and D's repetition n): gateway new upstream connections in the"
+    f" window <= direct's +"
     f" max({REUSE_SLACK_MIN}, {REUSE_SLACK_FRACTION:g} x requests)",
     "c2": "next to (b), never instead of it (the user's decision D3, 2026-12-09): per"
     " request, out of pod = client TTFT - the pod round trip's first byte (gateway path:"
@@ -121,21 +441,31 @@ RULES = {
     f" {GATEWAY_BUDGET_MS:g} ms. A measured request (not warm-up, ok, with a first token)"
     " without its value on either path: c2 not run, never a pass",
     "order": "product event (gateway CPU-bound, gateway restart or TLS reload, gateway"
-    " metrics page unanswered, pod changed or missing, gateway 5xx > 1%) = miss; a rule"
-    " missed on valid inputs = miss; any invalid input (test client: fell behind, send lag,"
+    " metrics page unanswered, pod changed or missing, gateway 5xx > 1%, a stall or"
+    " compile sign in a bare window) = miss; a rule missed on valid inputs = miss (a miss"
+    " of (a) or (c): on B's figures as read and, with B incomplete, with B's lost requests"
+    " counted as never answered); any invalid input (test client: fell behind, send lag,"
     " acceptance at its CPU limit; missing measurement: stats sample, send lag, generator"
-    " CPU slices, direct figures; direct-path like-for-like) = invalid, re-run once;"
-    " c2 not run (its per-request data missing) = not run, never re-run, C10 NOT RUN;"
-    " else pass. A miss is a fail (§9 Q11)",
+    " CPU slices, direct figures; direct-path like-for-like; B's test-client causes) ="
+    " invalid, re-run once; c2 not run (its per-request data missing), or (a) and (c) not"
+    " measured for a bare-arm reason = not run, never re-run, C10 NOT RUN; else pass. A"
+    " miss is a fail (§9 Q11)",
 }
 
 
-NOT_RUN = "not run"  # a rule's state and an attempt's verdict: c2 without its data
+# A rule's state and an attempt's verdict: c2 without its data, or (a) and (c) not
+# measured for a bare-arm reason (never a pass, never re-run).
+NOT_RUN = "not run"
 C2_NOT_RUN = "not run: per-request data missing or not joined (never a pass)"
 
 
 def _num(v: Any) -> bool:
     return isinstance(v, int | float) and not isinstance(v, bool)
+
+
+def _fin(v: Any) -> bool:
+    """A number (`_num`) that is finite: not NaN, not infinite."""
+    return _num(v) and math.isfinite(float(v))
 
 
 def out_of_pod(
@@ -216,6 +546,213 @@ def out_of_pod(
     elif not values:
         rec["not_measured"] = "no measured request with a first token"
     return values, rec
+
+
+A_TTFT_FIELDS = ("warmup", "status", "sent_ms", "wire_ms", "first_token_ms", "done_ms",
+                 "new_conn", "conn", "min_rtt_ms")  # fmt: skip
+
+
+def _had_to_open(
+    row: Mapping[str, Any],
+    rows_by_conn: Mapping[Any, list[dict[str, Any]]],
+    unnamed_failed: Sequence[Mapping[str, Any]] = (),
+) -> str | None:
+    """Whether a measured direct request had to open its own connection (None: it did,
+    so it qualifies for rule (a)'s new-connection term), else why it keeps its whole TTFT:
+    "reused" (not on a new connection), "its connection used before", "no min_rtt" (none,
+    or not finite), "no wire time" (none, not finite, or before the send), "an earlier
+    request failed on a connection not named", or "earlier connection <c> idle <gap> ms"
+    (an earlier connection neither carrying another request at the send nor idle
+    `A_IDLE_EXPIRY_MS` or more; "(no end)" when it is not carrying and any of its requests
+    sent before the send has no finite end). A connection counts as earlier when one of
+    its requests (warm-up included) was sent before this one; it is carrying when one of
+    those has a finite end after the send (the design's part 7, "a connection is carrying
+    when one of its rows has sent_ms < s < done_ms"), tested first. A request with no
+    finite end (None, NaN or infinity) never makes its connection carrying nor expired
+    (review of 2026-12-12, code-r3): with no request carrying, it makes the connection
+    idle (no end); with another request carrying, the connection is carrying (review of
+    2026-12-12, review-package-r3).
+
+    `unnamed_failed`: the rows (warm-up included) with a finite send time, no connection
+    and a status not ok: a request that failed before its response headers (the direct
+    client names a request's connection only once the headers are back), on a connection
+    the rows cannot name. Review of 2026-12-12 (code-r2; stricter than the design's part 7,
+    which made such rows never an earlier connection): one sent before this request that
+    ended less than `A_IDLE_EXPIRY_MS` before its send, or with no finite end, makes the
+    request keep its whole TTFT, since its connection (reset or closed by the other end,
+    or a dead reused one) may be why this request had to open a new one. The boundary is
+    the named connections' one: ended `A_IDLE_EXPIRY_MS` or more before the send, it is
+    the client's own expiry. One still in flight at the send (a finite end after it) was
+    carrying, as a named connection carrying a request is (review of 2026-12-12, code-r3:
+    the package's "was carrying another request (sent before its send, done after it)")."""
+    if row.get("new_conn") is not True:
+        return "reused"
+    s = float(row["sent_ms"])
+    conn = row.get("conn")
+    own = rows_by_conn.get(conn) if conn is not None else None
+    if not own or min(float(x["sent_ms"]) for x in own) < s:
+        return "its connection used before"
+    if not _fin(row.get("min_rtt_ms")):
+        return "no min_rtt"
+    wire = _f(row.get("wire_ms"))
+    if wire is None or not math.isfinite(wire) or wire < s:
+        return "no wire time"
+    for x in unnamed_failed:
+        if float(x["sent_ms"]) >= s:
+            continue
+        done = _f(x.get("done_ms"))
+        if done is not None and math.isfinite(done) and done > s:
+            continue  # in flight at the send: carrying (code-r3)
+        if done is None or not math.isfinite(done) or s - done < A_IDLE_EXPIRY_MS:
+            return "an earlier request failed on a connection not named"
+    for c, xs in rows_by_conn.items():
+        if c == conn:
+            continue
+        before = [x for x in xs if float(x["sent_ms"]) < s]
+        if not before:
+            continue
+        dones = [float(x["done_ms"]) for x in before if _fin(x.get("done_ms"))]
+        if any(d > s for d in dones):
+            continue  # carrying another request (one with a finite end after the send)
+        if len(dones) < len(before):
+            return f"earlier connection {c} idle (no end)"
+        if s - max(dones) >= A_IDLE_EXPIRY_MS:
+            continue  # the client's own expiry
+        return f"earlier connection {c} idle {s - max(dones):.3f} ms"
+    return None
+
+
+def direct_a_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> dict[str, Any]:
+    """One direct repetition's TTFT p95 as rule (a) reads it (§9 item 28, the owner's
+    answer of 2026-12-12T23:41:01Z; approved 2026-12-13): each measured request (not
+    warm-up, ok, with a first token: the population behind the summary's TTFT p95) that
+    had to open its own connection (`_had_to_open`, which also reads the rows with no
+    connection and a status not ok, warm-up included) counts its TTFT less
+    min(`HANDSHAKE_ROUND_TRIPS` x its `min_rtt_ms`, `wire_ms` - `sent_ms`); every other
+    one its whole TTFT. The figure: the summary's TTFT p95 (`ttft_p95_ms`) exactly when
+    none qualifies ("as measured"), else the smaller of it and the values' p95 (numpy's
+    linear interpolation) + `BARE_ROW_ROUNDING_MS` ("rows"); so never above the summary's.
+    Any doubt about the rows gives the summary's p95 with the reason ("fallback"): no
+    table, a field missing, a short row, a warm-up flag not True or False, a measured
+    request without a send time, or a measured count not the summary's (`ttft_n`).
+    Returns the figure, its source, the counts (measured, on a new connection, qualified,
+    kept whole by reason, among the new-connection requests) and the time taken off."""
+    out: dict[str, Any] = {"p95_ms": ttft_p95_ms, "source": "fallback", "reason": None}
+    if ttft_p95_ms is None:
+        return {**out, "reason": "no TTFT p95"}
+
+    def fallback(reason: str) -> dict[str, Any]:
+        return {**out, "reason": reason}
+
+    fields = table.get("fields") if isinstance(table, dict) else None
+    rows = table.get("rows") if isinstance(table, dict) else None
+    if not isinstance(fields, list) or not isinstance(rows, list):
+        return fallback("no per-request rows")
+    gone = [f for f in A_TTFT_FIELDS if f not in fields]
+    if gone:
+        return fallback(f"a field missing from the rows: {', '.join(gone)}")
+    docs: list[dict[str, Any]] = []
+    for r in rows:
+        if not isinstance(r, list) or len(r) < len(fields):
+            return fallback("a short row")
+        docs.append(dict(zip(fields, r, strict=False)))
+    if any(not isinstance(d.get("warmup"), bool) for d in docs):
+        return fallback("a warm-up flag not True or False")
+    measured = [
+        d for d in docs
+        if d["warmup"] is False and d.get("status") == "ok" and d.get("first_token_ms") is not None
+    ]  # fmt: skip
+    if any(not (_fin(d.get("sent_ms")) and _fin(d.get("first_token_ms"))) for d in measured):
+        return fallback("a measured request without a send or first-token time")
+    if len(measured) != ttft_n:
+        return fallback(f"measured count {len(measured)} not the summary's {ttft_n}")
+    if any(_num(d.get("sent_ms")) and not _fin(d.get("sent_ms")) for d in docs):
+        # Not known to be before or after any send (code-r3): no row is placed by guess.
+        return fallback("a request with a send time not finite")
+    by_conn: dict[Any, list[dict[str, Any]]] = {}
+    unnamed_failed: list[dict[str, Any]] = []
+    for d in docs:
+        if not _fin(d.get("sent_ms")):
+            continue
+        if d.get("conn") is not None:
+            by_conn.setdefault(d["conn"], []).append(d)
+        elif d.get("status") != "ok":
+            unnamed_failed.append(d)
+    values: list[float] = []
+    kept: Counter[str] = Counter()
+    taken: list[float] = []
+    new = 0
+    for d in measured:
+        ttft = float(d["first_token_ms"]) - float(d["sent_ms"])
+        why = _had_to_open(d, by_conn, unnamed_failed)
+        if d.get("new_conn") is True:
+            new += 1
+        if why is None:
+            off = min(
+                HANDSHAKE_ROUND_TRIPS * float(d["min_rtt_ms"]),
+                float(d["wire_ms"]) - float(d["sent_ms"]),
+            )
+            taken.append(off)
+            values.append(ttft - off)
+            continue
+        if why != "reused":
+            kept[why] += 1
+        values.append(ttft)
+    out.update(
+        measured=len(measured),
+        new=new,
+        qualified=len(taken),
+        kept=dict(sorted(kept.items())),
+        taken_off_total_ms=round(sum(taken), 3),
+        taken_off_max_ms=round(max(taken), 3) if taken else None,
+    )
+    if not taken:
+        return {**out, "source": "as measured"}
+    rows_p95 = percentile(values, 95) + BARE_ROW_ROUNDING_MS
+    return {**out, "p95_ms": min(float(ttft_p95_ms), rows_p95), "source": "rows"}
+
+
+def wire_minus_sent(table: Any) -> dict[str, Any]:
+    """`exact` of wire - send over a repetition's measured requests (not warm-up, ok) with
+    both times: on the bare arm its body's encoding and its loopback connect (it connects
+    per request). Information only: no rule reads it."""
+    rows = measured_rows(table) or []
+    return exact(
+        [
+            float(r["wire_ms"]) - float(r["sent_ms"])
+            for r in rows
+            if r.get("status") == "ok" and _num(r.get("wire_ms")) and _num(r.get("sent_ms"))
+        ]
+    )
+
+
+def a_ttft_figure(
+    directs: Mapping[int, Mapping[str, Any]], d: Mapping[str, Any]
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Rule (a)'s combined direct TTFT p95 (`direct_a_ttft` per repetition, combined as D,
+    bench `log_mean_ci`), and a note when (a) reads D as measured instead: a repetition
+    without the record or its figure, the repetitions' number not D's, no estimate, or
+    an estimate above D's (never: each figure is at most its summary's)."""
+    as_measured = d.get("ttft_p95_ms")
+    figs: list[float | None] = []
+    for n in sorted(directs):
+        rec = directs[n].get("a_ttft")
+        figs.append(_f(rec.get("p95_ms")) if isinstance(rec, Mapping) else None)
+    why = None
+    e = estimate(figs) if figs else None
+    if not figs or any(f is None for f in figs):
+        why = "a direct repetition has no new-connection record or figure"
+    elif not isinstance(as_measured, Mapping) or e is None:
+        why = "no combined figure"
+    elif int(e["n"]) != int(as_measured.get("n") or 0):
+        why = f"{e['n']} direct repetitions with a figure, D has {as_measured.get('n')}"
+    elif float(e["mean"]) > float(as_measured["mean"]):
+        why = "the combined figure is above D's"
+    if why is not None:
+        return (dict(as_measured) if isinstance(as_measured, Mapping) else None), (
+            f"(a) reads D as measured: {why}"
+        )
+    return e, None
 
 
 def c2_figures(
@@ -458,25 +995,35 @@ def judged(missed: Sequence[str], invalid: Sequence[str], easier: Sequence[str] 
 
 
 # The report's labels for rules whose check was not made (the user, 2026-12-08, "C10
-# rehearsal labels"): with no Lab (the rehearsal), (a) and (c) check only their error
-# rates; in the rehearsal (b) is recorded, not gated, or not recorded when a path has no
-# TTFT. Labels only: the verdict is judged on `judged`'s states before they are
-# relabelled.
-LAB_NOT_COMPARED = "not measured: no Lab comparison (errors within 1%)"
+# rehearsal labels"): with no bare arm (the rehearsal: mock pods have no SSH), (a) and (c)
+# check only their error rates; in the rehearsal (b) is recorded, not gated, or not
+# recorded when a path has no TTFT. In a paid session, (a) and (c) not measured for a
+# bare-arm reason say so, never "pass". Labels only: the verdict is judged on the states
+# before they are relabelled.
+NO_BARE_ARM_REHEARSAL = "not measured: no bare arm (errors within 1%)"
+NO_BARE_ARM_NOT_RUN = "not measured: no bare arm (never a pass)"
+BARE_NOT_MEASURED = "not measured: the bare arm's inputs (never a pass)"
 NOT_GATED = "recorded, not gated"
 B_NOT_RECORDED = "not recorded: no TTFT on a path (not gated)"
 
 
 def rule_labels(
-    rules: dict[str, str], *, lab_compared: bool, b_gated: bool, b_recorded: bool
+    rules: dict[str, str],
+    *,
+    bare_gated: bool,
+    bare_present: bool,
+    b_gated: bool,
+    b_recorded: bool,
 ) -> dict[str, str]:
     """The labels the report shows: `rules` with "pass" replaced where the check was not
-    made or not gated. "miss" and "invalid" stay as they are."""
+    made or not gated, and (a) and (c) "not run" named for their bare-arm reason. "miss"
+    and "invalid" stay as they are."""
     out = dict(rules)
-    if not lab_compared:
-        for key in ("a", "c"):
-            if out.get(key) == "pass":
-                out[key] = LAB_NOT_COMPARED
+    for key in ("a", "c"):
+        if not bare_gated and out.get(key) == "pass":
+            out[key] = NO_BARE_ARM_REHEARSAL
+        elif out.get(key) == NOT_RUN:
+            out[key] = BARE_NOT_MEASURED if bare_present else NO_BARE_ARM_NOT_RUN
     if not b_gated and out.get("b") == "pass":
         out["b"] = NOT_GATED if b_recorded else B_NOT_RECORDED
     # c2 as (b): recorded, not gated, in the rehearsal; and never "pass" when not run.
@@ -490,7 +1037,8 @@ def rule_labels(
 def verdict(*, product: Sequence[str], rules: dict[str, str]) -> str:
     """§9 Q11: a product event is a miss; a rule missed on valid inputs is a miss; else
     any invalid input makes the attempt invalid; else a rule not run (c2 without its
-    per-request data) makes it not run (never a pass, never re-run); else pass."""
+    per-request data, (a) and (c) not measured for a bare-arm reason) makes it not run
+    (never a pass, never re-run); else pass."""
     if product:
         return "miss"
     states = set(rules.values())
@@ -503,6 +1051,576 @@ def verdict(*, product: Sequence[str], rules: dict[str, str]) -> str:
     return "pass"
 
 
+# ---------------------------------------------------------------------------- the bare arm B
+
+
+@dataclass(frozen=True)
+class BareArm:
+    """The bare arm B's measurements as the verdict reads them (`m4_items_load.run_attempt`).
+
+    - `docs`: B's repetition records by repetition number (`m4_items_load.bare_rep`: its
+      faults, figures, its longest all-stream chunk gap, the engine cgroup's
+      `nr_throttled` rise as the pod sampler reads it (`cgroup`), the guard's and
+      sampler's read of its window);
+    - `summaries`: the bench summary of each B repetition that printed one;
+    - `tables`: B's per-request rows by repetition (`m4_c10_direct.REQUEST_FIELDS`), and
+      `direct_tables` the paired direct repetitions' (for the request ids);
+    - `planned`: each repetition's measured requests (not warm-up) as planned: request id
+      -> the completion tokens it must return (its `max_tokens` when it asks for exactly
+      that many with `ignore_eos`, else None). Its keys are the B repetitions planned;
+    - `preflight`: B's preflight faults by cause (`m4_items_load.bare_preflight`:
+      {"client": [...], "other": [...]}, and "product" when no ready replica was found
+      for it (the pod missing); each preflight runs once): `client` on the attempt that
+      follows it only, `other` and `product` on every attempt
+      (`m4_items_load.bare_inputs`); None: none to judge."""
+
+    docs: Mapping[int, Mapping[str, Any]]
+    summaries: Mapping[int, RunSummary]
+    tables: Mapping[int, Any]
+    direct_tables: Mapping[int, Any]
+    planned: Mapping[int, Mapping[str, int | None]]
+    preflight: Mapping[str, Sequence[str]] | None = None
+
+
+# `m4_items_load.bare_rep`'s fault when no replica was ready for a B repetition: the pod
+# changed or missing, a product event (not B's test client).
+BARE_NO_REPLICA = "no ready replica for the bare arm"
+# The kinds of stall and compile sign `m4_pod_checks.bare_window_summary` counts in B's
+# window (`loom_poolmgr.podlogs.compiles_after`): any one is class (3), a product event.
+SIGN_KINDS = ("guard_signs", "stall_seconds", "compiler_seconds", "files", "files_not_listed")
+
+
+def bare_cpu_at_limit(cpu_pct: Sequence[float]) -> bool:
+    """B's client at its CPU limit: `BARE_CPU_RUN` slices of 5 s in a row at
+    `BARE_CPU_AT_LIMIT_PCT` or more (class (1))."""
+    run = 0
+    for v in cpu_pct:
+        run = run + 1 if v >= BARE_CPU_AT_LIMIT_PCT else 0
+        if run >= BARE_CPU_RUN:
+            return True
+    return False
+
+
+def measured_rows(table: Any) -> list[dict[str, Any]] | None:
+    """A per-request table's measured rows (not warm-up) as dicts; None when it is not a
+    table (no fields or rows)."""
+    if not isinstance(table, dict):
+        return None
+    fields, rows = table.get("fields"), table.get("rows")
+    if not isinstance(fields, list) or not isinstance(rows, list):
+        return None
+    out = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) < len(fields):
+            continue
+        doc = dict(zip(fields, row, strict=False))
+        if doc.get("warmup") is False:
+            out.append(doc)
+    return out
+
+
+def _answered(row: Mapping[str, Any]) -> bool:
+    """A measured request B got an answer to: ok, with its send, first-token and end times
+    and an integer token count. Anything else (not ok, a time or the count missing) is
+    failed: counted as never answered by the bounding rule."""
+    tokens = row.get("completion_tokens")
+    if row.get("status") != "ok":
+        return False
+    if not all(_num(row.get(k)) for k in ("sent_ms", "first_token_ms", "done_ms")):
+        return False
+    return isinstance(tokens, int) and not isinstance(tokens, bool)
+
+
+def _short(row: Mapping[str, Any], want: int | None) -> bool:
+    """An answered request with fewer tokens than it asked for (`want`: its `max_tokens`
+    when it asks for exactly that many with `ignore_eos`): a class (2) reason on its own,
+    never counted as never answered (P3 (ii), the package's "each failed or missing B
+    request")."""
+    return want is not None and int(row["completion_tokens"]) < want
+
+
+def _p95_with_slowest(values: Sequence[float], slowest: int) -> float | None:
+    """The p95 (numpy's linear interpolation, as the bench's summaries) of `values` plus
+    `slowest` values slower than any: None (no bound) when the p95 reaches one of them."""
+    vals = sorted(values)
+    n = len(vals) + slowest
+    if n == 0:
+        return None
+    rank = 0.95 * (n - 1)
+    lo = math.floor(rank)
+    hi = min(lo + 1, n - 1)
+    if hi >= len(vals):
+        return None
+    return vals[lo] + (vals[hi] - vals[lo]) * (rank - lo)
+
+
+def bare_rep_bound(
+    summary: RunSummary | None, table: Any, planned: Mapping[str, int | None]
+) -> dict[str, Any]:
+    """One B repetition's figures for the bounds of (a) and (c). Complete (every planned
+    measured request in its rows once, answered: ok, with its times and tokens): its
+    summary's own TTFT p95, TPOT p95 and output tok/s. Otherwise the figures that most
+    favour the platform (the package's bounding rule, approved 2026-12-13): each failed or missing
+    request (not ok, a time or its token count missing, its id absent or not exactly once)
+    counted as never answered, its TTFT and TPOT with no upper bound (so the p95 is None,
+    no bound, once it reaches one) and no tokens for tok/s; recomputed from the rows (the
+    bench's definitions: TTFT = first token - send, TPOT = (end - first token) / (tokens
+    - 1)), plus the rows' rounding, and never below the summary's own (a figure that
+    favours the platform). A short request (answered, fewer tokens than asked) counts with
+    its measured TTFT, TPOT (from 2 tokens) and its actual tokens: never as never answered
+    (P3 (ii)); `short` counts them for `bare_validity`'s class (2) reason. `complete`:
+    answered and not short; `incomplete`: never answered."""
+    n = len(planned)
+    out: dict[str, Any] = {"planned": n, "complete": 0, "short": 0, "incomplete": n}
+    rows = measured_rows(table)
+    if summary is None or rows is None:
+        return {**out, "ttft_p95_ms": None, "tpot_p95_ms": None, "output_tok_s": 0.0}
+    by_id: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_id.setdefault(str(r.get("request_id")), []).append(r)
+    ttfts: list[float] = []
+    tpots: list[float] = []
+    tokens = 0
+    answered = short = 0
+    for rid, want in planned.items():
+        found = by_id.get(rid) or []
+        if len(found) != 1 or not _answered(found[0]):
+            continue
+        r = found[0]
+        answered += 1
+        short += _short(r, want)
+        sent, first, done = float(r["sent_ms"]), float(r["first_token_ms"]), float(r["done_ms"])
+        n_tok = int(r["completion_tokens"])
+        tokens += n_tok
+        ttfts.append(first - sent)
+        if n_tok >= 2:
+            tpots.append((done - first) / (n_tok - 1))
+    out.update(complete=answered - short, short=short, incomplete=n - answered)
+    s_ttft, s_tpot = summary.ttft_ms.p95, summary.tpot_ms.p95
+    s_tok = summary.throughput.output_tok_s
+    if answered == n:  # none lost: the summary's own figures, as G's and D's
+        return {**out, "ttft_p95_ms": s_ttft, "tpot_p95_ms": s_tpot, "output_tok_s": s_tok}
+    slowest = n - answered
+
+    def upper(values: list[float], own: float | None) -> float | None:
+        p = _p95_with_slowest(values, slowest)
+        if p is None:
+            return None
+        return max(p + BARE_ROW_ROUNDING_MS, own if own is not None else p)
+
+    tok = tokens / summary.window_s if summary.window_s > 0 else 0.0
+    return {
+        **out,
+        "ttft_p95_ms": upper(ttfts, s_ttft),
+        "tpot_p95_ms": upper(tpots, s_tpot),
+        "output_tok_s": min(tok, s_tok),
+    }
+
+
+_FIG_KEYS = ("ttft_p95_ms", "tpot_p95_ms", "output_tok_s")
+
+
+def bare_figures(bare: BareArm) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """B's combined figures for the bounds (`source` "measured": every repetition
+    complete, `path_figures` of its summaries, as G's and D's; "bounded": the geometric
+    mean of `bare_rep_bound`'s figures, None for TTFT or TPOT (no bound) when any
+    repetition has none, 0 for tok/s (no bound) when any has no tokens; None: no
+    repetition planned), B's figures as read (`as_read`: `path_figures` of its summaries
+    when every planned repetition printed one, else None each; equal to the figures when
+    "measured"), and each repetition's bound record."""
+    reps = sorted(bare.planned)
+    per = [
+        {"rep": r, **bare_rep_bound(bare.summaries.get(r), bare.tables.get(r), bare.planned[r])}
+        for r in reps
+    ]
+    if not reps:
+        return {"source": None}, per
+    as_read: dict[str, float | None] = dict.fromkeys(_FIG_KEYS)
+    f = None
+    if all(r in bare.summaries for r in reps):
+        f = path_figures([bare.summaries[r] for r in reps])
+        for key in _FIG_KEYS:
+            e = f[key]
+            as_read[key] = None if e is None else float(e["mean"])
+    if f is not None and all(p["incomplete"] == 0 for p in per):
+        return {"source": "measured", **as_read, "as_read": dict(as_read), "estimates": f}, per
+
+    def combined(key: str) -> float | None:
+        vals = [p[key] for p in per]
+        if key == "output_tok_s":
+            if any(v is None or v <= 0 for v in vals):
+                return 0.0
+        elif any(v is None for v in vals):
+            return None
+        e = estimate(vals)
+        return None if e is None else float(e["mean"])
+
+    return {
+        "source": "bounded",
+        **{key: combined(key) for key in _FIG_KEYS},
+        "as_read": as_read,
+    }, per
+
+
+# For each measured request id, B's row must hold what the paired direct row holds (the
+# package's identity check: the same load, so no number): the scheduled time, the prompt
+# tokens and the completion tokens on every id found once in both tables, as the package
+# words it ("for any of them B's scheduled time, prompt tokens or completion tokens not
+# equal to the paired direct row's"; P1). So a measured request the direct path failed
+# (its tokens not B's) makes (a) and (c) not measured: a pass of them needs every paired
+# direct request answered as B's was, inside the unchanged 1% error limit (a stricter
+# form than the build's earlier both-ok reading, which the package does not hold).
+SAME_LOAD_FIELDS = ("scheduled_ms", "prompt_tokens", "completion_tokens")
+
+
+def same_load(b_table: Any, d_table: Any) -> dict[str, Any]:
+    """B's measured rows against the paired direct repetition's, request id by request id:
+    `compared` ids found once in each, `differ` those whose `SAME_LOAD_FIELDS` are not all
+    equal (exactly: an identity), `by_field` how many differ in each field, `examples` the
+    first 5 such ids, `readable` False when a table is missing (nothing compared). The ids
+    themselves are `bare_validity`'s other check."""
+    b_rows, d_rows = measured_rows(b_table), measured_rows(d_table)
+    if b_rows is None or d_rows is None:
+        return {"readable": False, "compared": 0, "differ": 0, "by_field": {}, "examples": []}
+    b_by: dict[str, list[dict[str, Any]]] = {}
+    d_by: dict[str, list[dict[str, Any]]] = {}
+    for rows, by in ((b_rows, b_by), (d_rows, d_by)):
+        for r in rows:
+            by.setdefault(str(r.get("request_id")), []).append(r)
+    by_field = dict.fromkeys(SAME_LOAD_FIELDS, 0)
+    examples: list[str] = []
+    compared = differ = 0
+    for rid in sorted(set(b_by) & set(d_by)):
+        if len(b_by[rid]) != 1 or len(d_by[rid]) != 1:
+            continue
+        compared += 1
+        b_row, d_row = b_by[rid][0], d_by[rid][0]
+        bad = [f for f in SAME_LOAD_FIELDS if b_row.get(f) != d_row.get(f)]
+        for f in bad:
+            by_field[f] += 1
+        if bad:
+            differ += 1
+            if len(examples) < 5:
+                examples.append(rid)
+    return {"readable": True, "compared": compared, "differ": differ, "by_field": by_field,
+            "examples": examples}  # fmt: skip
+
+
+def no_first_token(table: Any) -> bool:
+    """A per-request table whose measured rows (not warm-up) hold no first token: nothing
+    for the longest all-stream chunk gap to measure (`m4_c10_bare.longest_chunk_gap_ms` is
+    None then). False for a table that cannot be read (the figure is then missing)."""
+    rows = measured_rows(table)
+    return rows is not None and not any(_num(r.get("first_token_ms")) for r in rows)
+
+
+def _ids(table: Any) -> list[str] | None:
+    rows = measured_rows(table)
+    return None if rows is None else sorted(str(r.get("request_id")) for r in rows)
+
+
+def _f(v: Any) -> float | None:
+    return float(v) if _num(v) else None
+
+
+def _coverage(gs: Any, rep: int) -> list[str]:
+    """Why the compile guard or the pod sampler does not cover B's window (class (2)), from
+    `m4_items_load.bare_window`'s read; [] when both cover it."""
+    tag = f"rep {rep} (bare)"
+    if not isinstance(gs, Mapping) or gs.get("read") is not True:
+        err = gs.get("error") if isinstance(gs, Mapping) else None
+        return [f"{tag}: the compile guard's and the sampler's lines were not read ({err})"]
+    out = [f"{tag}: {p}" for p in gs.get("problems") or []]
+    window = gs.get("window")
+    w = (
+        float(window[1]) - float(window[0])
+        if isinstance(window, list) and len(window) == 2 and all(_num(x) for x in window)
+        else None
+    )
+    if w is None or w <= 0:
+        return [*out, f"{tag}: no window to check the guard's and the sampler's cover"]
+    s = gs.get("sampler") or {}
+    lines = _f(s.get("s_lines"))
+    if lines is None or lines < BARE_SAMPLER_MIN_LINES_FRACTION * w:
+        out.append(
+            f"{tag}: the pod sampler wrote {lines} lines in a {w:g} s window (fewer than"
+            f" {BARE_SAMPLER_MIN_LINES_FRACTION:g} a second): it does not cover the window"
+        )
+    gap = _f(s.get("max_gap_s"))
+    if gap is None or gap > BARE_SAMPLER_MAX_GAP_S:
+        out.append(
+            f"{tag}: the pod sampler's longest gap between lines in the window (its edges"
+            f" included) is {gap} s (more than {BARE_SAMPLER_MAX_GAP_S:g} s, or not read): it"
+            " does not cover the window"
+        )
+    g = gs.get("guard") or {}
+    want = math.floor(w / BARE_GUARD_SUMMARY_EVERY_S)
+    summaries = _f(g.get("summaries_in_window"))
+    if g.get("started_before") is None:
+        out.append(f"{tag}: the compile guard did not start before the window")
+    if g.get("stopped_in_window") is not False:
+        out.append(f"{tag}: the compile guard stopped in the window, or that is not known")
+    if summaries is None or summaries < want:
+        out.append(
+            f"{tag}: the compile guard wrote {summaries} summary lines in the window (fewer"
+            f" than {want}, one per {BARE_GUARD_SUMMARY_EVERY_S:g} s): it does not cover it"
+        )
+    g_gap = _f(g.get("max_gap_s"))
+    if g_gap is None or g_gap > BARE_GUARD_MAX_GAP_S:
+        out.append(
+            f"{tag}: the compile guard's longest gap between summary lines in the window (its"
+            f" edges included) is {g_gap} s (more than {BARE_GUARD_MAX_GAP_S:g} s, or not"
+            " read): it does not cover the window"
+        )
+    return out
+
+
+def _signs(gs: Any) -> tuple[bool, dict[str, Any] | None]:
+    """The stall and compile signs of a window read (`m4_items_load.bare_window`): (read,
+    the signs when counted). Read means the read was made (`read` True)."""
+    if not isinstance(gs, Mapping) or gs.get("read") is not True:
+        return False, None
+    signs = gs.get("signs")
+    if not isinstance(signs, Mapping) or not _num(signs.get("total")):
+        return True, None
+    return True, dict(signs)
+
+
+def bare_validity(
+    bare: BareArm,
+    directs: Mapping[int, Mapping[str, Any]],
+    path_reps: Iterable[int] = (),
+) -> dict[str, Any]:
+    """B's validity, in the package's three classes (approved 2026-12-13), and B's
+    figures for the bounds (`bare_figures`). Returns {"client": class (1) reasons (an
+    invalid input), "other": class (2) reasons ((a) and (c) not measured where they would
+    pass), "product": class (3) and the pod missing (product events), "figures", "reps"}.
+    `directs` are the direct path's repetition records by repetition (the pairs);
+    `path_reps` the gateway path's repetition numbers. A repetition of either path with no
+    B repetition planned is one B did not run (class (1)), so B's mean never stands on
+    fewer repetitions than G's and D's (`m4_items_load.bare_inputs` plans them all)."""
+    client: list[str] = []
+    other: list[str] = []
+    product: list[str] = []
+    figures, per = bare_figures(bare)
+    records = []
+    if bare.preflight is not None:  # judged here, at the attempt's end (the package)
+        client += [str(x) for x in bare.preflight.get("client") or []]
+        other += [str(x) for x in bare.preflight.get("other") or []]
+        product += [str(x) for x in bare.preflight.get("product") or []]  # the pod missing
+    for rep_no in sorted((set(directs) | set(path_reps)) - set(bare.planned)):
+        client.append(f"rep {rep_no} (bare): no B repetition planned for it: it did not run")
+    for rep_no, bound in zip(sorted(bare.planned), per, strict=True):
+        tag = f"rep {rep_no} (bare)"
+        doc = bare.docs.get(rep_no)
+        if doc is None:
+            client.append(f"{tag}: the repetition did not run")
+            continue
+        faults = [str(x) for x in doc.get("faults") or []]
+        # Class (3) first, for every B repetition whose window was read, whether or not it
+        # printed a result or a start time (P3 (i), approved): a stall or compile sign there
+        # is a product event, judged before any invalid-input reason.
+        gs = doc.get("guard_sampler")
+        read, signs = _signs(gs)
+        if signs is not None and signs["total"] > 0:
+            kinds = {k: signs.get(k) for k in SIGN_KINDS if signs.get(k)}
+            product.append(f"{tag}: a stall or compile sign in B's window ({kinds})")
+        elif read and signs is None:
+            other.append(f"{tag}: the stall and compile signs in B's window were not counted")
+        for f in faults:
+            if f == BARE_NO_REPLICA:
+                product.append(f"{tag}: {f} (the pod changed or missing)")
+            else:
+                client.append(f"{tag}: {f}")
+        if rep_no not in bare.summaries:
+            if not faults:
+                client.append(f"{tag}: no result")
+            records.append({"rep": rep_no, "bound": bound})
+            continue
+        if bound["incomplete"]:
+            other.append(
+                f"{tag}: {bound['incomplete']} of {bound['planned']} measured requests failed"
+                " or missing"
+            )
+        if bound["short"]:
+            other.append(
+                f"{tag}: {bound['short']} of {bound['planned']} measured requests short of"
+                " their tokens"
+            )
+        d = directs.get(rep_no)
+        rec: dict[str, Any] = {"rep": rep_no, "bound": bound}
+        records.append(rec)
+        if d is None:
+            other.append(f"{tag}: no paired direct repetition: its like-for-like checks not made")
+        else:
+            bl = _f((doc.get("loop_lag_ms") or {}).get("p99"))
+            dl = _f((d.get("loop_lag_ms") or {}).get("p99"))
+            rec["loop_lag_p99_ms"] = {"bare": bl, "direct": dl}
+            if bl is None or dl is None:
+                client.append(f"{tag}: no loop-lag figure for B or its paired direct repetition")
+            elif bl > dl + BARE_LOOP_LAG_ASYM_MS:
+                client.append(
+                    f"{tag}: B's loop lag p99 {bl} ms > the direct generator's {dl} ms +"
+                    f" {BARE_LOOP_LAG_ASYM_MS:g} ms"
+                )
+            bc, dc = _f(doc.get("cached_prompt_fraction")), _f(d.get("cached_prompt_fraction"))
+            rec["cached_prompt_fraction"] = {"bare": bc, "direct": dc}
+            # B's share is its bench summary's (a required figure, so never cut alone); None
+            # means no ok B request reported cached prompt tokens: the engine's answer, as
+            # the preflight's "no cached prompt tokens", so class (2), not a client fault.
+            if bc is None or dc is None:
+                other.append(f"{tag}: no cached prompt share for B or its paired direct one")
+            elif dc - bc > BARE_CACHE_FRACTION_GAP:
+                other.append(
+                    f"{tag}: B's cached prompt share {bc:.4f} is below the direct path's"
+                    f" {dc:.4f} by more than {BARE_CACHE_FRACTION_GAP:g}"
+                )
+            bg, dg = _f(doc.get("longest_chunk_gap_ms")), _f(d.get("longest_chunk_gap_ms"))
+            rec["longest_chunk_gap_ms"] = {"bare": bg, "direct": dg}
+            if bg is None and no_first_token(bare.tables.get(rep_no)):
+                other.append(  # nothing to measure, not the client failing (review, 12-12)
+                    f"{tag}: no measured B stream had a first token: B's chunk-gap check not made"
+                )
+            elif bg is None:
+                client.append(f"{tag}: no longest all-stream chunk gap from B's client")
+            elif dg is None:
+                other.append(
+                    f"{tag}: no longest all-stream chunk gap for the paired direct repetition:"
+                    " B's chunk-gap check not made"
+                )
+            elif bg > dg + BARE_CHUNK_GAP_MS:
+                other.append(
+                    f"{tag}: B's longest all-stream chunk gap {bg} ms is above the paired"
+                    f" direct repetition's {dg} ms by more than {BARE_CHUNK_GAP_MS:g} ms"
+                )
+            be = _f(((doc.get("engine") or {}).get("ttft") or {}).get("mean_ms"))
+            de = _f(((d.get("engine") or {}).get("ttft") or {}).get("mean_ms"))
+            rec["engine_ttft_mean_ms"] = {"bare": be, "direct": de}
+            if be is None or de is None:
+                other.append(f"{tag}: no vLLM TTFT mean for B's window or its paired direct one")
+            elif be - de > BARE_VLLM_TTFT_MEAN_GAP_MS:
+                other.append(
+                    f"{tag}: vLLM's TTFT mean in B's window {be} ms is above the paired direct"
+                    f" window's {de} ms by more than {BARE_VLLM_TTFT_MEAN_GAP_MS:g} ms"
+                )
+        b_ids = _ids(bare.tables.get(rep_no))
+        d_ids = _ids(bare.direct_tables.get(rep_no))
+        same = b_ids is not None and b_ids == d_ids == sorted(bare.planned[rep_no])
+        rec["request_ids_same"] = same
+        if not same:
+            other.append(
+                f"{tag}: B's measured request ids are not exactly the paired direct"
+                " repetition's (and the plan's)"
+            )
+        load = same_load(bare.tables.get(rep_no), bare.direct_tables.get(rep_no))
+        rec["same_load"] = load
+        if not load["readable"]:
+            other.append(
+                f"{tag}: B's or the paired direct rows not readable: same load not checked"
+            )
+        elif load["differ"]:
+            other.append(
+                f"{tag}: {load['differ']} of {load['compared']} measured requests differ from the"
+                f" paired direct rows in scheduled time, prompt or completion tokens"
+                f" ({load['by_field']}; e.g. {', '.join(load['examples'])})"
+            )
+        rise = _f((doc.get("cgroup") or {}).get("nr_throttled_rise"))
+        rec["nr_throttled_rise"] = rise
+        if rise is None:
+            other.append(
+                f"{tag}: the engine cgroup's nr_throttled (the pod sampler's) was not read"
+                " around B's window"
+            )
+        elif rise < 0:  # not one continuous counter (the cgroup recreated?): rise unknown
+            other.append(
+                f"{tag}: the engine cgroup's nr_throttled (the pod sampler's) fell by {-rise:g}"
+                " across B's window: not one counter, so its rise is not known"
+            )
+        elif rise > BARE_NR_THROTTLED_RISE_MAX:
+            other.append(
+                f"{tag}: the engine cgroup's nr_throttled (the pod sampler's) rose by {rise:g}"
+                " in B's window"
+            )
+        other += _coverage(gs, rep_no)
+    return {
+        "client": client,
+        "other": other,
+        "product": product,
+        "figures": figures,
+        "reps": records,
+    }
+
+
+def _bare_check(
+    label: str, e: dict[str, Any] | None, b: float | None, b_read: float | None, *,
+    plus: float = 0.0, times: float = 1.0, op: str,
+) -> tuple[dict[str, Any], str | None]:  # fmt: skip
+    """One comparison of (a) or (c) against B: `<=` against B + `plus`, `>=` against
+    `times` x B. A path without a value misses, as before (its own failure, not B's). A
+    miss stands only when the path misses against B's figure as read (`b_read`) and
+    against B's figure with each failed or missing B request counted as never answered
+    (`b`, `bare_figures`; the same figure when B is complete). B without a figure (None,
+    or no tokens for `>=`) bounds nothing: no miss, never a pass. A path that misses
+    against one and not the other is no miss and no pass (`pass` None): with B
+    incomplete, B's reasons then make the rule not measured."""
+
+    def bound_of(x: float | None) -> float | None:
+        if op == "<=":
+            return None if x is None else x + plus
+        return None if x is None or x <= 0 else x * times
+
+    bound, bound_read = bound_of(b), bound_of(b_read)
+    if e is None:
+        return {"value": None, "bound": _rounded(bound), "pass": False}, f"{label}: no value"
+    v = float(e["mean"])
+    if bound is None or bound_read is None:
+        return {"value": v, "bound": _rounded(bound), "bound_as_read": _rounded(bound_read),
+                "pass": None, "bounded": False}, None  # fmt: skip
+
+    def ok(x: float) -> bool:
+        return v <= x if op == "<=" else v >= x
+
+    gate = {"value": v, "bound": round(bound, 3), "bound_as_read": round(bound_read, 3)}
+    if ok(bound) and ok(bound_read):
+        return {**gate, "pass": True}, None
+    if not ok(bound) and not ok(bound_read):
+        sign = ">" if op == "<=" else "<"
+        return {**gate, "pass": False}, f"{label} {v} {sign} {bound:.3f}"
+    return {**gate, "pass": None, "misses_on_one_only": True}, None
+
+
+def against_b(
+    prefix: str,
+    fig: dict[str, Any],
+    b_fig: dict[str, Any],
+    rtt_and_more_ms: float,
+    labels: Mapping[str, str] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """A path's three comparisons against B (rules (a) and (c)): TTFT p95 <= B's +
+    `BARE_TTFT_ALLOWANCE_MS` + `rtt_and_more_ms` (the rule's RTT term, and (c)'s own
+    10 ms); TPOT p95 <= B's + `BARE_TPOT_ALLOWANCE_MS`; output tok/s >=
+    `BARE_TOK_S_FRACTION` x B's; each against B's figures as read and as bounded
+    (`_bare_check`). `labels` replaces a comparison's label in its miss text (rule (a)'s
+    TTFT when it reads D', `A_TTFT_LABEL`). Returns the gates and the misses."""
+    gates: dict[str, Any] = {"against": "bare"}
+    misses: list[str] = []
+    as_read = b_fig.get("as_read")
+    read: dict[str, Any] = as_read if isinstance(as_read, dict) else b_fig
+    checks: tuple[tuple[str, str, float, float, str], ...] = (
+        ("ttft_p95_ms", "TTFT p95", BARE_TTFT_ALLOWANCE_MS + rtt_and_more_ms, 1.0, "<="),
+        ("tpot_p95_ms", "TPOT p95", BARE_TPOT_ALLOWANCE_MS, 1.0, "<="),
+        ("output_tok_s", "output tok/s", 0.0, BARE_TOK_S_FRACTION, ">="),
+    )
+    for key, label, plus, times, op in checks:
+        gates[key], miss = _bare_check(
+            prefix + (labels or {}).get(key, label), fig[key], b_fig.get(key), read.get(key),
+            plus=plus, times=times, op=op,
+        )  # fmt: skip
+        if miss:
+            misses.append(miss)
+    return gates, misses
+
+
 def judge_attempt(
     attempt: dict[str, Any],
     gw_summaries: Sequence[RunSummary],
@@ -512,14 +1630,17 @@ def judge_attempt(
     raw_rtt: dict[str, Any],
     lab: Any,
     rehearsal: bool,
+    bare: BareArm | None,
 ) -> None:
     """Fill the attempt's `estimates`, `gates`, `misses`, `invalid_reasons`, `product`,
     `rules` (labels, `rule_labels`), `pairs`, `verdict` and `observations`.
-    `attempt["reps"]` holds the repetitions' records, each with `path`, `rep`, `product`
-    (product events), `invalid` (the gateway path's test client and missing measurements)
-    and `invalid_new` (the direct path's, and a (r) count not read);
+    `attempt["reps"]` holds the gateway and direct repetitions' records, each with `path`,
+    `rep`, `product` (product events), `invalid` (the gateway path's test client and
+    missing measurements) and `invalid_new` (the direct path's, and a (r) count not read);
     `attempt["product_events"]` the attempt's own (the pod changed). `rtt_hist_p95_ms`
-    is (c)'s RTT term, R_c."""
+    is (c)'s RTT term, R_c. `bare` is the bare arm B (None: no bare arm, as in the
+    rehearsal, where (a) and (c) check only their error rates; in a paid session (a) and
+    (c) are then not measured, never a pass). `lab` is information only: no rule reads it."""
     reps = attempt["reps"]
     gws = {r["rep"]: r for r in reps if r["path"] == "gateway"}
     directs = {r["rep"]: r for r in reps if r["path"] == "direct"}
@@ -532,6 +1653,34 @@ def judge_attempt(
     gates["gateway_5xx_rate"] = round(rate_5xx, 6)
     if rate_5xx > MAX_ERROR_RATE:
         product.append(f"gateway 5xx rate {rate_5xx:.4f} > {MAX_ERROR_RATE}")
+    # The bare arm's validity (classes (1) to (3)) and its figures for (a) and (c).
+    bv = bare_validity(bare, directs, gws) if bare is not None and not rehearsal else None
+    b_fig: dict[str, Any] = bv["figures"] if bv is not None else {"source": None}
+    if bv is not None:
+        product += bv["product"]
+    b_client = list(bv["client"]) if bv is not None else []
+    b_other = list(bv["other"]) if bv is not None else []
+    if not rehearsal and bv is None:
+        b_other.append("no bare arm: rules (a) and (c) not measured (never a pass)")
+    elif bv is not None and b_fig["source"] is None:
+        b_other.append("no bare repetition planned: rules (a) and (c) not measured")
+    gates["bare"] = {
+        "gated": not rehearsal,
+        "run": bv is not None,
+        "source": b_fig["source"],
+        "figures": {k: b_fig.get(k) for k in ("ttft_p95_ms", "tpot_p95_ms", "output_tok_s")},
+        "client_faults": b_client,
+        "not_measured": b_other,
+        "product": [] if bv is None else bv["product"],
+        "reps": [] if bv is None else bv["reps"],
+        "allowances": {
+            "ttft_ms": BARE_TTFT_ALLOWANCE_MS,
+            "tpot_ms": BARE_TPOT_ALLOWANCE_MS,
+            "tok_s_fraction": BARE_TOK_S_FRACTION,
+            "approved": True,
+            "approved_on": APPROVED_ON,
+        },
+    }
     # Inputs of each rule that are invalid (unknown verdict) or only make it easier.
     c_invalid = [i for r in gws.values() for i in r.get("invalid") or []]
     d_invalid: list[str] = []
@@ -553,22 +1702,14 @@ def judge_attempt(
         "direct": None if d is None else d["error_rate"],
         "bound": MAX_ERROR_RATE,
     }
-    if lab is not None:
-        bound = lab.ttft_p95_ms.hi + rtt_hist_p95_ms + GATEWAY_BUDGET_MS
-        gates["c"] = {}
-        for key, label, e, b, op in (
-            ("ttft_p95_ms", "TTFT p95", g["ttft_p95_ms"], bound, "<="),
-            ("tpot_p95_ms", "TPOT p95", g["tpot_p95_ms"], lab.tpot_p95_ms.hi, "<="),
-            ("output_tok_s", "output tok/s", g["output_tok_s"], lab.output_tok_s.lo, ">="),
-        ):
-            gates["c"][key], miss = _check(label, e, b, op)
-            if miss:
-                c_misses.append(miss)
-        attempt["bounds"] = {
-            "ttft_p95_ms_max": round(bound, 3),
-            "tpot_p95_ms_max": lab.tpot_p95_ms.hi,
-            "output_tok_s_min": lab.output_tok_s.lo,
-            "error_rate_max": MAX_ERROR_RATE,
+    bounds: dict[str, Any] = {}
+    if b_fig["source"] is not None:
+        gates["c"], found = against_b("", g, b_fig, rtt_hist_p95_ms + GATEWAY_BUDGET_MS)
+        c_misses += found
+        bounds["c"] = {
+            "ttft_p95_ms_max": gates["c"]["ttft_p95_ms"]["bound"],
+            "tpot_p95_ms_max": gates["c"]["tpot_p95_ms"]["bound"],
+            "output_tok_s_min": gates["c"]["output_tok_s"]["bound"],
         }
     pairs = []
     for rep_no in sorted(set(gws) | set(directs)):
@@ -596,24 +1737,28 @@ def judge_attempt(
     else:
         if d["error_rate"] > MAX_ERROR_RATE:
             a_misses.append(f"direct error rate {d['error_rate']:.4f} > {MAX_ERROR_RATE}")
-        if lab is not None:
+        if b_fig["source"] is not None:
             r_term = raw_rtt.get("p95_ms")
-            bound_a = lab.ttft_p95_ms.hi + (r_term or 0.0)
-            gates["a"] = {}
-            for key, label, e, b, op in (
-                ("ttft_p95_ms", "(a) direct TTFT p95", d["ttft_p95_ms"], bound_a, "<="),
-                ("tpot_p95_ms", "(a) direct TPOT p95", d["tpot_p95_ms"], lab.tpot_p95_ms.hi, "<="),
-                (
-                    "output_tok_s",
-                    "(a) direct output tok/s",
-                    d["output_tok_s"],
-                    lab.output_tok_s.lo,
-                    ">=",
-                ),
-            ):
-                gates["a"][key], miss = _check(label, e, b, op)
-                if miss:
-                    a_misses.append(miss)
+            # (a)'s TTFT reads D' (`direct_a_ttft`, §9 item 28): the direct client's own
+            # handshake round trips out; its TPOT and tok/s, and (b), c2 and (r), read D.
+            d_a, a_note = a_ttft_figure(directs, d)
+            # The miss text names D' when (a) read it; "direct TTFT p95" stays D as
+            # measured, the figure the estimates show (review of 2026-12-12, code-r2).
+            gates["a"], found = against_b(
+                "(a) direct ", {**d, "ttft_p95_ms": d_a}, b_fig, r_term or 0.0,
+                labels=None if a_note is not None else {"ttft_p95_ms": A_TTFT_LABEL},
+            )  # fmt: skip
+            gates["a"]["d_ttft_p95_ms"] = {
+                "as_measured": d["ttft_p95_ms"],
+                "rule_a": d_a,
+                "note": a_note,
+            }
+            a_misses += found
+            bounds["a"] = {
+                "ttft_p95_ms_max": gates["a"]["ttft_p95_ms"]["bound"],
+                "tpot_p95_ms_max": gates["a"]["tpot_p95_ms"]["bound"],
+                "output_tok_s_min": gates["a"]["output_tok_s"]["bound"],
+            }
             if r_term is None:
                 attempt.setdefault("notes", []).append(
                     "no raw RTT sample on the direct path: (a) adds 0 ms of RTT"
@@ -652,10 +1797,45 @@ def judge_attempt(
         gates["c2"] = {"value": None, "pass": False, "gated": not rehearsal,
                        "not_run": c2_missing or ["no figure"]}  # fmt: skip
     c2_measured = "value" in gates["c2"] and gates["c2"]["value"] is not None
+    # B complete ("measured") but one of its figures missing: that comparison of (a) or (c)
+    # was not made (`_bare_check`'s pass None), so it is never a pass: "a figure missing",
+    # class (1) (review of 2026-12-12). With B incomplete ("bounded") an open bound is
+    # B's class (2) reason already, so nothing is added there.
+    if b_fig["source"] == "measured":
+        for key in _FIG_KEYS:
+            if any(
+                isinstance(gates.get(rule), dict) and gates[rule][key].get("pass") is None
+                for rule in ("c", "a")
+            ):
+                b_client.append(
+                    f"B's {key} figure missing: that comparison of (a) and (c) was not made"
+                )
+
+    def against_bare(key: str, missed: Sequence[str], path_invalid: Sequence[str]) -> str:
+        """(a) or (c) (`key`): a miss (its errors, or a comparison against B that misses on
+        B's figures as read and with B's lost requests counted in the platform's favour) is
+        a miss on the path's valid inputs and invalid on its invalid ones, as before,
+        whatever B's faults; else the path's invalid inputs, then B's test-client causes
+        (invalid), then a bare-arm reason (not run); a pass only when each of its three
+        comparisons against B was made and passed; the rehearsal, with no bare arm, checks
+        the errors only (its labels say so)."""
+        if missed or path_invalid:
+            return judged(missed, path_invalid)
+        if rehearsal:
+            return "pass"
+        if b_client:
+            return "invalid"
+        if b_other or b_fig["source"] != "measured":
+            return NOT_RUN
+        made = gates.get(key)
+        if not isinstance(made, dict) or any(made[m].get("pass") is not True for m in _FIG_KEYS):
+            return "invalid"  # a comparison not made (never reached: B's reason above)
+        return "pass"
+
     rules = {
-        "c": judged(c_misses, c_invalid),
+        "c": against_bare("c", c_misses, c_invalid),
         "r": judged(r_misses, r_invalid, r_easier),
-        "a": judged(a_misses, d_invalid),
+        "a": against_bare("a", a_misses, d_invalid),
         "b": judged(b_misses, b_invalid + c_invalid + d_unknown_b, b_easier + d_easier_b),
         "c2": (
             judged(c2_misses, b_invalid + c_invalid + d_unknown_b, b_easier + d_easier_b)
@@ -672,14 +1852,26 @@ def judge_attempt(
     invalid = c_invalid + d_invalid + r_invalid + b_invalid
     invalid += [x for key, xs in (("r", r_easier), ("b", b_easier)) if rules[key] != "miss"
                 for x in xs]  # fmt: skip
+    invalid += b_client  # B's test client: a would-be pass (or not run) is invalid
     invalid += list(attempt.get("invalid_attempt") or [])
+    if bounds:
+        attempt["bounds"] = {
+            "against": "the bare arm B on the same pod (allowances approved 2026-12-13)",
+            "b_source": b_fig["source"],
+            **bounds,
+            "error_rate_max": MAX_ERROR_RATE,
+        }
     attempt.update(
         estimates={"gateway": g, "direct": d},
         gates=gates,
         pairs=pairs,
         product=product,
         rules=rule_labels(
-            rules, lab_compared=lab is not None, b_gated=not rehearsal, b_recorded="b" in gates
+            rules,
+            bare_gated=not rehearsal,
+            bare_present=bv is not None,
+            b_gated=not rehearsal,
+            b_recorded="b" in gates,
         ),
         invalid_reasons=sorted(set(invalid)),
         misses=misses,
@@ -690,6 +1882,19 @@ def judge_attempt(
     attempt["observations"] = observations(attempt, lab)
 
 
+def not_run_reasons(attempt: Mapping[str, Any]) -> list[str]:
+    """Why an attempt is "not run": c2 without its per-request data, and (a) and (c) not
+    measured for a bare-arm reason (no bare arm, B's class (2))."""
+    gates = attempt.get("gates") or {}
+    rules = attempt.get("rules") or {}
+    out: list[str] = []
+    if rules.get("c2") == C2_NOT_RUN:
+        out += [f"c2: {w}" for w in (gates.get("c2") or {}).get("not_run") or []]
+    if any(rules.get(k) in (NO_BARE_ARM_NOT_RUN, BARE_NOT_MEASURED) for k in ("a", "c")):
+        out += [f"(a) and (c): {w}" for w in (gates.get("bare") or {}).get("not_measured") or []]
+    return out
+
+
 def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
     """Measured statements about a missed or invalid attempt; no inferred cause."""
     if attempt.get("verdict") == "pass":
@@ -697,11 +1902,30 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
     out: list[str] = list(attempt.get("misses") or [])
     gates = attempt.get("gates") or {}
     a = (gates.get("a") or {}).get("ttft_p95_ms")
-    if a and not a["pass"] and a["value"] is not None:
+    if a and a["pass"] is False and a["value"] is not None and a["bound"] is not None:
+        # The figure named as the miss line names it: D' when (a) read it (review of
+        # 2026-12-12, code-r3), so the excess is never read as D's as measured.
+        d_rec = (gates.get("a") or {}).get("d_ttft_p95_ms")
+        if isinstance(d_rec, Mapping) and d_rec.get("note") is None:
+            what = f"the direct path's {A_TTFT_LABEL}"
+        else:
+            what = "the direct path, without the gateway,"
         out.append(
-            f"(a): the direct path, without the gateway, is {a['value'] - a['bound']:.1f} ms"
-            " over its Lab bound"
+            f"(a): {what} is {a['value'] - a['bound']:.1f} ms over its bound against the bare arm"
         )
+    bare = gates.get("bare") or {}
+    if bare.get("source") == "bounded":
+        out.append(
+            "bare arm: incomplete, so its figures count each failed or missing request as"
+            " never answered (TTFT and TPOT with no upper bound, no tokens for tok/s; in the"
+            " platform's favour)"
+        )
+    if bare.get("client_faults"):
+        out.append(f"bare arm, its test client: {'; '.join(bare['client_faults'][:5])}")
+    if bare.get("not_measured") and bare.get("gated"):
+        out.append(f"bare arm, not measured: {'; '.join(bare['not_measured'][:5])}")
+    if bare.get("product"):
+        out.append(f"bare arm, product events: {'; '.join(bare['product'][:5])}")
     b = gates.get("b")
     if b and not b["pass"] and b["value"] is not None:
         over = b["value"] - b["bound"] + GATEWAY_BUDGET_MS

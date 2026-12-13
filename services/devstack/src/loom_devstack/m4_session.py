@@ -165,6 +165,9 @@ MAX_SMOKE_RUNS = 2
 #   9.24 x 9000 s / 3600 = 23.10: the month ends at most at G + 20.1733. With RunPod
 #   billing 0.5% above the count (C18's limit), (G + 20.1733) x 1.005 <= 50 gives
 #   G <= 29.5779.
+# The 70B's plan with C10's bare arm (the package of 2026-12-12, approved 2026-12-13) is
+# $28.798 (`TIME_BOX_S`): the first bound is then 50 - 28.798 + 2.9267 = 24.1287, so 29.50
+# still lies between the two bounds; the guard is not changed.
 # With 29.50 such a case ends at most at 49.6733 counted (49.92 at +0.5%). C0 and the probe
 # check that both files hold exactly this value (`m4_acceptance.check_serving`).
 SERVING_GUARD_USD = Decimal("29.50")
@@ -212,19 +215,22 @@ PRICE_CEILING_USD_PER_H: dict[str, Decimal] = {
     # ceiling (copied from the "8b" entry above, not a new number).
     "probe": Decimal("1.16"),
 }
-# §3 "Time boxes from the first create": 8B 157 min, 70B 135 min (§9 Q10: C10 runs each
-# repetition on two paths). Each holds the session's steps and one C10 re-run, with the
-# slack each box had before (8B 7200 = 6000 + 1080 + 120 s; 70B 6000 = 4650 + 900 + 450
-# s): 8B 7140 + 2160 + 120 s; 70B 5760 + 1890 + 450 s (test_devstack_m4_driver_budget.py
-# derives them from `STEPS`). The 70B's 450 s covers its cold start's spread (C7 is
-# planned at the worst, 13.5 min, and still varies). Its 8100 s and a 1200 s lease are
-# above the reaper's tail (9000 s), so `plan`'s 70B estimate is the box's: 9300 s at
-# $9.24/h, $23.87 ($21.75 at $8.42/h before 2026-12-11). The rehearsal is free; its box
-# only bounds a hung run, and holds its steps (1760 s with C10's one pair at the 8B's
-# window, 740 s) and two C10 re-runs (3240 s).
+# §3 "Time boxes from the first create". Each holds the session's steps and one C10 re-run,
+# with the slack each box had before (8B 7200 = 6000 + 1080 + 120 s; 70B 6000 = 4650 + 900
+# + 450 s). With C10's same-pod bare arm (the owner's decision of 2026-12-12T18:42Z; the
+# package of 2026-12-12's §6 arithmetic, approved 2026-12-13; C10 runs each repetition
+# on three arms): 8B 8235 + 3255 + 120 = 11610 s (193.5 min), 70B 6720 + 2850 + 450 =
+# 10020 s (167 min); before it 8B 7140 + 2160 + 120 = 9420 s and 70B 5760 + 1890 + 450 = 8100 s
+# (test_devstack_m4_driver_budget.py derives them from `STEPS`). The 70B's 450 s covers
+# its cold start's spread (C7 is planned at the worst, 13.5 min, and still varies). Both
+# boxes and a 1200 s lease are above the reaper's tail (9000 s), so `plan`'s estimate is
+# the box's: 8B 12810 s at $1.16/h, $4.127667 ($3.422 before the bare arm); 70B 11220 s at
+# $9.24/h, $28.798 ($23.87 before it; $21.75 at $8.42/h before 2026-12-11). The
+# rehearsal is free (no bare arm); its box only bounds a hung run, and holds its steps
+# (1760 s with C10's one pair at the 8B's window, 740 s) and two C10 re-runs (3240 s).
 TIME_BOX_S: dict[str, float] = {
-    "8b": 9420,
-    "70b": 8100,
+    "8b": 11610,
+    "70b": 10020,
     "rehearse": 3600,
     "teardown": 3600,
     "teardown-money": 3600,
@@ -1470,7 +1476,9 @@ class SessionCtx:
       "c1_stream_usage": per streamed call, chunk counts with and without usage (C1 -> C4)
       "c10_substrings": list[str], 20 distinctive 40-character substrings (C10 -> C12)
       "c10_windows": list of (start, end) aware UTC datetimes of C10's measured windows,
-                     both paths' (C10 -> C8, C9)
+                     both paths' (C10 -> C8, C9); never the bare arm's
+      "c10_bare_windows": list of (start, end) ISO times of the bare arm's measured
+                          windows, the pod's clock (C10's record only)
       "c10_rtt": per gateway window, the gateway's RTT histogram deltas by replica
                  (C10 -> C8)
       "c10_direct_rtt": per direct window, {"start", "end", "ms": per-request min_rtt,
