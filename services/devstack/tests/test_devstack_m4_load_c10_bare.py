@@ -1,5 +1,5 @@
 """C10's same-pod bare arm B in the driver (the owner's decision of 2026-12-12T18:42Z; the
-package's C10 row of 2026-12-12, proposed, not approved), on fakes (`devstack_m4_c10_kit`:
+package's C10 row of 2026-12-12, approved 2026-12-13), on fakes (`devstack_m4_c10_kit`:
 B's SSH session from the poolmgr container is a fake that reads the launch lines and the
 frame the driver sends): the order G0 D0 B0 | B1 D1 G1 | B2 D2 G2, B's requests and times
 (the paired repetition's, with a fresh salt and the direct path's start lead), B's
@@ -763,7 +763,7 @@ def test_a_b_preflight_failed_for_a_test_client_cause_makes_the_first_attempt_in
 ) -> None:
     """The python version not recorded: a test-client cause, so the attempt that follows
     the preflight is invalid (it still ran G, D and B) and C10 runs its one re-run, judged
-    on its own B repetitions (the package's item 28, proposed, NOT approved)."""
+    on its own B repetitions (the package's item 28, approved 2026-12-13)."""
     ctx, _, fake, box = setup(tmp_path, monkeypatch)
     box.bare_preflight.update({"python": None})
     res = run_c10(ctx)
@@ -966,9 +966,10 @@ def test_a_paid_c10_s_records_say_the_arm_ran(
 
 
 def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge() -> None:
-    """The proposed allowances and B's new validity numbers live only in `m4_c10_judge`
-    (one place, under the block that says they are proposed and not approved); no other
-    source file assigns them."""
+    """The approved allowances and B's new validity numbers live only in `m4_c10_judge`
+    (one place, under the block that says they were approved on 2026-12-13, §9 item 28);
+    no other source file assigns them, and no rule text or attempt says they are not
+    approved."""
     names = [
         "BARE_CLIENT_AGREE_MS", "BARE_TTFT_ALLOWANCE_MS", "BARE_TPOT_ALLOWANCE_MS",
         "BARE_TOK_S_FRACTION", "BARE_SEND_LAG_P99_MS", "BARE_CPU_AT_LIMIT_PCT", "BARE_CPU_RUN",
@@ -986,7 +987,13 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
     assert not hasattr(judge, "BARE_CLIENT_AGREE_ROUNDS")
     judge_text = text["m4_c10_judge.py"]
     block = judge_text[judge_text.index("# C10's same-pod bare arm B") :]
-    assert "PROPOSED in the package of 2026-12-12, NOT APPROVED" in block
+    assert "APPROVED by the owner on 2026-12-13T03:39:01Z" in block
+    assert "NOT APPROVED" not in block.upper()
+    assert judge.APPROVED_ON == "2026-12-13T03:39:01Z"
+    for key in ("a", "c", "bare"):
+        assert judge.RULES[key].endswith(" (approved 2026-12-13, §9 item 28)"), key
+    assert not [k for k, v in judge.RULES.items() if "not approved" in v.lower()]
+    assert not hasattr(judge, "_PROPOSED")
     assert "never moved after a run" in block
     # The copied validity numbers are the direct path's own, by reference.
     assert judge.BARE_SEND_LAG_P99_MS == judge.SEND_LAG_P99_MS == load.SEND_LAG_P99_MS == 50.0

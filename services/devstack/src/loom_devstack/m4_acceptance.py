@@ -165,7 +165,7 @@ TITLES = {
     "c7": "Cold start recorded (wake, stages, ready before bootstrap_timeout_s)",
     "c8": "Gateway-to-pod RTT recorded",
     "c9": "GPU metrics recorded (nvidia-smi and the RunPod API)",
-    # The package's C10 row title (proposed in the package of 2026-12-12, NOT approved).
+    # The package's C10 row title (the package of 2026-12-12, approved 2026-12-13).
     "c10": (
         "Load test against the bare engine on the same pod, and against the pod itself, per"
         " model (§9 Q3, Q10, item 28)"
@@ -206,8 +206,8 @@ class Step:
     re-runs check the budget again through `ctx.require_budget`). C10's is
     `m4_items_load.attempt_planned_s` of the phase's set with the bare arm, plus its
     preflights: 3 repetitions on each of three arms (gateway, direct, bare; the owner's
-    decision of 2026-12-12T18:42Z and the package of 2026-12-12's §6, proposed, not
-    approved): 8B 9 x (255 + 60 + 30) + 6 x 20 + 30 = 3255 s (2160 s before the bare
+    decision of 2026-12-12T18:42Z and the package of 2026-12-12's §6, approved
+    2026-12-13): 8B 9 x (255 + 60 + 30) + 6 x 20 + 30 = 3255 s (2160 s before the bare
     arm); 70B 9 x (180 + 90 + 30) + 6 x 20 + 30 = 2850 s (1890 s before). C11's holds its
     400 pairs in 20 epochs, each with a rotation and 2 warm pairs (§6)."""
 

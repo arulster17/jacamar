@@ -54,8 +54,8 @@ def items_of(phase: str, **status: str) -> list[dict[str, Any]]:
 
 
 # The serving account's balance the billing fake answers in these C0 tests: above the
-# 70B's plan ($28.798 at $9.24/h with C10's bare arm, the package of 2026-12-12, proposed,
-# not approved; C0 refuses a balance under the plan) and at most $50 (P5). It was 24.5
+# 70B's plan ($28.798 at $9.24/h with C10's bare arm, the package of 2026-12-12, approved
+# 2026-12-13; C0 refuses a balance under the plan) and at most $50 (P5). It was 24.5
 # while the 70B's plan was $23.87, and 23.5 while it was $21.75.
 BALANCE = "29.5"
 

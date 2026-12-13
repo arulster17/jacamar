@@ -1,7 +1,7 @@
 """The bare arm's client (`loom_devstack.m4_c10_bare`) against the direct path's
 (`m4_c10_direct`, the bench's open loop and streaming client) fed the same scripted stream:
-they must report the same TTFT, TPOT and tok/s (the package of 2026-12-12 proposes TTFT p95
-within `m4_c10_judge.BARE_CLIENT_AGREE_MS`, 0.5 ms; proposed, not approved).
+they must report the same TTFT, TPOT and tok/s (the package of 2026-12-12 has TTFT p95
+within `m4_c10_judge.BARE_CLIENT_AGREE_MS`, 0.5 ms; approved 2026-12-13, §9 item 28).
 
 Why a virtual clock, not the wall clock: two clients measured on a loaded machine differ
 by whatever the scheduler does between their stamps (a preempted process loses a whole
@@ -117,7 +117,7 @@ def test_both_clients_report_the_same_ttft_tpot_and_tok_s(
         for q in ("p50", "p95", "p99"):
             want = percentile(truth, float(q[1:]))
             # Each client's figure is the scripted one (to float rounding), and the two
-            # agree within the proposed tolerance.
+            # agree within the approved tolerance.
             assert sd[key][q] == pytest.approx(want, abs=1e-6), (key, q)
             assert sb[key][q] == pytest.approx(want, abs=1e-6), (key, q)
             assert abs(sd[key][q] - sb[key][q]) <= judge.BARE_CLIENT_AGREE_MS

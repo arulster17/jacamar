@@ -1,7 +1,7 @@
 """Rule (a)'s direct TTFT figure without the direct test client's own new-connection cost
 (`m4_c10_judge.direct_a_ttft`; the owner's answer of 2026-12-12T23:41:01Z, "1. Take the
-test client's own new-connection cost out of rule (a).", the design newconn-final; DRAFT,
-proposed in the package, NOT approved).
+test client's own new-connection cost out of rule (a).", the design newconn-final; in the
+package, approved 2026-12-13).
 
 Per direct repetition, a measured request (not warm-up, ok, with a first token) QUALIFIES
 when its row has `new_conn`, its connection was first used by it, `min_rtt_ms` and

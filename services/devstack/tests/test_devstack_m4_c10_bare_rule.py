@@ -1,6 +1,6 @@
 """C10's rules (a) and (c) against the same-pod bare arm B (`m4_c10_judge`; the owner's
 decision of 2026-12-12T18:42Z, by name; the allowances, B's validity numbers and classes
-and the bounding rule are the package's proposal of 2026-12-12, NOT approved): each
+and the bounding rule are the package of 2026-12-12, approved 2026-12-13): each
 comparison on its bound, the allowances read from their one place, the Lab row read by no
 rule, B's validity in its three classes, the bounding rule for an incomplete B, the verdict
 order, "no bare arm" giving NOT RUN and never a pass, the rehearsal's labels, a paid report
@@ -147,7 +147,8 @@ def test_the_allowances_are_read_from_their_one_place(monkeypatch: pytest.Monkey
     }  # fmt: skip
     assert a["bounds"]["c"]["ttft_p95_ms_max"] == 290.0 + 5.0 + 10.0 + 10.0
     assert a["gates"]["bare"]["allowances"] == {
-        "ttft_ms": 5.0, "tpot_ms": 0.5, "tok_s_fraction": 0.95, "approved": False,
+        "ttft_ms": 5.0, "tpot_ms": 0.5, "tok_s_fraction": 0.95, "approved": True,
+        "approved_on": "2026-12-13T03:39:01Z",
     }  # fmt: skip
 
 

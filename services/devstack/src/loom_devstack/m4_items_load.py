@@ -11,7 +11,7 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   their connections alive. Combined as the Lab combines them (bench's `log_mean_ci`) and
   judged by `m4_c10_judge`: the gateway path against the bare arm B with its RTT term and
   §9 Q3's 10 ms (c), the direct path against B with its raw RTT (a) (the package's
-  allowances, proposed, not approved; the Lab row information only), the gateway path
+  allowances, approved 2026-12-13; the Lab row information only), the gateway path
   against the direct path + 10 ms (b), each request's time outside the pod round trip,
   gateway within 10 ms of direct at p95 (c2, §9 Q14), connection reuse per pair (r). §9
   Q11 ("A miss is a fail"): a product event (the gateway CPU-bound, restarted, reloading
@@ -29,9 +29,9 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   plan, G0 D0 B0 | B1 D1 G1 | B2 D2 G2, with the paired requests at the same times, by
   `m4_c10_bare` on the pod over the manager's SSH (`bare_rep`), after its own preflight
   (`bare_preflight`). B's data is recorded (`attempt["bare"]`, the records file's path
-  `bare`) and read by the verdict (`bare_inputs`, `m4_c10_judge.BareArm`). This is a
-  DRAFT: not to merge before the owner's yes on the package of 2026-12-12 (the allowances
-  and B's validity numbers are proposed there, not approved). A paid C10 without B is NOT
+  `bare`) and read by the verdict (`bare_inputs`, `m4_c10_judge.BareArm`). The allowances
+  and B's validity numbers are the package of 2026-12-12, approved by the owner on
+  2026-12-13T03:39:01Z (§9 item 28). A paid C10 without B is NOT
   RUN, never a pass. The rehearsal has no bare arm (`NO_BARE_ARM`): its (a) and (c) check
   only their error rates.
 - C8 (§5 "RTT"): `loom_gateway_upstream_rtt_seconds` per replica over C10's gateway
@@ -200,7 +200,7 @@ C10_ORDER_TWO_PATHS: tuple[tuple[str, ...], ...] = (
     ("direct", "gateway"),
 )
 # With the same-pod bare arm B (the owner's decision of 2026-12-12T18:42Z; the order is the
-# package's of 2026-12-12, the operator's choice, proposed, not approved): G0 D0 B0 | B1 D1
+# package's of 2026-12-12, the operator's choice, approved 2026-12-13): G0 D0 B0 | B1 D1
 # G1 | B2 D2 G2. The gateway and direct repetitions keep today's relative order (G D | D G
 # | D G), so rule (b)'s pairs keep today's slot distances (G - D: -1, +1, +1 slots per
 # repetition); each bare repetition runs right next to its paired direct one (D0 B0, B1
@@ -241,10 +241,10 @@ C10_REP_OVERHEAD_S = 30.0  # per repetition, snapshots and setup (§6)
 # c10 step beside `attempt_planned_s`). A re-run's budget check asks for the step's whole
 # length, the attempt plus these 30 s (8B 3255 s, 70B 2850 s, the package's re-run row),
 # though the preflights run once: no money check below the package's row (review of
-# 2026-12-12; the stricter of the two readings, proposed in the package, NOT approved).
+# 2026-12-12; the stricter of the two readings, in the package, approved 2026-12-13).
 C10_PREFLIGHTS_S = 30.0
 # C10's same-pod bare arm B (`m4_c10_bare`, the owner's decision of 2026-12-12T18:42Z; its
-# allowances and validity numbers, proposed and not approved, are `m4_c10_judge`'s only).
+# allowances and validity numbers, approved 2026-12-13, are `m4_c10_judge`'s only).
 # Its client runs on the pod over the manager's SSH (`m4_pod_checks pod-bare`), from the
 # poolmgr container, with the direct path's start lead (the package's C10 row).
 BARE_PATH = "bare"
@@ -2277,7 +2277,7 @@ def bare_check_window(
     rp: RepPlan, pod_start: float, theta: float, call_end_box: float, t0_unix: Any
 ) -> tuple[float, float, str]:
     """B's window for its class (2) and (3) checks, on the pod's clock (P3 (i) and (iii),
-    proposed in the package, NOT approved): from B's warm-up's end to its drain's end
+    in the package, approved 2026-12-13): from B's warm-up's end to its drain's end
     (t0 + warm-up, t0 + duration + the drain timeout), since B's measured requests keep
     streaming into the drain and are aborted at its end; with no start time from B (no
     result, or none in it), B's real start is not known, so the package's span (its item
@@ -2448,7 +2448,7 @@ def bare_rep(
         row = ctx.ready_pod()
     except AcceptanceError as e:
         # No ready replica by now, or none of it in serving_pods: the pod missing, a product
-        # event (the stricter of the two readings, proposed in the package, NOT approved;
+        # event (the stricter of the two readings, in the package, approved 2026-12-13;
         # only a pod without an SSH endpoint is B's test client, below).
         doc["faults"].append(judge.BARE_NO_REPLICA)
         doc["no_replica"] = redact(str(e))[:300]
@@ -2757,7 +2757,7 @@ def _bare_preflight(
 def bare_preflight_faults(
     raw: dict[str, Any] | None, faults: Sequence[str], n: int
 ) -> dict[str, Any]:
-    """B's preflight judged by cause (the package of 2026-12-12, proposed, not approved):
+    """B's preflight judged by cause (the package of 2026-12-12, approved 2026-12-13):
     `client`, a test-client cause (its program not started, its SSH session lost, its
     output cut, a refusal, the client not this release's, the python version or the
     sha256 not recorded); `other`, any other cause (not every stream answered 200, a
@@ -3084,7 +3084,7 @@ def attempt_planned_s(plans: Sequence[RepPlan], *, bare: bool) -> float:
     """An attempt's planned length: both paths' repetitions, each with
     `C10_REP_OVERHEAD_S` (the gateway repetition's start lead, `GATEWAY_START_LEAD_S`,
     inside it), and the direct path's start lead (§6); with `bare`, B's repetitions too,
-    each with `C10_REP_OVERHEAD_S` and its start lead (`BARE_START_LEAD_S`): the draft
+    each with `C10_REP_OVERHEAD_S` and its start lead (`BARE_START_LEAD_S`): the
     package's 3 x (window + drain + 30 s + 20 s), 8B 3 x 365 s, 70B 3 x 320 s. B's
     preflight adds no planned time: it is inside the preflights' 30 s, as the package's
     arithmetic has it (the step's 30 s are not this function's)."""
@@ -3172,7 +3172,7 @@ def run_attempt(
     """Every plan on every arm, in `c10_order(bare)` (G0 D0 B0 | B1 D1 G1 | B2 D2 G2 with
     the bare arm, else G D | D G | D G), then the verdict (`m4_c10_judge`): rules (a) and (c)
     against B (`m4_c10_judge.BareArm`, `bare_inputs`; the package's allowances and B's
-    validity, proposed, not approved), the rest as before. B's repetitions are kept apart
+    validity, approved 2026-12-13), the rest as before. B's repetitions are kept apart
     from the gateway and direct records (`attempt["bare"]`, never `attempt["reps"]`), and
     every arm's pod is checked for "the ready pod changed" (a product event)."""
     bare = bare_arm(ctx)
@@ -3281,8 +3281,8 @@ def bare_inputs(
     """What the verdict reads of B (`m4_c10_judge.BareArm`): its repetition records and
     summaries by repetition, B's and the paired direct repetitions' per-request tables
     (the records' tables, by run id), each plan's measured requests and B's preflight
-    faults by cause (`bare_preflight`), as the package's item 28 has it (proposed, NOT
-    approved): its test-client causes count on the attempt that follows it only (the
+    faults by cause (`bare_preflight`), as the package's item 28 has it (approved
+    2026-12-13): its test-client causes count on the attempt that follows it only (the
     first), so the existing single re-run runs on B's own repetitions; its other causes
     count on every attempt (they say the engine answered B's preflight wrongly, which a
     re-run of the load does not undo; review of 2026-12-12). With no record of it, the

@@ -236,7 +236,7 @@ def test_wait_ready_for_a_replacement_skips_the_old_pod(tmp_path: Path) -> None:
 # -- time boxes and signals
 
 
-# With C10's bare arm (the package of 2026-12-12's §6, proposed, not approved): 9420 s and
+# With C10's bare arm (the package of 2026-12-12's §6, approved 2026-12-13): 9420 s and
 # 8100 s before.
 @pytest.mark.parametrize(("phase", "box"), [("8b", 11610), ("70b", 10020)])
 def test_the_time_box_from_the_first_create(tmp_path: Path, phase: str, box: int) -> None:

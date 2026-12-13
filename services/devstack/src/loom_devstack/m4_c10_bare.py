@@ -2,8 +2,8 @@
 loopback (docs/phase1-m4-spec.md §4 C10, §5 "Load test"; the owner's decision of
 2026-12-12T18:42Z: rules (a) and (c) judged against "a bare-engine arm on the same pod (the
 note's choice 3 arm: loopback client on the pod, the Lab's request body)"). The pass limits
-that compare against it, and the texts, wait for the owner's yes on the package of
-2026-12-12; this module only measures.
+that compare against it, and the texts, are the package of 2026-12-12, approved by the owner
+on 2026-12-13T03:39:01Z (§9 item 28; `m4_c10_judge`); this module only measures.
 
 Standard library only, one file, nothing imported from the repository: the pod has neither
 the repository nor its packages. The driver sends it for every repetition over the
@@ -75,7 +75,7 @@ The per-repetition result also holds `longest_chunk_gap_ms` (`longest_chunk_gap_
 `m4_c10_direct` reports it for the gateway and direct repetitions, but over B's window and
 drain, `chunk_gap_window`).
 
-Changes after the trial pod (the package of 2026-12-12, proposed, not approved): this module
+Changes after the trial pod (the package of 2026-12-12, approved 2026-12-13): this module
 and the judge's B parts change only to fix a fault the trial's plumbing checks found, each
 fault named in the record with its evidence; never because of the trial's TTFT, TPOT or
 tok/s figures. The stub agreement test runs on the client as it ships.
@@ -108,7 +108,7 @@ from typing import Any
 # The oldest python3 the client runs on: the serving pod's interpreter as the repository
 # assumes it (services/podproxy/src/loom_podproxy/bundle.py TARGET_PYTHON "3.12": "vLLM
 # images ship CPython 3.12"; config/serving-artifacts.lock's `python` is that bundle's wheel
-# target, not a check of the pod). The package's item 28 (proposed, not approved): "CPython
+# target, not a check of the pod). The package's item 28 (approved 2026-12-13): "CPython
 # 3.12 or newer", the stricter reading in place of this build's earlier 3.10 hedge. Nothing
 # checks the pod's python3 before B's preflight records it (NOT KNOWN until then); an older
 # one refuses every B run, a test-client fault (1) on every repetition.
@@ -1244,8 +1244,8 @@ async def open_loop(d: dict[str, Any], client: Client) -> dict[str, Any]:
 
 def chunk_gap_window(warmup: float, duration: float, drain: float) -> tuple[float, float]:
     """The span (s from t0) of B's longest all-stream chunk gap: from the end of its warm-up
-    to the end of its drain, where its measured requests are aborted (proposed in the
-    package of 2026-12-12, NOT approved: the review of 2026-12-12, round 3, found a pause
+    to the end of its drain, where its measured requests are aborted (the package of
+    2026-12-12, approved 2026-12-13: the review of 2026-12-12, round 3, found a pause
     in the drain unseen). The paired direct repetition's figure stays over its measured
     window, (warm-up, duration) (`m4_c10_direct`): the stricter reading, since a longer
     direct span could only raise the direct figure B's is compared with."""

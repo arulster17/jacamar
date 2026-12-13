@@ -15,16 +15,16 @@ stored data shows, never as a c2 verdict. A missing field prints "not available"
 
 Under the bare-arm rule (the owner's decision of 2026-12-12T18:42Z: rules (a) and (c)
 against a bare-engine arm on the same pod; "The FAILs of 12-09, 12-10 and 12-12 stand.
-Sessions without a bare arm are NOT RUN under the new rule, never a pass."; DRAFT, its
-allowances not approved): a stored session has no bare arm, so its (a) and (c) read "not
-measured: no bare arm" (their error limits still judged, as stored), and every other
-rule, product event and invalid reason as stored; the attempt's verdict then follows
-`m4_c10_judge.verdict`. Information only, never a verdict of record: a stored FAIL stands
-whatever this prints.
+Sessions without a bare arm are NOT RUN under the new rule, never a pass."; its
+allowances approved 2026-12-13, §9 item 28): a stored session has no bare arm, so its (a)
+and (c) read "not measured: no bare arm" (their error limits still judged, as stored),
+and every other rule, product event and invalid reason as stored; the attempt's verdict
+then follows `m4_c10_judge.verdict`. Information only, never a verdict of record: a stored
+FAIL stands whatever this prints.
 
 With the session's C10 records file as a second argument (`c10-*.json.gz`,
 `m4_items_load.write_records`), it also prints how rule (a)'s new-connection term (the
-owner's answer of 2026-12-12T23:41:01Z, §9 item 28; DRAFT, not approved) reads the stored
+owner's answer of 2026-12-12T23:41:01Z, §9 item 28; approved 2026-12-13) reads the stored
 direct rows (`newconn_reading`): per direct repetition the measured requests, those on a
 new connection, those that qualified, those kept whole by reason, the rows with min_rtt,
 D's TTFT p95 as measured (from the rows; the report's beside it, when given) and as (a)

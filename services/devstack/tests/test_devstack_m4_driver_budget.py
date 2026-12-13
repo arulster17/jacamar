@@ -98,7 +98,7 @@ def test_the_guard_lies_between_the_70bs_wake_and_the_lost_manager_bound(tmp_pat
     plan_70b = m4.plan_verdict(
         "70b", m4.run_order("70b"), [], M4Start(), T0, lease_ttl_s=lease
     ).estimate_micros
-    # With C10's bare arm (the package of 2026-12-12's §6, proposed, not approved): $28.798 ($23.87
+    # With C10's bare arm (the package of 2026-12-12's §6, approved 2026-12-13): $28.798 ($23.87
     # before it, whose lower bound was 26.13 + 2.9267 = 29.0567).
     assert plan_70b == usd_micros("28.798")
     balance = usd_micros(SERVING_BALANCE_MAX_USD)
@@ -319,7 +319,7 @@ def test_the_plan_is_the_box_or_the_reaper_tail(
     phase: str, full: str, short: str, edge_full: str, edge_short: str
 ) -> None:
     # §6 "Bounds": every session wakes a pod and counts at least the reaper's tail. Both
-    # boxes and a lease (8B 12810 s, 70B 11220 s; C10 with its bare arm, the draft
+    # boxes and a lease (8B 12810 s, 70B 11220 s; C10 with its bare arm, the
     # package's §6) are above the tail (9000 s), so a full session costs more than a short
     # one, which counts the tail. The open cap at the edge: the 8B's $50.00 less the
     # estimate; before the 70B the smoke passed at $0.93 and one counted run is still

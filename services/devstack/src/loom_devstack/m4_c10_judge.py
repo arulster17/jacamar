@@ -1,14 +1,16 @@
 """C10's verdict (docs/phase1-m4-spec.md §4 C10, §5 "Load test", §9 Q3, Q10 and Q11): pure
 functions of what an attempt measured, so the rules are tested without a run.
 
-DRAFT, NOT TO MERGE before the owner's yes on the package of 2026-12-12. The owner decided
-on 2026-12-12 (18:42Z), by name, that rules (a) and (c) are judged against a bare-engine
-arm on the same pod plus an allowance, not against the October Lab row; that rule (b), c2,
-(r) and the error limits stay as they are; that the Lab row and each arm's reading against
-it are information only; and that sessions without a bare arm are NOT RUN, never a pass.
-The allowances, B's validity numbers and classes, and the bounding rule for an incomplete
-B below are the package's PROPOSAL (2026-12-12), NOT approved: their values live in one
-block below, and the spec's text waits for the yes.
+The owner decided on 2026-12-12 (18:42Z), by name, that rules (a) and (c) are judged
+against a bare-engine arm on the same pod plus an allowance, not against the October Lab
+row; that rule (b), c2, (r) and the error limits stay as they are; that the Lab row and
+each arm's reading against it are information only; and that sessions without a bare arm
+are NOT RUN, never a pass. The allowances, B's validity numbers and classes, and the
+bounding rule for an incomplete B below are the package of 2026-12-12, approved by the
+owner on 2026-12-13T03:39:01Z (M4 spec §9 item 28; the package's full texts, sha256
+d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf, in the repository as
+docs/m4-c10-bare-arm-package.md with the record PR): fixed before any bare-arm data,
+never moved after a run. Their values live in one block below.
 
 An attempt is 3 repetitions on each of three arms, on the same pod, interleaved so that
 each repetition's arms send the same requests at the same times (`m4_items_load.C10_ORDER`):
@@ -39,7 +41,7 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
   request that had to open its own connection (every connection the client opened
   before was carrying another request, or idle `A_IDLE_EXPIRY_MS` or more, and no earlier
   request that failed before its headers, its connection not named, ended less than
-  `A_IDLE_EXPIRY_MS` before the send, after it, or never) counts its
+  `A_IDLE_EXPIRY_MS` before the send, or never) counts its
   TTFT less min(`HANDSHAKE_ROUND_TRIPS` x its connection's min_rtt, its time before the
   wire); D' is never above D. (b), c2, (r), the error limits and (a)'s TPOT and tok/s
   read D as measured, every handshake in.
@@ -58,7 +60,7 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
   connections in the gateway repetition's window exceed the direct repetition's by at
   most `reuse_slack`.
 
-B's validity, in the package's three classes (proposed, not approved; `bare_validity`):
+B's validity, in the package's three classes (approved 2026-12-13, §9 item 28; `bare_validity`):
 (1) B's test client fell behind or failed (saturated; no send-lag sample or send lag p99
 over the limit; its CPU at its limit; its loop lag over the paired direct repetition's;
 its program not started or not finished, its SSH session lost, its output cut, a figure
@@ -175,11 +177,16 @@ GEN_CPU_RUN = 3
 # C10's same-pod bare arm B (`m4_c10_bare`; the owner's decision of 2026-12-12T18:42Z that
 # rules (a) and (c) are judged against it plus an allowance). Every allowance and validity
 # number of the arm lives here and nowhere else.
-# PROPOSED in the package of 2026-12-12, NOT APPROVED: the owner may change any of them
-# before the yes; once approved, never moved after a run (the trial pod's run included).
+# APPROVED by the owner on 2026-12-13T03:39:01Z with the package of 2026-12-12 (M4 spec §9
+# item 28; the package's full texts, sha256
+# d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf, in the repository as
+# docs/m4-c10-bare-arm-package.md with the record PR): fixed before any bare-arm data,
+# never moved after a run (the trial pod's run included).
 # The package also has it that after the trial pod this block, `bare_validity` and
 # `m4_c10_bare` change only to fix a plumbing fault the trial found, each named in the
 # record with its evidence, never because of the trial's TTFT, TPOT or tok/s figures.
+# The yes's time, recorded with the allowances in each attempt (`gates.bare.allowances`).
+APPROVED_ON = "2026-12-13T03:39:01Z"
 #
 # The free CI agreement test (services/devstack/tests/test_devstack_m4_c10_bare_agree.py):
 # the bench's client as the direct path runs it (`m4_c10_direct`) and `m4_c10_bare`, fed
@@ -198,7 +205,7 @@ GEN_CPU_RUN = 3
 BARE_CLIENT_AGREE_MS = 0.5
 #
 # The allowances of rules (a) and (c) against B (the package's §2, A1-A3), read by
-# `judge_attempt` (proposed, not approved; the spec's text waits for the yes).
+# `judge_attempt` (approved 2026-12-13, §9 item 28).
 # A1, TTFT, in (a) and in (c): copied from §9 Q3's 10 ms gateway budget (the value of
 # GATEWAY_BUDGET_MS; a name of its own, so moving one never moves the other). (c) keeps
 # its own GATEWAY_BUDGET_MS on top, and both rules keep their RTT terms.
@@ -219,8 +226,8 @@ BARE_SEND_LAG_P99_MS = SEND_LAG_P99_MS
 # start this long after the driver starts its SSH session (`m4_items_load.bare_rep`), copied
 # from the direct path's `m4_items_load.DIRECT_START_LEAD_S` (a test pins the two equal).
 BARE_START_LEAD_S = 20.0
-# Not in the package; this build's reading, for the owner's yes like the rest (review of
-# 2026-12-12): B's vLLM TTFT mean comes from engine-page reads on the box's clock at the
+# This build's reading (review of 2026-12-12), taken into §9 item 28 and approved with the
+# package on 2026-12-13: B's vLLM TTFT mean comes from engine-page reads on the box's clock at the
 # planned start + warm-up and + duration, while B's client starts on the pod's clock. B's
 # start may be at most this far from that planned start, its lateness on the pod's clock
 # plus half the width of the measured pod-box clock offset's bounds; past it, or with the
@@ -252,9 +259,9 @@ BARE_VLLM_TTFT_MEAN_GAP_MS = 5.0
 # never moves the other); how long the gap is normally is not known.
 BARE_CHUNK_GAP_MS = 50.0
 # "The compile guard or the sampler not covering B's window" (class (2)), which the
-# package names without a number. Not in the package; this build's reading, for the
-# owner's yes like the rest: the pod sampler covers the window when its `s` lines in it are
-# at least this share of the window's seconds (copied from the probe's
+# package's first text named without a number. This build's reading, taken into §9 item 28
+# and approved with the package on 2026-12-13: the pod sampler covers the window when its
+# `s` lines in it are at least this share of the window's seconds (copied from the probe's
 # `m4_probe.SAMPLER_ON_MIN_LINES_FRACTION`: one line a second, `pod_sampler.EVERY_S`; 0.9
 # is the probe's own choice, not measured) ...
 BARE_SAMPLER_MIN_LINES_FRACTION = 0.9
@@ -265,15 +272,15 @@ BARE_SAMPLER_MIN_LINES_FRACTION = 0.9
 # sampler's line period (`pod_sampler.EVERY_S`, 1 s): one missed line passes, two in a row
 # do not. The largest gap the review measured under load: 1.0 s in probe-1's sampler lines
 # (release 2bf3a65) and 1.002-1.005 s in every C10 window of the 2026-12-12 session
-# (e231259). Also not in the package; this build's reading, for the owner's yes ...
+# (e231259). Also this build's reading, taken into §9 item 28 and approved with it ...
 BARE_SAMPLER_MAX_GAP_S = 2.0
 # ... and the compile guard covers it when it started before the window, did not stop in
 # it, and wrote at least one `summary` line per this many seconds of it (copied from
 # `pod_compile_guard.SUMMARY_EVERY_S`, 60 s, that file's own choice) ...
 BARE_GUARD_SUMMARY_EVERY_S = 60.0
 # ... and no gap between its `summary` lines, the window's edges included
-# (`m4_pod_checks.bare_window_summary`'s guard `max_gap_s`), is longer than this. Proposed
-# in the package, NOT approved (review of 2026-12-12, round 3: the count alone let a guard
+# (`m4_pod_checks.bare_window_summary`'s guard `max_gap_s`), is longer than this. In the
+# package, approved 2026-12-13 (review of 2026-12-12, round 3: the count alone let a guard
 # that hung after its first summaries pass, and its own sign lines in the hole go unseen).
 # Twice the guard's own 60 s period, the same factor as the sampler's 2.0 s (twice its 1 s
 # period; the operator's factor, not measured with B on the pod). The guard's period
@@ -284,8 +291,8 @@ BARE_GUARD_MAX_GAP_S = 2 * BARE_GUARD_SUMMARY_EVERY_S
 # guard's and the sampler's cover, the engine cgroup's throttling bracket, B's chunk gap):
 # not at the end of its measured window but at the end of its drain, t0 + duration +
 # the drain timeout (8B 60 s, 70B 90 s; `m4_items_load.LAB_WINDOW`), since B's measured
-# requests keep streaming into the drain and are aborted at its end. Proposed in the
-# package, NOT approved (review of 2026-12-12, round 3: about 21% of the 8B's measured
+# requests keep streaming into the drain and are aborted at its end. In the
+# package, approved 2026-12-13 (review of 2026-12-12, round 3: about 21% of the 8B's measured
 # requests end after the measured window, and a 3 s pause there raised B's TPOT p95 from
 # 43.000 to 45.933 ms with no check firing; the reviewer's figures, computed on a model).
 # No number: the plan's own window and drain. vLLM's TTFT mean, B's CPU slices, loop lag
@@ -304,7 +311,7 @@ BARE_GUARD_MAX_GAP_S = 2 * BARE_GUARD_SUMMARY_EVERY_S
 # periods, copied (the judge cannot import the pod's script; a test pins them to
 # `loom_poolmgr.scripts.pod_compile_guard`'s), added. Cover and throttling stay on the
 # window itself. A sign stamped in that span counts as B's: stricter, and the span holds
-# no B load. Proposed in the package, NOT approved.
+# no B load. In the package, approved 2026-12-13.
 BARE_GUARD_WALK_EVERY_S = 5.0  # pod_compile_guard.WALK_EVERY_S
 BARE_GUARD_LOOK_EVERY_S = 1.0  # pod_compile_guard.LOOK_EVERY_S
 BARE_SIGN_LATENCY_S = BARE_GUARD_WALK_EVERY_S + BARE_GUARD_LOOK_EVERY_S
@@ -321,7 +328,7 @@ BARE_ROW_ROUNDING_MS = 0.001
 # Rule (a)'s direct TTFT figure without the direct test client's own new-connection cost
 # (`direct_a_ttft`; the owner's answer of 2026-12-12T23:41:01Z, "1. Take the test client's
 # own new-connection cost out of rule (a). Design it and put it on the same page, so there
-# is still one yes."; the design newconn-final; proposed in the package, NOT approved).
+# is still one yes."; the design newconn-final; in the package, approved 2026-12-13).
 # Not a choice: TCP's handshake (RFC 9293) and TLS 1.3's full handshake (RFC 8446 §2) cost
 # one round trip each before the request can go; the direct client and the pod proxy
 # allow TLS 1.3 only. So a request that had to open its own connection counts its TTFT
@@ -337,8 +344,8 @@ A_IDLE_EXPIRY_MS = 60_000.0
 A_TTFT_LABEL = "D' TTFT p95 (the client's own handshake round trips out)"
 # With B printing no start time (no result, or a result without `t0_unix`), B's real
 # start is not known, so the window read for B's signs (and its other class (2) and (3)
-# checks) is the package's span (its item 28, "Signs in every B repetition"; proposed,
-# NOT approved, P3 (i)): from the driver's own planned start (on the pod's clock: the
+# checks) is the package's span (its item 28, "Signs in every B repetition"; approved
+# 2026-12-13, P3 (i)): from the driver's own planned start (on the pod's clock: the
 # box's plus the measured offset's middle, or the box's when the offset was not measured;
 # warm-up included) to the later of the planned drain's end and the end of the driver's
 # call (`m4_items_load.bare_check_window`). No number. That span holds all of B's load: B
@@ -374,20 +381,20 @@ KNOWN_DIFFERENCES = (
     " path sends the same body",
 )
 
-_PROPOSED = " (allowances proposed in the package of 2026-12-12, not approved)"
+_APPROVED = " (approved 2026-12-13, §9 item 28)"
 RULES = {
     "c": f"gateway TTFT p95 <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (the"
     " smaller of the gateway histogram's interpolated p95 and the log's raw p95 or the"
     f" bucket's lower edge) + {GATEWAY_BUDGET_MS:g} ms; gateway TPOT p95 <= bare TPOT p95 +"
     f" {BARE_TPOT_ALLOWANCE_MS:g} ms; gateway tok/s >= {BARE_TOK_S_FRACTION:g} x bare tok/s;"
-    " gateway errors <= 1%; the Lab row information only" + _PROPOSED,
+    " gateway errors <= 1%; the Lab row information only" + _APPROVED,
     "a": "direct TTFT p95 with the direct client's own handshake round trips out"
     f" ({HANDSHAKE_ROUND_TRIPS} x min_rtt on each request that had to open its own"
     " connection, §9 item 28)"
     f" <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (raw"
     " min_rtt, exact, the smaller of per request and per connection); direct TPOT p95 <="
     f" bare TPOT p95 + {BARE_TPOT_ALLOWANCE_MS:g} ms; direct tok/s >= {BARE_TOK_S_FRACTION:g}"
-    " x bare tok/s; direct errors <= 1%; the Lab row information only" + _PROPOSED,
+    " x bare tok/s; direct errors <= 1%; the Lab row information only" + _APPROVED,
     "bare": "B, the same-pod bare arm, each figure the geometric mean of its 3 repetitions;"
     " (1) its test client fell behind or failed (saturated; send lag p99 over"
     f" {BARE_SEND_LAG_P99_MS:g} ms or no sample; its CPU at {BARE_CPU_AT_LIMIT_PCT:g}% for"
@@ -421,7 +428,7 @@ RULES = {
     " TPOT with no upper bound, no tokens for tok/s; a short request counts with its"
     " measured times and tokens and stays a reason of (2)); no bare-arm reason turns a miss"
     " into anything else; no bare arm in a paid session = (a) and (c) not measured, never"
-    " a pass" + _PROPOSED,
+    " a pass" + _APPROVED,
     "b": f"gateway TTFT p95 <= direct TTFT p95 + {GATEWAY_BUDGET_MS:g} ms",
     "r": "per pair (G's and D's repetition n): gateway new upstream connections in the"
     f" window <= direct's +"
@@ -617,7 +624,7 @@ def _had_to_open(
 
 def direct_a_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> dict[str, Any]:
     """One direct repetition's TTFT p95 as rule (a) reads it (§9 item 28, the owner's
-    answer of 2026-12-12T23:41:01Z; proposed, NOT approved): each measured request (not
+    answer of 2026-12-12T23:41:01Z; approved 2026-12-13): each measured request (not
     warm-up, ok, with a first token: the population behind the summary's TTFT p95) that
     had to open its own connection (`_had_to_open`, which also reads the rows with no
     connection and a status not ok, warm-up included) counts its TTFT less
@@ -1153,7 +1160,7 @@ def bare_rep_bound(
     """One B repetition's figures for the bounds of (a) and (c). Complete (every planned
     measured request in its rows once, answered: ok, with its times and tokens): its
     summary's own TTFT p95, TPOT p95 and output tok/s. Otherwise the figures that most
-    favour the platform (the package's bounding rule, proposed): each failed or missing
+    favour the platform (the package's bounding rule, approved 2026-12-13): each failed or missing
     request (not ok, a time or its token count missing, its id absent or not exactly once)
     counted as never answered, its TTFT and TPOT with no upper bound (so the p95 is None,
     no bound, once it reaches one) and no tokens for tok/s; recomputed from the rows (the
@@ -1384,7 +1391,7 @@ def bare_validity(
     directs: Mapping[int, Mapping[str, Any]],
     path_reps: Iterable[int] = (),
 ) -> dict[str, Any]:
-    """B's validity, in the package's three classes (proposed, not approved), and B's
+    """B's validity, in the package's three classes (approved 2026-12-13), and B's
     figures for the bounds (`bare_figures`). Returns {"client": class (1) reasons (an
     invalid input), "other": class (2) reasons ((a) and (c) not measured where they would
     pass), "product": class (3) and the pod missing (product events), "figures", "reps"}.
@@ -1411,7 +1418,7 @@ def bare_validity(
             continue
         faults = [str(x) for x in doc.get("faults") or []]
         # Class (3) first, for every B repetition whose window was read, whether or not it
-        # printed a result or a start time (P3 (i), proposed): a stall or compile sign there
+        # printed a result or a start time (P3 (i), approved): a stall or compile sign there
         # is a product event, judged before any invalid-input reason.
         gs = doc.get("guard_sampler")
         read, signs = _signs(gs)
@@ -1670,7 +1677,8 @@ def judge_attempt(
             "ttft_ms": BARE_TTFT_ALLOWANCE_MS,
             "tpot_ms": BARE_TPOT_ALLOWANCE_MS,
             "tok_s_fraction": BARE_TOK_S_FRACTION,
-            "approved": False,
+            "approved": True,
+            "approved_on": APPROVED_ON,
         },
     }
     # Inputs of each rule that are invalid (unknown verdict) or only make it easier.
@@ -1848,7 +1856,7 @@ def judge_attempt(
     invalid += list(attempt.get("invalid_attempt") or [])
     if bounds:
         attempt["bounds"] = {
-            "against": "the bare arm B on the same pod (allowances proposed, not approved)",
+            "against": "the bare arm B on the same pod (allowances approved 2026-12-13)",
             "b_source": b_fig["source"],
             **bounds,
             "error_rate_max": MAX_ERROR_RATE,

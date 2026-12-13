@@ -8,7 +8,7 @@ and (a)'s new-connection term, which the owner asked for at 2026-12-12T23:41:01Z
 looser than the frozen old rule; an old miss is never re-labelled invalid);
 observations without inferred causes; the gateway log's split. B's own rules (its
 validity classes, the bounding rule, "no bare arm"): `test_devstack_m4_c10_bare_rule.py`.
-The allowances against B are the package's proposal (2026-12-12), not approved.
+The allowances against B are the package of 2026-12-12, approved 2026-12-13 (§9 item 28).
 """
 
 from __future__ import annotations
@@ -472,7 +472,7 @@ def _b_variant(name: str) -> judge.BareArm | None:
 @pytest.mark.parametrize("name", B_VARIANTS)
 def test_b_only_adds_a_miss_an_invalid_or_a_not_run(name: str) -> None:
     """Over every combination above, each kind of B against the neutral B on the same data
-    (the package's classes, proposed): no bare-arm reason turns a miss into anything else,
+    (the package's classes, approved): no bare-arm reason turns a miss into anything else,
     and none turns a non-pass into a pass. B's test client makes a would-be pass invalid;
     another B fault or no bare arm makes it not run (C10 NOT RUN, never a pass); a stall
     sign in B's window is a miss; a faster B adds misses."""
@@ -535,7 +535,7 @@ def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
 
 
 # (a)'s new-connection term (the owner's answer of 2026-12-12T23:41:01Z, §9 item 28;
-# proposed, not approved): each direct request that had to open its own connection counts
+# approved 2026-12-13): each direct request that had to open its own connection counts
 # its TTFT less 2 x its connection's min_rtt. A perfect product's request: 300 ms of engine
 # time + its time before the wire (2 x RTT + 5 ms on a new connection).
 NC_RTT = 30.0
