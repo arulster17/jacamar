@@ -13,8 +13,8 @@ and commands keep it.
   (acceptance test runs on rented RunPod GPUs, started by hand).
 - jacamar.dev has served since 2026-12-02 from one AWS box (web app, API gateway, billing,
   GPU pool manager) with Postgres on RDS; the AWS infrastructure is defined in Terraform.
-  Every live check of that deployment passed except one, the Stripe webhook
-  retry-and-resend check, which is partly done ([record](docs/phase1-m3-acceptance.md)).
+  Its own acceptance run, on mock GPU pods, passed every check except one, the Stripe
+  webhook retry-and-resend check, which is partly done ([record](docs/phase1-m3-acceptance.md)).
 - Anyone can request an account at [jacamar.dev](https://jacamar.dev) by signing in with an
   email link or Google. A person reviews each one, and approved accounts start with $5 of
   free credit ([record](docs/phase1-m3-acceptance.md)). Payments run in
@@ -32,7 +32,7 @@ Measured on RunPod and AWS GPUs; [how the lab measures](#how-the-lab-measures).
 
 - **Llama 3.3 70B in FP8 cut blended cost from $2.37 to $0.546 per 1M tokens on a 2x H100 pod** against BF16, and passed the quality gate on every task. That is still 2.60x DeepInfra's FP8 list price; the BF16 result is untrusted (its run-to-run variation was over 10%), and the load gain is bounded by the search grid. [Write-up](docs/writeups/70b-fp8-on-h100.md).
 - **The quality gate caught two engines breaking strict tool calling on Qwen3-8B.** SGLang 0.5.21 scored 11.11 points lower than vLLM on it ([result](docs/benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)). TensorRT-LLM in BF16 scored 13.83 points lower than vLLM BF16, because its parser forced a prefix without the space Qwen3 writes. That was reported upstream as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), and a fix was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906). TensorRT-LLM has since been removed from the lab ([TensorRT-LLM archive](docs/archive/tensorrt-llm.md)).
-- **The cheaper 8B setups did not ship.** FP8 weights with an FP8 KV cache served Qwen3-8B chat at 2.4x BF16's rate for 45% of its blended cost. Its gate was inconclusive on RunPod and failed IFEval on AWS, so BF16 stays the only shipped 8B setup ([sweep](docs/benchmark-lab.md#qwen3-8b-config-sweep-result-7a8237d0-2026-10-10)).
+- **The cheaper 8B setups did not ship.** FP8 weights with an FP8 KV cache served Qwen3-8B chat at 2.4x BF16's rate for 45% of its blended cost. Its gate was inconclusive on RunPod ([sweep](docs/benchmark-lab.md#qwen3-8b-config-sweep-result-7a8237d0-2026-10-10)) and failed IFEval on AWS ([result](docs/benchmark-lab.md#qwen3-8b-on-aws-g6exlarge-result-95cde129-2026-10-11)), so BF16 stays the only shipped 8B setup.
 - **Why that setup gave only 2.4x:** decode alone would give ~2.8-3.1x, but FP8 prefill is only 1.3x faster per token, and the slow steps that carry a prompt chunk are the tokens the p95 counts ([roofline and profiling](docs/perf/roofline-and-profiling.md)).
 
 ![Qwen3-8B config sweep: goodput and cost per config, gate verdict marked](docs/img/8b-config-sweep.png)
@@ -133,11 +133,11 @@ Code is in `bench/`, `services/` and `apps/web/`; Terraform and deploy tooling a
 - Benchmark lab: of its 19 acceptance items, 16 met, 1 changed by a recorded decision, 1 deferred to a later phase by the original project brief, and 1 partly done (the results site, below) ([record](docs/phase0-acceptance.md)).
 - The whole platform on a laptop with mock GPUs: all ten checks passed. Gateway median added latency 4.9 ms; zero balance overshoot under 64 concurrent requests; a revoked key refused 3 ms after the revoke commits ([record](docs/phase1-m1-acceptance.md)).
 - The GPU pool manager, tested offline against fakes: the full-stack test run passed every check ([record](docs/phase1-m2-acceptance.md)).
-- The AWS deployment at jacamar.dev: live; all live checks passed but one, the Stripe retry-and-resend check, which is partly done. On mock pods the gateway added a median of 6.294 ms ([record](docs/phase1-m3-acceptance.md)).
+- The AWS deployment at jacamar.dev: live; its acceptance run on mock pods passed every check but one, the Stripe retry-and-resend check, which is partly done. On mock pods the gateway added a median of 6.294 ms ([record](docs/phase1-m3-acceptance.md)).
 
 **Not done**
 
-- Real GPUs behind the live gateway: not passed ([record](docs/phase1-m4-acceptance.md)). The latency-under-load check failed in all four paid Qwen3-8B sessions that measured it. The record holds the first three; the fourth is not in it yet, and its failure is stated in [the real-GPU serving spec](docs/phase1-m4-spec.md), §9 item 28 ("The FAILs of 12-09, 12-10 and 12-12 stand"). Other checks also failed in some of those sessions (our spend against RunPod's bill, and the gateway's added time at low load) or are still pending; the record lists each session's results.
+- Real GPUs behind the live gateway: not passed ([record](docs/phase1-m4-acceptance.md)). The latency-under-load check failed in all four paid Qwen3-8B sessions that measured it. The record holds the first three; the fourth is not in it yet, and its failure is stated in [the real-GPU serving spec](docs/phase1-m4-spec.md), §9 item 28 ("The FAILs of 12-09, 12-10 and 12-12 stand"). Other checks also failed in some of those sessions (our spend against the drop in the RunPod balance, read 93 s after the last pod was gone, and the gateway's added time at low load) or are still pending; the record lists each result of the first three sessions.
 - The FP8 smoke test (a short paid bench run before the 70B session) and the 70B session: not run; both wait until an 8B session passes every item ([record](docs/phase1-m4-acceptance.md)).
 - Pod certificate rollover (replacing the certificate authority behind the gateway-to-pod mTLS): partly. In each of the two latest recorded sessions, 4 requests got a 503 with Retry-After while the pool manager restarted, which the check's current rule allows; it is partly because the pod proxies' logs were not read over the whole rollover ([record](docs/phase1-m4-acceptance.md)). A rollover with no failed request is planned for later.
 - Stripe webhook retries: the retry schedule is measured for one failing delivery; the resend limit and a second failing delivery are not yet ([record](docs/phase1-m3-acceptance.md)).
