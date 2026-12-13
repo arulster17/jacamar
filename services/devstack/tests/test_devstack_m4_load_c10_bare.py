@@ -185,7 +185,13 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
     # Beside the rules: D - B and G - B of the combined figures, and each arm on the Lab row.
     beside = bare["beside_rules"]
     assert beside["gated"] is False
-    assert beside["a"]["ttft_p95_ms"] == {"direct": 295.0, "bare": 290.0, "direct_minus_bare": 5.0}
+    # Beside (a)'s TTFT also D', the figure (a) compared, and D' - B (D stays as measured).
+    d_a = attempt["gates"]["a"]["d_ttft_p95_ms"]["rule_a"]["mean"]
+    assert beside["a"]["ttft_p95_ms"] == {
+        "direct": 295.0, "bare": 290.0, "direct_minus_bare": 5.0,
+        "direct_a": d_a, "direct_a_minus_bare": round(d_a - 290.0, 3),
+    }  # fmt: skip
+    assert d_a == attempt["gates"]["a"]["ttft_p95_ms"]["value"] and d_a <= 295.0
     assert beside["c"]["ttft_p95_ms"] == {
         "gateway": 300.0,
         "bare": 290.0,

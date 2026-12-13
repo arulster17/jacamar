@@ -544,17 +544,29 @@ NC_ENGINE = 300.0
 
 def newconn_table(
     n: int, ttft: float, *, new: bool, rtt: float | None = NC_RTT, wire: float = 2 * NC_RTT + 5,
-    idle: bool = False,
+    idle: bool = False, unnamed_failure: bool = False,
 ) -> dict[str, Any]:  # fmt: skip
     """`n` measured direct requests of `ttft` ms, each on a connection of its own (conn i),
     `new_conn` = `new`; every earlier connection carrying at each send (its request ends at
     1e9 ms), or with `idle` ended 900 ms before (an idle connection the client did not let
-    expire: the request keeps its whole TTFT)."""
+    expire: the request keeps its whole TTFT). With `unnamed_failure`, before each request
+    one more that failed 8 ms before its send, before its headers (its row names no
+    connection; review of 2026-12-12, code-r2): each request keeps its whole TTFT."""
     fields = list(m4_c10_direct.REQUEST_FIELDS)
     rows = []
     for i in range(n):
         sent = 1000.0 * i
         done = sent + 100.0 if idle else 1e9
+        if unnamed_failure:
+            fail = {
+                "request_id": f"f{i}", "x_request_id": None, "status": "error",
+                "http_status": None, "warmup": False, "scheduled_ms": sent - 50.0,
+                "sent_ms": sent - 50.0, "wire_ms": None, "headers_ms": None,
+                "first_byte_ms": None, "first_token_ms": None, "last_token_ms": None,
+                "done_ms": sent - 8.0, "prompt_tokens": None, "completion_tokens": None,
+                "cached_tokens": None, "new_conn": None, "conn": None, "min_rtt_ms": None,
+            }  # fmt: skip
+            rows.append([fail[f] for f in fields])
         doc = {
             "request_id": f"r{i}", "x_request_id": f"x{i}", "status": "ok", "http_status": 200,
             "warmup": False, "scheduled_ms": sent, "sent_ms": sent, "wire_ms": sent + wire,
@@ -633,7 +645,16 @@ def test_the_new_connection_term_is_exempt_by_the_owners_decision_only() -> None
     idle = newconn_attempt(d, new=True, idle=True)
     assert idle["rules"]["a"] == "miss", idle["gates"]["a"]
     assert idle["gates"]["a"]["ttft_p95_ms"]["value"] == pytest.approx(d, abs=1e-3)
-    for a, dd in ((off, d), (on, d), (slow_hs, slow), (idle, d)):
+    # An earlier request that failed before its headers, its connection not named, 8 ms
+    # before each send: each request keeps its whole TTFT, as with a named idle one.
+    unnamed = newconn_attempt(d, new=True, unnamed_failure=True)
+    assert unnamed["rules"]["a"] == "miss", unnamed["gates"]["a"]
+    assert unnamed["gates"]["a"]["ttft_p95_ms"]["value"] == pytest.approx(d, abs=1e-3)
+    # Each miss names D', the figure (a) read; "direct TTFT p95" is kept for D as measured.
+    for a in (off, slow_hs, idle, unnamed):
+        assert any(m.startswith(f"(a) direct {judge.A_TTFT_LABEL} ") for m in a["misses"])
+        assert not any(m.startswith("(a) direct TTFT p95") for m in a["misses"])
+    for a, dd in ((off, d), (on, d), (slow_hs, slow), (idle, d), (unnamed, d)):
         assert a["gates"]["b"]["bound"] == pytest.approx(dd + judge.GATEWAY_BUDGET_MS)
 
 

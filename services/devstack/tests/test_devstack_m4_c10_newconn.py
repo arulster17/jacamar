@@ -7,7 +7,9 @@ Per direct repetition, a measured request (not warm-up, ok, with a first token) 
 when its row has `new_conn`, its connection was first used by it, `min_rtt_ms` and
 `wire_ms` are numbers with `wire_ms >= sent_ms`, and at its send every connection the
 client had opened earlier was carrying another request or was last used 60 s or more
-before (the client's own keep-alive expiry). A qualifying request counts its TTFT less
+before (the client's own keep-alive expiry), and no earlier request that failed before its
+headers (a row with no connection and a status not ok, warm-up included) ended less than
+60 s before the send, after it, or never. A qualifying request counts its TTFT less
 min(2 x min_rtt, wire - sent); every other request its whole TTFT. The figure is the
 summary's TTFT p95 when none qualifies, else the smaller of it and the values' p95 + the
 rows' rounding; any doubt about the rows gives the summary's p95 (the stricter figure).
@@ -200,12 +202,91 @@ def test_new_conn_on_a_connection_used_before_keeps_its_whole_ttft() -> None:
     assert out["qualified"] == 0 and out["kept"] == {"its connection used before": 1}
 
 
-def test_rows_without_a_connection_never_count_as_an_earlier_connection() -> None:
+def test_ok_rows_without_a_connection_never_count_as_an_earlier_connection() -> None:
+    """A row with no connection but status ok is no earlier connection (a failed one is:
+    `test_an_unnamed_failure_keeps_the_whole_ttft_unless_expired_or_not_earlier`)."""
     rows = base(20)
     rows.append(row(98, sent=9_000.0, ttft=250.0, conn=None, new=False, done=9_001.0))
     rows = with_new(rows, 300.0)
     out = judged(rows)
     assert out["qualified"] == 1
+
+
+def failed_before(
+    send: float, gap_ms: float | None, *, named: bool, sent: float | None = None,
+    warmup: bool = False,
+) -> dict[str, Any]:  # fmt: skip
+    """An earlier request that failed `gap_ms` before `send` (None: no end) on a fresh
+    connection. `named`: its headers came back first (a 5xx), so the row names its
+    connection (conn 5, `new_conn`); else it failed before its headers and the transport
+    never named it (the direct client's row: no connection, no `new_conn`, no wire time,
+    no min_rtt)."""
+    s0 = send - 100.0 if sent is None else sent
+    r = row(97, sent=s0, ttft=50.0, conn=5 if named else None, new=named, status="error",
+            done=None if gap_ms is None else send - gap_ms, warmup=warmup,
+            rtt=RTT if named else None)  # fmt: skip
+    if not named:
+        r.update(new_conn=None, wire_ms=None)
+    return r
+
+
+def with_failed(failed: dict[str, Any]) -> list[dict[str, Any]]:
+    """`at_rank()`'s rows with `failed` sent before the new-connection request (sent at
+    10 000 ms; the p95 rank): the failed request is not measured (not ok)."""
+    rows = at_rank()
+    return [*rows[:-2], failed, *rows[-2:]]
+
+
+def test_an_earlier_failure_on_a_connection_named_or_not_keeps_the_whole_ttft() -> None:
+    """Review of 2026-12-12 (code-r2; probe1b's pair): an earlier request on a fresh
+    connection failed 8 ms before the new-connection request's send. With its headers
+    back first (a 5xx) its row names connection 5, idle 8 ms at the send; failed before
+    its headers, its row names no connection. Both keep the whole TTFT (400 ms, the p95):
+    the same verdict."""
+    named = judged(with_failed(failed_before(10_000.0, 8.0, named=True)))
+    assert named["qualified"] == 0 and named["kept"] == {"earlier connection 5 idle 8.000 ms": 1}
+    unnamed = judged(with_failed(failed_before(10_000.0, 8.0, named=False)))
+    assert unnamed["qualified"] == 0
+    assert unnamed["kept"] == {"an earlier request failed on a connection not named": 1}
+    assert named["p95_ms"] == unnamed["p95_ms"] == 400.0
+    assert named["source"] == unnamed["source"] == "as measured"
+
+
+@pytest.mark.parametrize(
+    ("gap_ms", "sent", "warmup", "qualifies"),
+    [
+        (None, None, False, False),  # no end: kept whole
+        (-50.0, None, False, False),  # still in flight at the send: kept whole
+        (judge.A_IDLE_EXPIRY_MS - 0.001, 9_900.0 - 60_000.0, False, False),
+        (8.0, None, True, False),  # a warm-up request counts too
+        (judge.A_IDLE_EXPIRY_MS, 9_900.0 - 60_000.0, False, True),  # the client's own expiry
+        (8.0, 10_000.0, False, True),  # sent at the same time, not earlier
+    ],
+)
+def test_an_unnamed_failure_keeps_the_whole_ttft_unless_expired_or_not_earlier(
+    gap_ms: float | None, sent: float | None, warmup: bool, qualifies: bool
+) -> None:
+    failed = failed_before(10_000.0, gap_ms, named=False, sent=sent, warmup=warmup)
+    out = judged(with_failed(failed))
+    assert out["qualified"] == int(qualifies), out
+    if qualifies:
+        assert out["p95_ms"] == pytest.approx(400.0 - 2 * RTT + judge.BARE_ROW_ROUNDING_MS)
+    else:
+        assert out["kept"] == {"an earlier request failed on a connection not named": 1}
+        assert out["p95_ms"] == 400.0
+
+
+def test_a_ttft_figure_reads_d_when_the_repetitions_with_a_figure_are_not_ds() -> None:
+    """The build's stricter difference: three direct repetitions with a figure while D
+    combines two gives D as measured, with the note."""
+    directs = {n: {"a_ttft": {"p95_ms": 300.0}} for n in range(3)}
+    d = {"ttft_p95_ms": {"mean": 320.0, "lo": 310.0, "hi": 330.0, "n": 2}}
+    fig, note = judge.a_ttft_figure(directs, d)
+    assert fig == d["ttft_p95_ms"]
+    assert note is not None and "D has 2" in note and note.startswith("(a) reads D as measured")
+    # The same repetitions with D's n 3: the combined figure, no note.
+    fig3, note3 = judge.a_ttft_figure(directs, {"ttft_p95_ms": {**d["ttft_p95_ms"], "n": 3}})
+    assert note3 is None and fig3 is not None and fig3["mean"] == pytest.approx(300.0)
 
 
 def test_a_summary_p95_a_rounding_step_off_the_rows_still_applies_the_term() -> None:
@@ -264,6 +345,8 @@ def test_random_tables_never_rise_above_the_summary_nor_fall_more_than_two_round
                             done=rng.choice([None, sent + rng.uniform(1.0, 90_000.0)]),
                             warmup=rng.random() < 0.1,
                             status=rng.choice(["ok", "ok", "ok", "error"])))  # fmt: skip
+            if rows[-1]["status"] != "ok" and rng.random() < 0.5:  # failed before headers
+                rows[-1].update(conn=None, new_conn=None, wire_ms=None, min_rtt_ms=None)
         t = measured_ttfts(rows)
         if not t:
             continue

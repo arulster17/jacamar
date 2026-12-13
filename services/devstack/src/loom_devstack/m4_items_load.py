@@ -2680,11 +2680,18 @@ _LAB_KEYS = (("ttft_p95_ms", "ttft_p95_ms"), ("tpot_p95_ms", "tpot_p95_ms"),
 
 
 def bare_beside_rules(
-    g: dict[str, Any], d: dict[str, Any] | None, b: dict[str, Any] | None, lab: LabFigures | None
+    g: dict[str, Any],
+    d: dict[str, Any] | None,
+    b: dict[str, Any] | None,
+    lab: LabFigures | None,
+    d_a: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Information only, never gated here: beside rules (a) and (c), D minus B and G minus
     B of the combined figures (each the geometric mean of its repetitions, as G and D
-    are), and each arm read against the Lab row (its mean, its 95% interval)."""
+    are), and each arm read against the Lab row (its mean, its 95% interval). Beside
+    rule (a)'s TTFT also D' and D' minus B (`direct_a`, `direct_a_minus_bare`), D' being
+    the figure (a) compared (`d_a`, the attempt's `gates.a.d_ttft_p95_ms.rule_a`; None
+    when (a) had no figure); `direct` stays D as measured."""
 
     def mean(fig: dict[str, Any] | None, key: str) -> float | None:
         e = (fig or {}).get(key)
@@ -2698,6 +2705,9 @@ def bare_beside_rules(
         bv, dv, gv = mean(b, key), mean(d, key), mean(g, key)
         out["a"][key] = {"direct": dv, "bare": bv, "direct_minus_bare": diff(dv, bv)}
         out["c"][key] = {"gateway": gv, "bare": bv, "gateway_minus_bare": diff(gv, bv)}
+    a_ttft = out["a"]["ttft_p95_ms"]
+    dav = mean({"ttft_p95_ms": d_a}, "ttft_p95_ms")
+    a_ttft.update(direct_a=dav, direct_a_minus_bare=diff(dav, a_ttft["bare"]))
     if lab is not None:
         figs = {"bare": b, "direct": d, "gateway": g}
         out["lab"] = {
@@ -3333,13 +3343,16 @@ def bare_record(
     est = attempt.get("estimates") or {}
     b_fig = judge.path_figures(b_sum) if b_sum else None
     directs = [d for d in attempt["reps"] if d.get("path") == "direct"]
+    d_ttft = ((attempt.get("gates") or {}).get("a") or {}).get("d_ttft_p95_ms") or {}
     return {
         "run": True,
         "reps": b_docs,
         "repetitions_with_a_result": len(b_sum),
         "estimates": b_fig,
         "pairs": bare_pairs(ctx, directs, b_docs),
-        "beside_rules": bare_beside_rules(est.get("gateway") or {}, est.get("direct"), b_fig, lab),
+        "beside_rules": bare_beside_rules(
+            est.get("gateway") or {}, est.get("direct"), b_fig, lab, d_ttft.get("rule_a")
+        ),
         "pods": b_pods,
         "faults": sorted({f for d in b_docs for f in d.get("faults") or []}),
         "client_sha256": bare_sha256(),

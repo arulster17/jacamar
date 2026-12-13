@@ -37,7 +37,9 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
   is D without the direct test client's own handshake round trips (the owner's answer of
   2026-12-12T23:41:01Z; `direct_a_ttft`, `a_ttft_figure`): in each direct repetition a
   request that had to open its own connection (every connection the client opened
-  before was carrying another request, or idle `A_IDLE_EXPIRY_MS` or more) counts its
+  before was carrying another request, or idle `A_IDLE_EXPIRY_MS` or more, and no earlier
+  request that failed before its headers, its connection not named, ended less than
+  `A_IDLE_EXPIRY_MS` before the send, after it, or never) counts its
   TTFT less min(`HANDSHAKE_ROUND_TRIPS` x its connection's min_rtt, its time before the
   wire); D' is never above D. (b), c2, (r), the error limits and (a)'s TPOT and tok/s
   read D as measured, every handshake in.
@@ -330,6 +332,9 @@ HANDSHAKE_ROUND_TRIPS = 2
 # opening a new one is still the client's own cost; one idle for less (closed by the
 # other end, or not yet back in the pool) makes the request keep its whole TTFT.
 A_IDLE_EXPIRY_MS = 60_000.0
+# Rule (a)'s TTFT label in its miss text when it reads D' (`judge_attempt`): "direct TTFT
+# p95" names D as measured, the figure the estimates show.
+A_TTFT_LABEL = "D' TTFT p95 (the client's own handshake round trips out)"
 # With B printing no start time (no result, or a result without `t0_unix`), B's real
 # start is not known, so the window read for B's signs (and its other class (2) and (3)
 # checks) is the package's span (its item 28, "Signs in every B repetition"; proposed,
@@ -536,17 +541,31 @@ A_TTFT_FIELDS = ("warmup", "status", "sent_ms", "wire_ms", "first_token_ms", "do
 
 
 def _had_to_open(
-    row: Mapping[str, Any], rows_by_conn: Mapping[Any, list[dict[str, Any]]]
+    row: Mapping[str, Any],
+    rows_by_conn: Mapping[Any, list[dict[str, Any]]],
+    unnamed_failed: Sequence[Mapping[str, Any]] = (),
 ) -> str | None:
     """Whether a measured direct request had to open its own connection (None: it did,
     so it qualifies for rule (a)'s new-connection term), else why it keeps its whole TTFT:
     "reused" (not on a new connection), "its connection used before", "no min_rtt", "no
-    wire time" (none, or before the send), or "earlier connection <c> idle <gap> ms" (an
-    earlier connection neither carrying another request at the send nor idle
-    `A_IDLE_EXPIRY_MS` or more; "(no end)" when none of its requests before the send has
-    an end). A connection counts as earlier when one of its requests (warm-up included)
-    was sent before this one; it is carrying when one of those was sent before the send
-    and done after it (a request with no end never makes it carrying)."""
+    wire time" (none, or before the send), "an earlier request failed on a connection not
+    named", or "earlier connection <c> idle <gap> ms" (an earlier connection neither
+    carrying another request at the send nor idle `A_IDLE_EXPIRY_MS` or more; "(no end)"
+    when none of its requests before the send has an end). A connection counts as earlier
+    when one of its requests (warm-up included) was sent before this one; it is carrying
+    when one of those was sent before the send and done after it (a request with no end
+    never makes it carrying).
+
+    `unnamed_failed`: the rows (warm-up included) with a numeric send time, no connection
+    and a status not ok: a request that failed before its response headers (the direct
+    client names a request's connection only once the headers are back), on a connection
+    the rows cannot name. Review of 2026-12-12 (code-r2; stricter than the design's part 7,
+    which made such rows never an earlier connection): one sent before this request and
+    ended less than `A_IDLE_EXPIRY_MS` before its send, or ended after it, or with no end,
+    makes the request keep its whole TTFT, since its connection (reset or closed by the
+    other end, or a dead reused one) may be why this request had to open a new one. The
+    boundary is the named connections' one: ended `A_IDLE_EXPIRY_MS` or more before the
+    send, it is the client's own expiry."""
     if row.get("new_conn") is not True:
         return "reused"
     s = float(row["sent_ms"])
@@ -559,6 +578,12 @@ def _had_to_open(
     wire = _f(row.get("wire_ms"))
     if wire is None or wire < s:
         return "no wire time"
+    for x in unnamed_failed:
+        if float(x["sent_ms"]) >= s:
+            continue
+        done = _f(x.get("done_ms"))
+        if done is None or not math.isfinite(done) or s - done < A_IDLE_EXPIRY_MS:
+            return "an earlier request failed on a connection not named"
     for c, xs in rows_by_conn.items():
         if c == conn:
             continue
@@ -580,7 +605,8 @@ def direct_a_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> 
     """One direct repetition's TTFT p95 as rule (a) reads it (§9 item 28, the owner's
     answer of 2026-12-12T23:41:01Z; proposed, NOT approved): each measured request (not
     warm-up, ok, with a first token: the population behind the summary's TTFT p95) that
-    had to open its own connection (`_had_to_open`) counts its TTFT less
+    had to open its own connection (`_had_to_open`, which also reads the rows with no
+    connection and a status not ok, warm-up included) counts its TTFT less
     min(`HANDSHAKE_ROUND_TRIPS` x its `min_rtt_ms`, `wire_ms` - `sent_ms`); every other
     one its whole TTFT. The figure: the summary's TTFT p95 (`ttft_p95_ms`) exactly when
     none qualifies ("as measured"), else the smaller of it and the values' p95 (numpy's
@@ -620,16 +646,21 @@ def direct_a_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> 
     if len(measured) != ttft_n:
         return fallback(f"measured count {len(measured)} not the summary's {ttft_n}")
     by_conn: dict[Any, list[dict[str, Any]]] = {}
+    unnamed_failed: list[dict[str, Any]] = []
     for d in docs:
-        if d.get("conn") is not None and _num(d.get("sent_ms")):
+        if not _num(d.get("sent_ms")):
+            continue
+        if d.get("conn") is not None:
             by_conn.setdefault(d["conn"], []).append(d)
+        elif d.get("status") != "ok":
+            unnamed_failed.append(d)
     values: list[float] = []
     kept: Counter[str] = Counter()
     taken: list[float] = []
     new = 0
     for d in measured:
         ttft = float(d["first_token_ms"]) - float(d["sent_ms"])
-        why = _had_to_open(d, by_conn)
+        why = _had_to_open(d, by_conn, unnamed_failed)
         if d.get("new_conn") is True:
             new += 1
         if why is None:
@@ -1535,13 +1566,18 @@ def _bare_check(
 
 
 def against_b(
-    prefix: str, fig: dict[str, Any], b_fig: dict[str, Any], rtt_and_more_ms: float
+    prefix: str,
+    fig: dict[str, Any],
+    b_fig: dict[str, Any],
+    rtt_and_more_ms: float,
+    labels: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """A path's three comparisons against B (rules (a) and (c)): TTFT p95 <= B's +
     `BARE_TTFT_ALLOWANCE_MS` + `rtt_and_more_ms` (the rule's RTT term, and (c)'s own
     10 ms); TPOT p95 <= B's + `BARE_TPOT_ALLOWANCE_MS`; output tok/s >=
     `BARE_TOK_S_FRACTION` x B's; each against B's figures as read and as bounded
-    (`_bare_check`). Returns the gates and the misses."""
+    (`_bare_check`). `labels` replaces a comparison's label in its miss text (rule (a)'s
+    TTFT when it reads D', `A_TTFT_LABEL`). Returns the gates and the misses."""
     gates: dict[str, Any] = {"against": "bare"}
     misses: list[str] = []
     as_read = b_fig.get("as_read")
@@ -1553,8 +1589,8 @@ def against_b(
     )
     for key, label, plus, times, op in checks:
         gates[key], miss = _bare_check(
-            prefix + label, fig[key], b_fig.get(key), read.get(key), plus=plus, times=times,
-            op=op,
+            prefix + (labels or {}).get(key, label), fig[key], b_fig.get(key), read.get(key),
+            plus=plus, times=times, op=op,
         )  # fmt: skip
         if miss:
             misses.append(miss)
@@ -1681,9 +1717,12 @@ def judge_attempt(
             # (a)'s TTFT reads D' (`direct_a_ttft`, §9 item 28): the direct client's own
             # handshake round trips out; its TPOT and tok/s, and (b), c2 and (r), read D.
             d_a, a_note = a_ttft_figure(directs, d)
+            # The miss text names D' when (a) read it; "direct TTFT p95" stays D as
+            # measured, the figure the estimates show (review of 2026-12-12, code-r2).
             gates["a"], found = against_b(
-                "(a) direct ", {**d, "ttft_p95_ms": d_a}, b_fig, r_term or 0.0
-            )
+                "(a) direct ", {**d, "ttft_p95_ms": d_a}, b_fig, r_term or 0.0,
+                labels=None if a_note is not None else {"ttft_p95_ms": A_TTFT_LABEL},
+            )  # fmt: skip
             gates["a"]["d_ttft_p95_ms"] = {
                 "as_measured": d["ttft_p95_ms"],
                 "rule_a": d_a,
