@@ -11,8 +11,7 @@ and commands keep it.
 
 - The API answers from a mock engine, not a real model. Real GPUs run only in paid test
   sessions (acceptance test runs, and one diagnostic probe run on 2026-12-11, on rented RunPod
-  GPUs, started by hand), and before each one
-  the operator revokes every other account's API keys ([spec](docs/phase1-m4-spec.md), §4 C0 and §8).
+  GPUs, started by hand), and before each acceptance run the operator revokes every other account's API keys ([spec](docs/phase1-m4-spec.md), §4 C0 and §8).
 - jacamar.dev has served since 2026-12-02 from one AWS box (web app, API gateway, billing,
   GPU pool manager) with Postgres on RDS; the AWS infrastructure is defined in Terraform.
   Its own acceptance run, on mock GPU pods, passed every check except one, the Stripe
@@ -20,8 +19,7 @@ and commands keep it.
 - Anyone can request an account at [jacamar.dev](https://jacamar.dev) by signing in with an
   email link. (Google sign-in is set up, but its consent screen was set up in Google's testing
   mode, which admits only listed test users; [M3 spec](docs/phase1-m3-spec.md), the Google
-  OAuth client row.) A person reviews each one, and approved accounts
-  start with $5 of free credit ([record](docs/phase1-m3-acceptance.md)). Payments run in Stripe test mode, so no real money changes hands.
+  OAuth client row.) A person reviews each one, and approved accounts start with $5 of free credit ([record](docs/phase1-m3-acceptance.md)). Payments run in Stripe test mode, so no real money changes hands.
 - Real-GPU serving through the platform has **not passed** its acceptance test. Qwen3-8B on
   one L40S GPU has served through the live gateway in paid test sessions, and the
   latency-under-load check failed each time it was measured. The 70B model has not run on
