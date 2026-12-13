@@ -1979,7 +1979,9 @@ def d_stop_what(record: Any) -> str:
             "a read for the pod sampler's lines that started 60 s or more after the check's"
             f" first read found {why} (no_sampler_lines; D, {_D_RULE_AT}, and {_D_NO_LINES_AT})"
         )
-    return f"its check's outcome not recorded ({outcome!r}; D, {_D_RULE_AT})"
+    if outcome is None:
+        return f"its check's outcome not recorded ({outcome!r}; D, {_D_RULE_AT})"
+    return f"its check's record holds no stop outcome ({outcome!r}; D, {_D_RULE_AT})"
 
 
 # The record a session with no pod sampler writes in place of D's check.

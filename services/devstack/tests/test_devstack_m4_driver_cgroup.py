@@ -690,6 +690,22 @@ def test_the_texts_tell_a_no_counter_stop_from_a_no_line_stop() -> None:
     assert "(no_sampler_lines;" in incomplete[0] and "no cgroup counter" not in incomplete[0]
 
 
+def test_the_fallback_text_tells_no_outcome_from_a_non_stop_outcome() -> None:
+    """A record with an outcome that is not a stop outcome (only a hand-edited or damaged
+    report) says so; only a missing record or outcome says 'not recorded'."""
+    held = m4.d_stop_what({"outcome": "not_read"})
+    assert held.startswith("its check's record holds no stop outcome ('not_read'; D, ")
+    assert "not recorded" not in held
+    for record in (None, {}, {"why": "x"}, {"outcome": None}):
+        text = m4.d_stop_what(record)
+        assert text.startswith("its check's outcome not recorded (None; D, "), record
+        assert "holds no stop outcome" not in text
+    doc = d_stopped()
+    doc["session"]["cgroup_check"]["outcome"] = "not_read"
+    problems, incomplete = m4.report_items_problems(doc, "8b")
+    assert problems == [] and "holds no stop outcome ('not_read';" in incomplete[0]
+
+
 def test_a_signal_during_the_save_before_a_d_stop_exits_1(tmp_path: Path) -> None:
     """The record says D made the stop, but the run ended as a signal stop: its C18 is NOT
     RUN (teardown-money is owed), so it exits 1, never 4, and is still no FAIL."""
