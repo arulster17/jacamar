@@ -559,11 +559,35 @@ playground.
   not be opened or read, or is not a regular file) is recorded (`cgroup_check.outcome`
   `not_read`, with the cause) and is not a stop: it is not the user's
   "no cgroup counter is found".
+  A sampler that wrote no line: the operator's question (first asked in other words at
+  2026-12-13T11:11:42.941Z, and as sent again at 14:20:29.946Z, §9 item 29; the operator's
+  words):
+  "Should a pod sampler that wrote no line at all within 60 s after the wake stop the session as a D stop?"
+  The user's answer, typed at 2026-12-13T14:39:32.669Z (§9 item 29), exact:
+  "Yes: a sampler that wrote no line within 60 s after the wake stops the session as a D stop. Your four design choices stand."
+  So when the read worked but found no sampler file, no start line, or no `s` line after
+  the start line (`cgroup_check.outcome` `no_sampler_lines`), and a read that started 60 s
+  or more after the check's first read (made right after C7, or right after the trial
+  pod's wake) still finds none (`m4_items_pod.NO_LINES_STOPS` True), the driver stops the
+  session as above (`SessionStop` `no_cgroup_counter`, and all that follows it above, exit
+  codes included), and the stop counts toward two in a row like any D stop. A read that
+  failed is still `not_read` and no stop.
+  How the build reads "within 60 s after the wake" (the operator's reading, not the user's
+  words; the user's words are "no line within 60 s after the wake"): the build counts the
+  60 s from the check's first read and stops only when a read that started 60 s or more
+  after that first read still finds no line, so a sampler whose first line comes a little
+  after 60 s but before that last read is not stopped. The operator chose it so that a slow
+  SSH read cannot cause a stop; it can only make D stop less often, never more.
   Not in the rehearsal (mock pods run no sampler): its report records the check
-  as `skipped`. The check waits up to 60 s for the sampler's first line (re-read every 5
-  s; a bound of the build's choosing: the sampler writes its start line at most 30 s after
-  it starts and a line a second after that) and takes about 150 s at worst (COMPUTED from
-  its timeouts); no time box, plan or cap number changes.
+  as `skipped`. While the outcome is `no_sampler_lines` the check reads again every 5 s
+  until a read that started 60 s or more after its first read (the last sleep is cut short
+  to land on that; a read that started before the 60 s and ended after it is followed by
+  one more at once). The 60 s and the 5 s are bounds of the build's choosing, and the
+  user's answer above then named the 60 s (the sampler writes its start line at most 30 s
+  after it starts and a line a second after that). One SSH read takes at most 90 s (its
+  30 s timeout plus a 60 s margin), so the check takes about 240 s at worst (COMPUTED:
+  60 + 90 + 90 s, a 90 s read that started just before the 60 s, then one more of 90 s); a
+  failed read is not retried. No time box, plan or cap number changes.
 - Time boxes from the first create: 8B 193.5 min, 70B 167 min (§6; the 70B's grew from 80
   min for C19 and C5b, and both grew for §9 Q10's two-path C10: each holds the session's
   steps and one C10 re-run with the slack each box had before, 8B 8235 + 3255 + 120 s,
@@ -2677,7 +2701,14 @@ answer recorded in 19 (2026-12-10: the probe pod).
     - "No pin": `deploy/serving.m4-8b.yaml` keeps `placement.data_center_prefixes: ["US-"]`.
     - "The rule for an unread counter stays as approved": item 28's class (2) for an unread `nr_throttled` (the package's rule 4: "C10 is NOT RUN, never a pass, and not re-run", docs/m4-c10-bare-arm-package.md) and every text, allowance and B validity number of the package are unchanged; a new session after a D stop is a new session, not a re-run of C10 within one.
     - B, as built (the operator's): §5, "Pod-side records" (`pod_sampler.py`, `version` 3, `cgroup_facts`, with the quota of each visible level above the engine's cgroup; the engine user's view only).
-    - D, as built (the operator's): §3 stop rules, "No cgroup counter after the wake (D)"; §4 C0; §7 exit codes and verdict. The two-in-a-row count is read from the session and probe reports; a session's D stop exits 4, or 1 when its cleanup failed or its report is not on disk; the trial pod's `probe` exits 1 on every stop, this one included. It adds no pass limit; its only number from the user is "two"; its waits are bounds of the build's choosing.
+    - D, as built (the operator's): §3 stop rules, "No cgroup counter after the wake (D)"; §4 C0; §7 exit codes and verdict. The two-in-a-row count is read from the session and probe reports; a session's D stop exits 4, or 1 when its cleanup failed or its report is not on disk; the trial pod's `probe` exits 1 on every stop, this one included. It adds no pass limit; its only number from the user's rule is "two"; its waits are bounds of the build's choosing, and the user's answer on the no-line case below names the 60 s one.
+    - The no-line case: the operator's question, first sent at 2026-12-13T11:11:42.941Z and repeated at 2026-12-13T14:20:29.946Z (user.txt lines 334-367; the operator's words, not the user's), asked what D does when the pod sampler wrote no line at all within 60 s after the wake; as sent the second time: "Should a pod sampler that wrote no line at all within 60 s after the wake stop the session as a D stop?" The user's answer, typed at 2026-12-13T14:39:32.669Z (user.txt line 333), exact: "Yes: a sampler that wrote no line within 60 s after the wake stops the session as a D stop. Your four design choices stand." In the build (the operator's): outcome `no_sampler_lines` from a read that started 60 s or more after the check's first read (made right after C7, or right after the trial pod's wake) is a D stop (`m4_items_pod.NO_LINES_STOPS` True; stop reason `no_cgroup_counter`), counted like any D stop toward two in a row; a read that failed is still `not_read` and no stop (§3 stop rules). The user's words are "no line within 60 s after the wake"; counting the 60 s from the check's first read, and stopping only when a read that started 60 s or more after that first read still finds no line, is the operator's reading, not the user's words: a sampler whose first line comes a little after 60 s but before that last read is not stopped. The operator chose it so that a slow SSH read cannot cause a stop; it can only make D stop less often, never more. Of the operator's four design choices the answer says, exact: "Your four design choices stand." The four, as sent in the operator's first message (user.txt lines 345-348; the operator's words, not the user's), exact:
+
+      - The sampler uses a cgroup directory only if that directory lists the engine's process. If the list cannot be read, it is "not read" — stricter, so D could stop more often.
+      - The driver itself enforces two in a row: after two stops, every paid start refuses until I enter your exact words and their time.
+      - D checks the wake pod only, not a replacement pod made later.
+      - If C7 recorded a FAIL but a pod was ready, and D then stops, reading 1 sets that FAIL aside. I tell you if it happens.
+
     - The second trial pod: item 28's "A second trial pod needs a new yes." is answered by the user's line "Yes to a second trial pod on the new release, cap 2.50, same overrun terms as the first."; a trial pod stopped by D is not that second trial pod (reading 4).
 
 The questions as first asked:
