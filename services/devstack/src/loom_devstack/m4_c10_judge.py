@@ -556,12 +556,15 @@ def _had_to_open(
     or not finite), "no wire time" (none, not finite, or before the send), "an earlier
     request failed on a connection not named", or "earlier connection <c> idle <gap> ms"
     (an earlier connection neither carrying another request at the send nor idle
-    `A_IDLE_EXPIRY_MS` or more; "(no end)" when any of its requests sent before the send
-    has no finite end). A connection counts as earlier when one of its requests (warm-up
-    included) was sent before this one; it is carrying when one of those was sent before
-    the send and done after it, and all of those have a finite end (review of 2026-12-12,
-    code-r3: a request with no finite end, None, NaN or infinity, makes its connection
-    idle, never carrying nor expired).
+    `A_IDLE_EXPIRY_MS` or more; "(no end)" when it is not carrying and any of its requests
+    sent before the send has no finite end). A connection counts as earlier when one of
+    its requests (warm-up included) was sent before this one; it is carrying when one of
+    those has a finite end after the send (the design's part 7, "a connection is carrying
+    when one of its rows has sent_ms < s < done_ms"), tested first. A request with no
+    finite end (None, NaN or infinity) never makes its connection carrying nor expired
+    (review of 2026-12-12, code-r3): with no request carrying, it makes the connection
+    idle (no end); with another request carrying, the connection is carrying (review of
+    2026-12-12, review-package-r3).
 
     `unnamed_failed`: the rows (warm-up included) with a finite send time, no connection
     and a status not ok: a request that failed before its response headers (the direct
@@ -601,11 +604,11 @@ def _had_to_open(
         before = [x for x in xs if float(x["sent_ms"]) < s]
         if not before:
             continue
-        if any(not _fin(x.get("done_ms")) for x in before):
+        dones = [float(x["done_ms"]) for x in before if _fin(x.get("done_ms"))]
+        if any(d > s for d in dones):
+            continue  # carrying another request (one with a finite end after the send)
+        if len(dones) < len(before):
             return f"earlier connection {c} idle (no end)"
-        dones = [float(x["done_ms"]) for x in before]
-        if max(dones) > s:
-            continue  # carrying another request
         if s - max(dones) >= A_IDLE_EXPIRY_MS:
             continue  # the client's own expiry
         return f"earlier connection {c} idle {s - max(dones):.3f} ms"

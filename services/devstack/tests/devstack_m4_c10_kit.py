@@ -305,19 +305,50 @@ def stats_lines(gateway_cpu: str = "20.0%", acceptance_cpu: str = "30.0%") -> st
     return "\n".join(json.dumps(r) for r in rows) + "\n"
 
 
+# The profile option `row_newconn_rank` (direct path only): the measured TTFTs spread
+# (`NEWCONN_SPREAD_MS` apart, below the profile's TTFT) and the last measured request
+# opening its own connection, `NEWCONN_HANDSHAKE_MS` slower, with that much before the
+# wire; every earlier connection (connection 0) is still carrying a request at its send.
+NEWCONN_SPREAD_MS = 1.0
+NEWCONN_HANDSHAKE_MS = 65.0
+NEWCONN_CONN = 1
+
+
+def newconn_rank(recs: list[RequestRecord], p: dict[str, Any]) -> int | None:
+    """With the profile's `row_newconn_rank`: each measured ok request's TTFT the
+    profile's less `NEWCONN_SPREAD_MS` for each later one, and the last one's the
+    profile's + `NEWCONN_HANDSHAKE_MS` (the slowest, at or above the p95 rank); its end
+    moved with its first token. Returns that request's index (None without the option)."""
+    if not p.get("row_newconn_rank"):
+        return None
+    ok = [i for i, r in enumerate(recs) if not r.warmup and r.first_token_at_s is not None]
+    for pos, i in enumerate(ok):
+        r = recs[i]
+        last = pos == len(ok) - 1
+        ttft_ms = p["ttft"] * 1000 + (
+            NEWCONN_HANDSHAKE_MS if last else -NEWCONN_SPREAD_MS * (len(ok) - 1 - pos)
+        )
+        r.first_token_at_s = r.sent_at_s + ttft_ms / 1000
+        r.finished_at_s = r.first_token_at_s + p["tpot"] * (p["tokens"] - 1)
+    return ok[-1] if ok else None
+
+
 def client_rows(
-    recs: list[RequestRecord], p: dict[str, Any], path: str, call: int
-) -> dict[str, Any]:
+    recs: list[RequestRecord], p: dict[str, Any], path: str, call: int,
+    newconn_i: int | None = None,
+) -> dict[str, Any]:  # fmt: skip
     """The program's per-request rows (`m4_c10_direct.REQUEST_FIELDS`) for `recs`: wire
     0.5 ms after the send, the pod's first byte so that TTFT - first byte (from the wire)
     is the profile's `oop_ms` on the direct path; each row's min_rtt the profile's
     `row_min_rtt_ms` (default 30 ms direct, 0.05 ms gateway), or, with the profile's
-    `row_without_min_rtt`, no such field (a client from before it)."""
+    `row_without_min_rtt`, no such field (a client from before it). Row `newconn_i`
+    (`newconn_rank`) is the first on its own connection (`NEWCONN_CONN`), its wire
+    `NEWCONN_HANDSHAKE_MS` after its send."""
     rows = []
     for i, r in enumerate(recs):
         sent = r.sent_at_s * 1000
         ft = None if r.first_token_at_s is None else r.first_token_at_s * 1000
-        wire = sent + 0.5
+        wire = sent + (NEWCONN_HANDSHAKE_MS if i == newconn_i else 0.5)
         fb = None if ft is None else ft - p["oop_ms"]
         if fb is not None and path == "direct":
             fb = (ft - sent) - p["oop_ms"] + wire  # first byte - wire = TTFT - oop
@@ -331,7 +362,7 @@ def client_rows(
             r.finished_at_s * 1000, "done_ms": None if r.finished_at_s is None else
             r.finished_at_s * 1000, "prompt_tokens": r.prompt_tokens,
             "completion_tokens": r.completion_tokens, "cached_tokens": r.cached_prompt_tokens,
-            "new_conn": i == 0, "conn": 0,
+            "new_conn": i in (0, newconn_i), "conn": NEWCONN_CONN if i == newconn_i else 0,
             "min_rtt_ms": p.get("row_min_rtt_ms", 30.0 if path == "direct" else 0.05),
         }  # fmt: skip
         rows.append([row[f] for f in client.REQUEST_FIELDS])
@@ -349,6 +380,7 @@ def client_output(
     """What `m4_c10_direct run_rep` prints on either path, from a profile (no network)."""
     reqs = data["requests"]
     recs = records(reqs, data["arrivals"], data["warmup_s"], p)
+    newconn_i = newconn_rank(recs, p) if path == "direct" else None
     summary = summarize_run(
         recs, window_s=data["duration_s"] - data["warmup_s"], gpus=int(data["gpus"])
     )
@@ -383,7 +415,7 @@ def client_output(
         "t0_unix": data["start_at_unix"],
         "start_late_s": 0.0,
         "path": path,
-        "requests": client_rows(recs, p, path, call),
+        "requests": client_rows(recs, p, path, call, newconn_i),
     }
 
 

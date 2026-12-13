@@ -23,9 +23,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
-from devstack_m4_c10_kit import KEY, TOKEN, parse_bare_stdin, run_c10, setup
+from devstack_m4_c10_kit import (
+    KEY,
+    NEWCONN_CONN,
+    NEWCONN_HANDSHAKE_MS,
+    TOKEN,
+    parse_bare_stdin,
+    run_c10,
+    setup,
+)
 
+from loom_bench.stats import percentile
 from loom_devstack import m4_c10_bare as bare_client
 from loom_devstack import m4_c10_judge as judge
 from loom_devstack import m4_items_load as load
@@ -321,6 +331,51 @@ def test_a_sign_in_a_b_window_without_a_start_time_is_a_miss(
     assert b0["checked_window_from"] == "planned"
     assert any("printed no t0_unix" in f for f in b0["faults"])
     assert len(fake.calls) == 3
+
+
+@pytest.mark.parametrize("t0", [float("nan"), float("inf"), float("-inf")])
+def test_a_start_time_that_is_not_finite_is_no_start_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, t0: float
+) -> None:
+    """Review of 2026-12-12 (review-gate-r3): B0 printed a t0_unix that is a number but not
+    finite. It counts as no start time: the planned span is read (`bare_check_window`'s
+    "planned" branch), B's start is a class (1) fault ("printed no t0_unix"), no measured
+    window is derived from it, and nothing raises. The attempt is invalid (the one
+    re-run, which passes here), never a pass."""
+    ctx, k, fake, box = setup(tmp_path, monkeypatch)
+    real = k.runner.scripts["pod-bare"]
+    first = {"n": 0}
+
+    def pod_bare(args: list[str], stdin: str) -> str:
+        doc = json.loads(real(args, stdin))
+        read = bare_client.read_output(doc["stdout"], args[1])
+        if read["result"] is not None and "summary" in read["result"]:
+            first["n"] += 1
+            if first["n"] == 1:
+                result = {**read["result"], "t0_unix": t0}
+                ready = doc["stdout"].splitlines()[0]
+                doc["stdout"] = ready + "\n" + bare_client.pack_result(args[1], result)
+        return json.dumps(doc) + "\n"
+
+    k.runner.scripts["pod-bare"] = pod_bare
+    res = run_c10(ctx)
+    assert res.status == "PASS" and len(res.numbers["attempts"]) == 2, res.notes
+    first_attempt = res.numbers["attempts"][0]
+    assert first_attempt["verdict"] == "invalid"
+    b0 = first_attempt["bare"]["reps"][0]
+    assert b0["checked_window_from"] == "planned"
+    assert b0["guard_sampler"]["read"] is True
+    assert b0["guard_sampler"]["window_from"] == "planned"
+    assert "the bare client printed no t0_unix: its start cannot be checked" in b0["faults"]
+    assert b0["start"]["late_s"] is None and "window" not in b0
+    assert any("rep 0 (bare)" in r and "printed no t0_unix" in r
+               for r in first_attempt["invalid_reasons"])  # fmt: skip
+    # The planned span: from the driver's planned start (on the pod's clock).
+    data = _rep_calls(box)[0]["data"]
+    w0, w1 = box.bare_windows[0]["window"]
+    assert w0 == pytest.approx(data["start_at_unix"], abs=1e-6)
+    assert w1 >= data["start_at_unix"] + data["duration_s"] + data["drain_timeout_s"] - 1e-6
+    assert len(fake.calls) == 6  # the one re-run
 
 
 def test_the_window_is_read_once_the_pods_clock_is_past_its_end(
@@ -990,3 +1045,60 @@ def test_the_report_holds_rule_a_s_new_connection_record_and_b_s_wire_time(
     for b in attempt["bare"]["reps"]:
         w = b["wire_minus_sent_ms"]
         assert w["n"] >= 1 and w["p50"] >= 0 and w["p95"] >= w["p50"]
+
+
+def test_rule_a_reads_d_prime_through_the_driver_when_a_request_had_to_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end through the driver (review of 2026-12-12, review-pod-and-plan-r3): in
+    every direct repetition the measured TTFTs differ and the slowest request opened its
+    own connection while every earlier one was carrying (the kit's `row_newconn_rank`),
+    so D' differs from D. Each direct repetition's `a_ttft` is read from the rows with
+    the summary's p95 (never its p50), and its figure is the rows' p95 after the cut;
+    (a) compares the mean of those figures; the beside block's D' is that figure, apart
+    from D; (b) still reads D as measured."""
+    ctx, _, _, box = setup(tmp_path, monkeypatch)
+    box.direct_profiles = [{"row_newconn_rank": True}]
+    res = run_c10(ctx)
+    attempt = res.numbers["attempts"][0]
+    directs = [r for r in attempt["reps"] if r["path"] == "direct"]
+    tables = [e for e in ctx.shared["c10_requests"]
+              if e["path"] == "direct" and e["attempt"] == 0]  # fmt: skip
+    assert len(directs) == len(tables) == 3
+    cut = min(judge.HANDSHAKE_ROUND_TRIPS * 30.0, NEWCONN_HANDSHAKE_MS)
+    figures = []
+    for r in directs:
+        t = next(e["table"] for e in tables if e["run_id"] == r["run_id"])
+        f = {k: i for i, k in enumerate(t["fields"])}
+        ttfts, values = [], []
+        for row in t["rows"]:
+            if row[f["warmup"]] or row[f["status"]] != "ok" or row[f["first_token_ms"]] is None:
+                continue
+            ttft = row[f["first_token_ms"]] - row[f["sent_ms"]]
+            ttfts.append(ttft)
+            values.append(ttft - cut if row[f["conn"]] == NEWCONN_CONN else ttft)
+        # The summary's p95 and p50 differ, and the rows' p95 after the cut is below both
+        # the summary's p95 and above its p50 (so a p50 handed in would show).
+        p95, p50 = percentile(ttfts, 95.0), percentile(ttfts, 50.0)
+        want = percentile(values, 95.0) + judge.BARE_ROW_ROUNDING_MS
+        assert p50 < want < p95, (p50, want, p95)
+        a_ttft = r["a_ttft"]
+        assert a_ttft["source"] == "rows" and a_ttft["qualified"] == 1, a_ttft
+        assert a_ttft["new"] == 1 and a_ttft["kept"] == {}
+        assert r["ttft_p95_ms"] == pytest.approx(p95, abs=1e-3)
+        assert a_ttft["p95_ms"] == pytest.approx(want, abs=1e-6)
+        assert a_ttft["taken_off_max_ms"] == pytest.approx(cut)
+        figures.append(a_ttft["p95_ms"])
+    pair = attempt["gates"]["a"]["d_ttft_p95_ms"]
+    assert pair["rule_a"]["mean"] < pair["as_measured"]["mean"]
+    assert pair["as_measured"] == attempt["estimates"]["direct"]["ttft_p95_ms"]
+    assert attempt["gates"]["a"]["ttft_p95_ms"]["value"] == pair["rule_a"]["mean"]
+    gm = float(np.exp(np.mean(np.log(figures))))
+    assert pair["rule_a"]["mean"] == pytest.approx(gm, abs=1e-3)
+    beside = attempt["bare"]["beside_rules"]["a"]["ttft_p95_ms"]
+    assert beside["direct_a"] == pair["rule_a"]["mean"]
+    assert beside["direct"] == pair["as_measured"]["mean"] != beside["direct_a"]
+    # (b) reads D as measured, every handshake in.
+    assert attempt["gates"]["b"]["bound"] == pytest.approx(
+        pair["as_measured"]["mean"] + judge.GATEWAY_BUDGET_MS
+    )

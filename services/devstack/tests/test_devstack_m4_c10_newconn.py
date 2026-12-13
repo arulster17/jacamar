@@ -9,8 +9,9 @@ when its row has `new_conn`, its connection was first used by it, `min_rtt_ms` a
 client had opened earlier was carrying another request or was last used 60 s or more
 before (the client's own keep-alive expiry), and no earlier request that failed before its
 headers (a row with no connection and a status not ok, warm-up included) ended less than
-60 s before the send or never (one still in flight at the send was carrying; any earlier
-request without a finite end makes its named connection idle). A qualifying request
+60 s before the send or never (one still in flight at the send was carrying; an earlier
+request without a finite end makes its named connection idle unless another of its
+requests is carrying at the send). A qualifying request
 counts its TTFT less min(2 x min_rtt, wire - sent); every other request its whole TTFT.
 The figure is the summary's TTFT p95 when none qualifies, else the smaller of it and the
 values' p95 + the rows' rounding; any doubt about the rows gives the summary's p95 (the
@@ -321,6 +322,32 @@ def test_a_named_connection_with_any_earlier_request_without_a_finite_end_is_idl
     only["done_ms"] = float("inf")
     out = judged(rows_with_conn3(only))
     assert out["qualified"] == 0 and out["kept"] == {"earlier connection 3 idle (no end)": 1}
+
+
+def test_a_named_connection_carrying_a_request_is_carrying_whatever_its_no_end_rows() -> None:
+    """Carrying is tested first (review of 2026-12-12, review-package-r3; the design's part
+    7, "a connection is carrying when one of its rows has sent_ms < s < done_ms"): with one
+    request sent before the send and done after it, connection 3 is carrying though another
+    of its earlier requests has no finite end (None, infinity or NaN), and the request
+    qualifies. The row with no end still never makes the connection carrying by itself
+    (`test_a_named_connection_with_any_earlier_request_without_a_finite_end_is_idle`)."""
+    for end in (None, float("inf"), float("nan")):
+        no_end = row(93, sent=500.0, ttft=20.0, conn=3, new=True, warmup=True)
+        no_end["done_ms"] = end
+        carrying = row(94, sent=9_000.0, ttft=20.0, conn=3, new=False, warmup=True,
+                       done=12_000.0)  # fmt: skip
+        out = judged(rows_with_conn3(no_end, carrying))
+        assert out["qualified"] == 1 and out["kept"] == {}, (end, out)
+        assert out["p95_ms"] == pytest.approx(400.0 - 2 * RTT + judge.BARE_ROW_ROUNDING_MS)
+        # Without the carrying request: idle (no end), kept whole.
+        alone = judged(rows_with_conn3(no_end))
+        assert alone["qualified"] == 0, (end, alone)
+        assert alone["kept"] == {"earlier connection 3 idle (no end)": 1}
+        # The carrying request done before the send: not carrying, and the row with no end
+        # makes the connection idle (no end), never expired.
+        ended = {**carrying, "done_ms": 9_500.0}
+        out = judged(rows_with_conn3(no_end, ended))
+        assert out["qualified"] == 0 and out["kept"] == {"earlier connection 3 idle (no end)": 1}
 
 
 @pytest.mark.parametrize(

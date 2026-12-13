@@ -32,10 +32,13 @@ one JSON object of what is not secret: counts, ids, times, sizes, booleans, metr
                               # SIGTERM to this container's `pod-bare <run id>` (its SSH
                               # session's stdin closes: the pod's program stops), then the
                               # given stop program on the pod (`c10-bare-stop <run id>`)
-    python - bare-window      # M4_DATA {pod_id, host, port, window, timeout_s}: the compile
-                              # guard's and the pod sampler's lines around a bare window
-                              # (pod clock): whether they cover it, and the compile and
-                              # stall signs in it (`loom_poolmgr.podlogs.compiles_after`)
+    python - bare-window      # M4_DATA {pod_id, host, port, window, signs_until,
+                              # timeout_s}: the compile guard's and the pod sampler's
+                              # lines around a bare window (pod clock): whether they cover
+                              # it, and the compile and stall signs in it and up to
+                              # signs_until (the window's end +
+                              # `m4_c10_judge.BARE_SIGN_LATENCY_S`; required)
+                              # (`loom_poolmgr.podlogs.compiles_after`)
 
 The pod scripts the driver sends print only what the items record (counts, sizes,
 versions, modes, epochs): their stdout comes back whole, their stderr as a short tail.

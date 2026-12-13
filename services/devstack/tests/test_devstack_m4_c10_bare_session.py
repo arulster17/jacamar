@@ -500,6 +500,43 @@ def test_a_cut_window_read_is_a_problem_never_read_as_whole(
     assert checks.BARE_WINDOW_STDOUT_MAX > checks.STDOUT_MAX
 
 
+def test_the_window_read_hands_signs_until_to_the_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D2's pod-side link (review of 2026-12-12, review-pod-and-plan-r3): `bare_window`
+    hands the data's `signs_until` (the driver sends the window's end +
+    `m4_c10_judge.BARE_SIGN_LATENCY_S`) to the summary, so a guard sign stamped 3 s after
+    the window's end counts; with `signs_until` at the window's end, the same lines give
+    none. No wall clock: the pod's lines come from a stand-in for `ssh`."""
+    lines = [
+        g_line("start", 900.0),
+        g_line("summary", 1004.0),
+        g_line("sign", W1 + 3.0, sign="file"),  # found by the walk 3 s after the end
+        *[s_line(1000.0 + i) for i in range(9)],
+        "G-files 1",
+        "S-files 1",
+    ]
+    stdout = "\n".join(lines) + "\n"
+
+    def fake_ssh(data: Any, script: str, *, timeout_s: float, max_stdout: int) -> dict[str, Any]:
+        return {"rc": 0, "stdout": stdout[:max_stdout], "stderr_tail": ""}
+
+    monkeypatch.setattr(checks, "ssh", fake_ssh)
+    until = W1 + judge.BARE_SIGN_LATENCY_S
+    out = checks.bare_window({"window": [W0, W1], "signs_until": until})
+    assert out["signs"]["until"] == until
+    assert out["signs"]["guard_signs"] == 1 and out["signs"]["total"] == 1
+    # Cover stays on the window.
+    assert out["window"] == [W0, W1] and out["sampler"]["last_t"] == W1
+    at_end = checks.bare_window({"window": [W0, W1], "signs_until": W1})
+    assert at_end["signs"]["until"] == W1
+    assert at_end["signs"]["guard_signs"] == 0 and at_end["signs"]["total"] == 0
+    # Without `signs_until` the read refuses (the driver always sends it): never a
+    # silent default to the window's end.
+    with pytest.raises(KeyError):
+        checks.bare_window({"window": [W0, W1]})
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="bash")
 def test_the_window_script_reads_from_bash_with_its_padding(tmp_path: Path) -> None:
     script = checks.bare_window_script(W0, W1)

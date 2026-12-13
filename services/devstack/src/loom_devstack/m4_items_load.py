@@ -2288,8 +2288,9 @@ def bare_check_window(
     client stops when the call ends (its stdin closes); the driver waits for the read
     before it starts anything else, so nothing runs after it either. No number. The signs
     are read whether or not B printed anything. Returns (start, end, "t0" or
-    "planned")."""
-    if isinstance(t0_unix, int | float) and not isinstance(t0_unix, bool):
+    "planned"). A t0_unix that is a number but not finite (NaN, infinity) is no start
+    time (review of 2026-12-12, review-gate-r3)."""
+    if judge._fin(t0_unix):
         t0 = float(t0_unix)
         return t0 + rp.warmup_s, t0 + rp.duration_s + rp.drain_timeout_s, "t0"
     return pod_start, max(pod_start + rp.planned_s, call_end_box + theta), "planned"
@@ -2405,7 +2406,7 @@ def bare_start_alignment(
             " up with the window of its vLLM TTFT mean"
         )
         return out
-    if not isinstance(t0_unix, int | float) or isinstance(t0_unix, bool):
+    if not judge._fin(t0_unix):  # none, or a number not finite (NaN, infinity): no start
         out["faults"].append("the bare client printed no t0_unix: its start cannot be checked")
         return out
     late = float(t0_unix) - pod_start
@@ -2563,7 +2564,8 @@ def bare_rep(
     doc["start"] = bare_start_alignment(clock, pod_start, start_at.timestamp(), t0_unix)
     doc["faults"] += doc["start"]["faults"]
     window = None
-    if isinstance(t0_unix, int | float):
+    # A number not finite is no start time (review of 2026-12-12, review-gate-r3).
+    if isinstance(t0_unix, int | float) and judge._fin(t0_unix):
         w0, w1 = float(t0_unix) + rp.warmup_s, float(t0_unix) + rp.duration_s
         window = (w0, w1)
         doc["window"] = [
