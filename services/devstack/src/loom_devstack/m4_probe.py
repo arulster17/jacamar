@@ -22,12 +22,15 @@ client on the pod), and says, in the owner's words: "Yes to one trial pod for th
 2.50 of M4 money." The trial checks only that the arm works. It is never a C10 run, never
 a pass or a FAIL, and its numbers never set or move an allowance, a validity number or any
 other value. In this mode the probe runs, on one paid 8B pod, within the probe's own money
-plan below (its cap, $2.50 at most, its time box, M4's own rule): C7's wake; every arm's
-C10 preflight once (the gateway's, the direct path's and B's, `m4_items_load.c10_preflight`
-with the bare arm; B's is recorded by cause, `faults`, and as in C10 a failed one does not
-stop the run); then `BARE_TRIAL_ORDER`, paired direct and bare repetitions of the one
-fixed repetition (`--rep`), each with a fresh `cache_salt` and B with the direct path's
-start lead and the pod sampler on; then the pod-log copy (unless skipped). It stores the
+plan below (its cap, $2.50 at most, its time box, M4's own rule): C7's wake; then D's
+check of the pod sampler's lines (`cgroup_check`, since the release after 8b8a19c; with no
+cgroup counter the run stops, `exit_reason` `no_cgroup_counter`: NOT RUN, and the stop
+counts toward the two-in-a-row limit); every arm's C10 preflight once (the gateway's,
+the direct path's and B's, `m4_items_load.c10_preflight` with the bare arm; B's is
+recorded by cause, `faults`, and as in C10 a failed one does not stop the run); then
+`BARE_TRIAL_ORDER`, paired direct and bare repetitions of the one fixed repetition
+(`--rep`), each with a fresh `cache_salt` and B with the direct path's start lead and the
+pod sampler on; then the pod-log copy (unless skipped). It stores the
 repetitions' per-request rows (`c10/c10-probe-<UTC>.json.gz`, B's as path `bare`) and
 prints readings only (each repetition's figures, B's faults, each pair's B-against-D
 record, `m4_items_load.bare_pair`). No gateway repetition, no sweep, no sampler
@@ -45,7 +48,9 @@ What it does, in order:
    and serving mode (m4-8b), the poolmgr container's prerequisites, the serving file, the
    gateway's metrics, the request set and the Lab files, the lease writer, no live pod
    row, no hold, no other org's key, RunPod listing no pod, and this release's rehearsal
-   (`m4_acceptance.check_rehearsal`, as `run` does). Then the money (below). Then the
+   (`m4_acceptance.check_rehearsal`, as `run` does), and the count of D stops in a row
+   (`m4_acceptance.cgroup_row_problems`; after two, the owner's word at the MANUAL step
+   `cgroup-reopen`). Then the money (below). Then the
    operator's MANUAL confirmation (`manual/probe-c0.json`, as C0's: the prompt says this
    is a diagnostic probe and names its cap). Then the serving balance, read and settled
    by the driver itself (`m4_c18.c0_balance`) against M4's baseline.
@@ -137,10 +142,18 @@ status (`ITEM_STATUSES`), no `verdict` field and no item record (`item` with `st
 `withhold_verdicts` replaces any such field before the report is written and lists it in
 `verdict_fields_withheld`. Every other text (identifiers, keys, the driver's stop reasons
 and state names, an error's own words) is written exactly as the driver has it. It never
-reads or writes `m4-8b.json` (or any other
-session or verdict report), and never writes `m4-start.json`. It reads `m4-start.json`
-(M4's start and balance baseline, for the money rules above) and `m4-rehearse.json` (the
-rehearsal check `run` makes), both read-only. It also writes the repetitions'
+writes `m4-8b.json` or any other session or verdict report, and never writes
+`m4-start.json`. It reads `m4-start.json` (M4's start and balance baseline, for the money
+rules above) and `m4-rehearse.json` (the rehearsal check `run` makes), both read-only.
+Since the release after 8b8a19c its preflight, in both modes, also reads every session
+report and probe report in the acceptance directory (`m4-8b*.json`, `m4-70b*.json` and
+`m4-probe-*.json`, moved-aside copies included) and `m4-cgroup-reopens.json`, read-only
+and only to count the D stops in a row (`m4_acceptance.cgroup_row`; §3 stop rules, "No
+cgroup counter after the wake (D)"): no item, verdict or number of theirs is used. Its
+only new write is the owner's word to reopen, appended to `m4-cgroup-reopens.json` when
+the operator gives it at the MANUAL step `cgroup-reopen`. A bare-trial run records its
+check right after the wake in this report (`cgroup_check`), and a D stop's report is read
+by later C0s and preflights for that count. It also writes the repetitions'
 per-request client rows as `c10/c10-probe-<UTC>.json.gz` (`m4_items_load.write_records`,
 no prompt, key or token).
 """
@@ -172,6 +185,7 @@ from loom_devstack import m4_items_pod as pod
 from loom_devstack.acceptance import AcceptanceError, ItemResult, say
 from loom_devstack.m4_requests import RequestSetError, load_set
 from loom_devstack.m4_session import (
+    CGROUP_STOP,
     FALLBACK_SETTLE_S,
     M4_CAP_USD,
     PRICE_CEILING_USD_PER_H,
@@ -194,13 +208,18 @@ from loom_devstack.m4_session import (
 
 PROBE_PHASE = "probe"
 PROBE_SET = "8b"  # the 8B's serving file, request set and checks
-DRIVER = "loom-m4-acceptance probe"  # never "loom-m4-acceptance": no session report reader
+# never "loom-m4-acceptance": no session report reader takes it for a session; cgroup_row
+# counts its D stops by this name (D.8)
+DRIVER = "loom-m4-acceptance probe"
 REPORT_FORMAT = "loom-m4-probe/1"
 REPORT_NAME = drv.PROBE_REPORT  # m4-probe-<UTC>.json (deploy.M4Args.report)
 DIAGNOSTIC_ONLY = (
     "Diagnostic only. This is loom-m4-acceptance probe: one 8B pod measured for the owner's"
     " questions after the C10 result of 2026-12-10. Its numbers are never a verdict on any"
     " M4 item, never an item's evidence, and change no report, record, limit or rule."
+    " A bare-trial pod's check right after the wake (D, the owner's rule of 2026-12-13) is"
+    " recorded here: its stop counts toward the two-in-a-row limit, and the preflight may"
+    " record the owner's word to reopen it in m4-cgroup-reopens.json."
 )
 # The owner's answer of 2026-12-10 (about 23:34Z): "cap $2.50, inside M4's $48". The
 # probe's default and highest cap; a higher one needs a new answer from the owner.
@@ -669,6 +688,10 @@ def probe_preflight(ctx: SessionCtx, plan: ProbePlan, report: dict[str, Any]) ->
     )
     money, money_problems = money_check(plan, rows, ctx.start, now, ctx.timing.lease_ttl_s)
     report["money"] = money
+    # D's two-in-a-row limit, in both modes (§3 stop rules, "No cgroup counter after the
+    # wake (D)"): the owner's word is asked for only when nothing else, the money included,
+    # refuses this start.
+    problems += drv.cgroup_row_problems(ctx, record, ask=not problems and not money_problems)
     problems += money_problems
     if problems:
         record["problems"] = problems
@@ -1681,6 +1704,8 @@ class ProbeTable:
     setup: Callable[[SessionCtx], None] = drv.box_setup
     finish: Callable[[SessionCtx], None] = drv.box_finish
     steps: dict[str, StepFn] = field(default_factory=lambda: {**STEPS, **TRIAL_STEPS})
+    # D's read right after a bare trial's wake (`m4_acceptance.after_wake_cgroup_check`).
+    cgroup_check: Callable[[SessionCtx], dict[str, Any]] = pod.cgroup_check
 
 
 def new_report(ctx: SessionCtx, plan: ProbePlan) -> dict[str, Any]:
@@ -1825,6 +1850,11 @@ def run_probe(
     """The preflight, then the steps with both budget rules before each, then (every exit
     path) the stop and the wait for no live pod, as `m4_acceptance.run_session` does it.
     Returns the reason it ended: "end", or a stop's reason."""
+
+    def save_now() -> None:
+        _sync(ctx, report)
+        save()
+
     reason = "end"
     since = ctx.clock.now()
     report["started_at"] = since.isoformat()
@@ -1857,6 +1887,9 @@ def run_probe(
             require_probe_budget(ctx, plan, step, since, report["probe_budget"])
             ctx.woke = True
             run_step(ctx, plan, step, table.steps[step.name], report)
+            if step.name == "wake" and plan.bare_trial:
+                # D (§3 stop rules): the trial pod's sampler, before the trickle starts.
+                drv.after_wake_cgroup_check(ctx, "trial", table.cgroup_check, report, save_now)
             if step.name == "wake" and ctx.trickle is not None and not ctx.trickle.stopped:
                 ctx.trickle.start()
             _sync(ctx, report)
@@ -1936,7 +1969,10 @@ def report_path(args: argparse.Namespace, now: dt.datetime) -> Path:
 def cmd_probe(args: argparse.Namespace, table: ProbeTable | None = None) -> int:
     """Exit 0: the probe ran every step it was asked to (a step's error is in its record);
     1: it stopped (refused before the wake, a stop rule, a signal, a driver error); 3: its
-    money does not fit (before the preflight). Never a verdict."""
+    money does not fit (before the preflight). Never a verdict. A bare trial stopped right
+    after the wake with no cgroup counter (D) exits 1 with `exit_reason`
+    `no_cgroup_counter` naming it: NOT RUN, counted toward the two-in-a-row limit, and not
+    "the second trial pod" (reading 4)."""
     try:
         with drv.session_lock(Path(args.acceptance_dir)):
             return _probe(args, table)
@@ -1969,4 +2005,11 @@ def _probe(args: argparse.Namespace, table: ProbeTable | None) -> int:
     finally:
         restore()
     say(f"probe ended: {reason} (report {path})")
+    if reason == CGROUP_STOP:
+        why = drv.d_stop_on_disk_problem(path, Path(args.acceptance_dir), probe=True)
+        if why is not None:
+            say(
+                f"the D stop is not on disk where the two-in-a-row count reads it ({why}):"
+                " stop and ask the owner before another paid start"
+            )
     return 0 if reason == "end" else 1
