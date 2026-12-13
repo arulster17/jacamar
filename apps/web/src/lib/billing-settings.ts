@@ -1,6 +1,8 @@
-// The sign-up credit an admin's approval grants (docs/phase1-contracts.md §2, the
-// LOOM_SIGNUP_PROMO_MICROS row: default 5000000, i.e. $5). Read here so the approval
-// action and the home page can never disagree about the amount.
+// The sign-up credit an admin's approval grants, as the home page shows it
+// (docs/phase1-contracts.md §2, the LOOM_SIGNUP_PROMO_MICROS row: default 5000000, i.e.
+// $5). The approval action reads the same setting with its own promoMicros()
+// (src/app/admin/actions.ts); billing-settings.test.ts checks that both read the same
+// variable with the same rule and default, so the page and the approval cannot disagree.
 
 import { formatUsd } from "@/lib/money";
 

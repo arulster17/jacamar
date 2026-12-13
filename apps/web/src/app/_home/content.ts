@@ -93,7 +93,7 @@ export interface CodeToken {
 
 export interface CodeLine {
   tokens: CodeToken[];
-  /** One of the two lines a user changes (base URL, key). */
+  /** One of the three lines a user changes from OpenAI code (base URL, key, model). */
   highlight?: boolean;
 }
 
@@ -117,7 +117,7 @@ export function CODE_LINES(apiBase: string): CodeLine[] {
     { tokens: [t(")")] },
     { tokens: [] },
     { tokens: [t("stream = client.chat.completions.create(")] },
-    { tokens: [t("    model="), t(pyString(SAMPLE_MODEL_ID), "str"), t(",")] },
+    { tokens: [t("    model="), t(pyString(SAMPLE_MODEL_ID), "str"), t(",")], highlight: true },
     {
       tokens: [
         t("    messages=[{"),
@@ -182,7 +182,8 @@ export const LIMITS: readonly Limit[] = [
 
 // docs/benchmark-lab.md:891-918 (run 7a8237d0, chat-sharegpt, 1x L40S): fp8-kv8 5.239
 // req/s against bf16 2.213 (2.37x), blended $0.0467 against $0.1032 (45%); its gate was
-// inconclusive on GSM8K.
+// inconclusive on GSM8K. Chat only: on fixed-1k-1k the same run measured 2.25x and 46%,
+// so the page names the chat workload.
 export const METHOD_FIGURES = { loadRatio: "2.4x", costShare: "45%" } as const;
 
 export type GateResult = "pass" | "reference" | "inconclusive";

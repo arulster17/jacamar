@@ -36,7 +36,7 @@ function CodeCard({ apiBase }: { apiBase: string }) {
         >
           <span className="truncate text-home-muted">Python · OpenAI SDK</span>
           <span className="flex h-full shrink-0 items-center">
-            <span className="hidden text-home-gold min-[400px]:inline">Change two lines</span>
+            <span className="hidden text-home-gold min-[400px]:inline">Change three lines</span>
             <span aria-hidden="true" className="ml-4 hidden h-5 w-px bg-home-line min-[400px]:block" />
             <CopyButton text={codeText(apiBase)} />
           </span>
@@ -88,11 +88,12 @@ export function Hero({ apiBase, promo }: { apiBase: string; promo: string }) {
         </div>
         <h1
           id="hero-heading"
-          className="mt-8 font-display text-[clamp(22px,7.6vw,64px)] leading-[1.02] font-bold tracking-[-0.025em]"
+          className="mt-8 font-display text-[clamp(36px,10vw,64px)] leading-[1.02] font-bold tracking-[-0.025em] sm:text-[clamp(22px,7.6vw,64px)]"
         >
           <span className="block">Open-weight models.</span>
-          {/* One line at every width: 7.6vw keeps it inside the content box down to 320 px. */}
-          <span className="block whitespace-nowrap">OpenAI-compatible API.</span>
+          {/* Phones: this line may wrap, so the h1 stays well above the section h2s. From sm
+              it stays on one line: 7.6vw keeps it inside the content box. */}
+          <span className="block sm:whitespace-nowrap">OpenAI-compatible API.</span>
           <span className="block">
             Prices set by <span className="text-home-emerald">measurement.</span>
           </span>
@@ -100,7 +101,7 @@ export function Hero({ apiBase, promo }: { apiBase: string; promo: string }) {
         <div className="mt-10 grid grid-cols-1 items-start gap-10 lg:mt-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14">
           <div className="flex flex-col gap-8">
             <p className="max-w-[46ch] text-[17px] leading-[1.6] text-pretty text-home-muted sm:text-[19px]">
-              Works with the OpenAI SDKs: change the base URL and the key. Every price starts from what the model
+              Works with the OpenAI SDKs: change the base URL, the key and the model name. Every price starts from what the model
               measured to cost at our latency target, on rented GPUs.
             </p>
             <div className="flex flex-wrap gap-3">

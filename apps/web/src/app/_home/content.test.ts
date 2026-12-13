@@ -71,11 +71,11 @@ describe("code sample", () => {
     for (const line of code.split("\n")) expect(line.length, line).toBeLessThanOrEqual(60);
   });
 
-  it("highlights exactly the base URL and key lines", () => {
+  it("highlights exactly the base URL, key and model lines", () => {
     const marked = CODE_LINES(base)
       .filter((l) => l.highlight)
       .map((l) => l.tokens.map((x) => x.text).join("").trim());
-    expect(marked).toEqual([`base_url="${base}",`, 'api_key=os.environ["LOOM_API_KEY"],']);
+    expect(marked).toEqual([`base_url="${base}",`, 'api_key=os.environ["LOOM_API_KEY"],', 'model="qwen3-8b",']);
   });
 
   it("calls the model tagged Preview", () => {

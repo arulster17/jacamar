@@ -58,8 +58,8 @@ export function Method() {
           <li className="flex flex-col gap-3 border-t border-home-line pt-5">
             <h3 className="font-display text-[22px] leading-[1.25] font-semibold">Quality is a gate</h3>
             <p className="text-[15px] text-pretty text-home-muted">
-              A faster config is selected only if it passes the quality gate against BF16. On Qwen3 8B, FP8 weights with an FP8
-              KV cache held <span className={figure}>{METHOD_FIGURES.loadRatio}</span> BF16&apos;s load for{" "}
+              A faster config is selected only if it passes the quality gate against BF16. On Qwen3 8B chat, FP8
+              weights with an FP8 KV cache held <span className={figure}>{METHOD_FIGURES.loadRatio}</span> BF16&apos;s load for{" "}
               <span className={figure}>{METHOD_FIGURES.costShare}</span> of its blended cost. Its gate was inconclusive,
               so it was not selected.
             </p>
@@ -132,6 +132,17 @@ function Verdict({ selected }: { selected: boolean }) {
   );
 }
 
+/** A config's detail with each "·"-separated part kept whole ("1k in / 1k out" never splits). */
+function DetailParts({ detail }: { detail: string }) {
+  const parts = detail.split(" · ");
+  return parts.map((part, i) => (
+    <span key={part}>
+      <span className="whitespace-nowrap">{part}</span>
+      {i < parts.length - 1 ? " · " : null}
+    </span>
+  ));
+}
+
 export function Results() {
   return (
     <section
@@ -152,60 +163,69 @@ export function Results() {
             <ArrowLong />
           </a>
         </div>
-        <div
-          role="region"
-          aria-labelledby="results-caption"
-          tabIndex={0}
-          className="overflow-x-auto rounded-[3px] border border-home-line bg-home-ground focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-home-gold"
-        >
-          <table className="w-full min-w-[760px] border-collapse text-[15px] md:min-w-[1000px] lg:min-w-0">
-            <caption id="results-caption" className="sr-only">
-              Lab results for three configs
-            </caption>
-            <thead>
-              <tr className="border-b border-home-line">
-                <th scope="col" className={`${tableHead} sticky left-0 z-[1] w-[31%] bg-home-ground px-5 text-left`}>
-                  Config
-                </th>
-                <th scope="col" className={`${tableHead} w-[18%] px-5 text-right`}>
-                  Load at target (req/s)
-                </th>
-                <th scope="col" className={`${tableHead} w-[17%] px-5 text-right`}>
-                  Our cost per 1M tokens, blended
-                </th>
-                <th scope="col" className={`${tableHead} w-[21%] px-5 text-left`}>
-                  Quality gate
-                </th>
-                <th scope="col" className={`${tableHead} w-[13%] px-5 text-left`}>
-                  Lab verdict
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {RESULT_ROWS.map((r) => {
-                const bg = r.selected ? "bg-home-raised" : "bg-home-ground";
-                return (
-                  <tr key={r.detail} className={`border-b border-home-line last:border-b-0 ${bg}`}>
-                    <th scope="row" className={`sticky left-0 z-[1] px-5 py-4 text-left align-middle font-normal ${bg}`}>
-                      <span className="block font-semibold">{r.name}</span>
-                      <span className={`${mono} block text-[13px] text-home-muted`}>{r.detail}</span>
-                    </th>
-                    <td className="px-5 py-4 text-right align-middle">
-                      <span className={`${mono} block text-[15px] whitespace-nowrap`}>{r.load}</span>
-                      <span className={`${mono} block text-[12px] whitespace-nowrap text-home-muted`}>fails at {r.failsAt}</span>
-                    </td>
-                    <td className={`${mono} px-5 py-4 text-right align-middle text-[15px]`}>{r.cost}</td>
-                    <td className="px-5 py-4 align-middle">
-                      <Gate row={r} />
-                    </td>
-                    <td className="px-5 py-4 align-middle">
-                      <Verdict selected={r.selected} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="relative">
+          <div
+            role="region"
+            aria-labelledby="results-caption"
+            tabIndex={0}
+            className="overflow-x-auto rounded-[3px] border border-home-line bg-home-ground focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-home-gold"
+          >
+            <table className="w-full min-w-[760px] border-collapse text-[15px] lg:min-w-0">
+              <caption id="results-caption" className="sr-only">
+                Lab results for three configs
+              </caption>
+              <thead>
+                <tr className="border-b border-home-line">
+                  <th scope="col" className={`${tableHead} sticky left-0 z-[1] w-[31%] bg-home-ground px-5 text-left`}>
+                    Config
+                  </th>
+                  <th scope="col" className={`${tableHead} w-[18%] px-5 text-right`}>
+                    Load at target (req/s)
+                  </th>
+                  <th scope="col" className={`${tableHead} w-[17%] px-5 text-right`}>
+                    Our cost per 1M tokens, blended
+                  </th>
+                  <th scope="col" className={`${tableHead} w-[21%] px-5 text-left`}>
+                    Quality gate
+                  </th>
+                  <th scope="col" className={`${tableHead} w-[13%] px-5 text-left`}>
+                    Lab verdict
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {RESULT_ROWS.map((r) => {
+                  const bg = r.selected ? "bg-home-raised" : "bg-home-ground";
+                  return (
+                    <tr key={r.detail} className={`border-b border-home-line last:border-b-0 ${bg}`}>
+                      <th scope="row" className={`sticky left-0 z-[1] px-5 py-4 text-left align-middle font-normal ${bg}`}>
+                        <span className="block font-semibold">{r.name}</span>
+                        <span className={`${mono} block text-[13px] text-home-muted`}>
+                          <DetailParts detail={r.detail} />
+                        </span>
+                      </th>
+                      <td className="px-5 py-4 text-right align-middle">
+                        <span className={`${mono} block text-[15px] whitespace-nowrap`}>{r.load}</span>
+                        <span className={`${mono} block text-[12px] whitespace-nowrap text-home-muted`}>fails at {r.failsAt}</span>
+                      </td>
+                      <td className={`${mono} px-5 py-4 text-right align-middle text-[15px]`}>{r.cost}</td>
+                      <td className="px-5 py-4 align-middle">
+                        <Gate row={r} />
+                      </td>
+                      <td className="px-5 py-4 align-middle">
+                        <Verdict selected={r.selected} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {/* Below lg the table scrolls sideways: a fade on the right edge shows there is more. */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-px right-px w-8 rounded-r-[3px] bg-linear-to-l from-home-ground to-transparent lg:hidden"
+          />
         </div>
         <div className="flex flex-col gap-3">
           <p className="text-[14px] text-pretty text-home-muted">
@@ -294,7 +314,7 @@ export function Closing({ promo }: { promo: string }) {
             id="access-heading"
             className="font-display text-[clamp(28px,5vw,40px)] leading-[1.05] font-bold tracking-[-0.02em] text-balance"
           >
-            Change two lines. Keep your OpenAI SDK.
+            Keep your OpenAI SDK. Change the URL, the key and the model.
           </h2>
           <ol className="mt-3 flex flex-col gap-2.5 text-[15px] text-home-muted">
             <li className="flex gap-0">

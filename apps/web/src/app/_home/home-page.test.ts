@@ -77,6 +77,21 @@ describe("home page with a brand", () => {
     expect(text(part(html, "h1"))).toBe("Open-weight models. OpenAI-compatible API. Prices set by measurement.");
   });
 
+  it("keeps the h1 at least 1.25x every h2 on a 390 px phone", () => {
+    // A heading's unprefixed (phone) size: text-[clamp(MINpx,Nvw,MAXpx)], read at 390 px.
+    const sizeAt390 = (cls: string): number => {
+      const m = cls.match(/(?:^|\s)text-\[clamp\(([\d.]+)px,([\d.]+)vw,([\d.]+)px\)\]/);
+      expect(m, cls).not.toBeNull();
+      const [min, vw, max] = [Number(m![1]), Number(m![2]), Number(m![3])];
+      return Math.min(max, Math.max(min, (vw * 390) / 100));
+    };
+    const classes = (tag: string) => [...html.matchAll(new RegExp(`<${tag}[^>]*class="([^"]*)"`, "g"))].map((m) => m[1]);
+    const h1 = sizeAt390(classes("h1")[0]);
+    const h2s = classes("h2");
+    expect(h2s.length).toBeGreaterThanOrEqual(5);
+    for (const c of h2s) expect(h1, c).toBeGreaterThanOrEqual(1.25 * sizeAt390(c));
+  });
+
   it("has headings in order: h2 sections, h3 only under an h2", () => {
     const levels = [...html.matchAll(/<h([1-6])[\s>]/g)].map((m) => Number(m[1]));
     expect(levels[0]).toBe(1);
@@ -187,6 +202,7 @@ describe("what the page never says", () => {
       "4.454",
       "Each response carries its cost",
       "Ships",
+      "two lines", // OpenAI code also changes its model name: three lines
     ]) {
       expect(all, s).not.toContain(s);
     }
