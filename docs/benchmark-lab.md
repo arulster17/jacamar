@@ -477,7 +477,8 @@ runs recorded before the flag existed stay out too.
 ## Headline results
 
 The main configs measured so far, in one table (moved here from the repository's
-README). Each row links its report or its run notes below.
+README). The first row of each run links its report, its run notes or its write-up; the
+paragraph under the table says where each finding is told in full.
 
 SLO for every row: TTFT p95 ≤ 1 s and TPOT p95 ≤ 50 ms, judged on the upper bound of the
 95% CI over 3 repetitions per load. Goodput is searched on a grid, so it is a bracket: at
