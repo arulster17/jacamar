@@ -26,9 +26,11 @@ import pytest
 from devstack_m4_c10_bare_stub import MODEL, Engine, request
 
 from loom_devstack import m4_c10_bare as bare_client
+from loom_devstack import m4_c10_judge as judge
 from loom_devstack import m4_items_load as load
 from loom_devstack import m4_pod_checks as checks
 from loom_poolmgr import podlogs
+from loom_poolmgr.scripts import pod_compile_guard as cg
 
 RID = "c10-0123456789abcdef"
 END = f"{checks.BARE_END} {RID}"
@@ -243,7 +245,9 @@ def test_the_window_summary_reads_coverage_and_signs() -> None:
         "S-files 2",
     ]
     lines[lines.index(s_line(1005.0, gen=1004 * 10))] = s_line(1005.0, gen=1004 * 10, util=0.0)
-    out = checks.bare_window_summary("\n".join(lines), W0, W1, podlogs.compiles_after)
+    out = checks.bare_window_summary(
+        "\n".join(lines), W0, W1, podlogs.compiles_after, signs_until=W1
+    )
     assert out["clock"] == "pod" and out["problems"] == []
     s = out["sampler"]
     assert s["files"] == 2 and s["s_lines"] == 9 and s["first_t"] == 1000.0
@@ -259,6 +263,54 @@ def test_the_window_summary_reads_coverage_and_signs() -> None:
     assert signs["stall_seconds"] == [1005.0] and signs["total"] == 2
 
 
+def test_signs_count_up_to_the_guards_detection_latency_past_the_window() -> None:
+    """D2 (the operator's decision of 2026-12-12): the guard stamps a `sign` line when it
+    writes it, after its file walk (every `WALK_EVERY_S`) or its look (every
+    `LOOK_EVERY_S`) found the compile, so a compile in the window's last seconds is
+    stamped after its end. Signs count up to `signs_until` (the driver passes the window's
+    end + `m4_c10_judge.BARE_SIGN_LATENCY_S`); cover and throttling stay on the window."""
+    until = W1 + judge.BARE_SIGN_LATENCY_S
+    new_file = {"kind": "s", "t": W1 + 3.0, "new_files": {"n": 1, "newest": [
+        [W1 - 2.0, 10, "/root/.cache/k.cubin"]]}}  # fmt: skip
+    late = {"kind": "s", "t": W1 + 7.0, "new_files": {"n": 1, "newest": [
+        [W1 + 6.5, 10, "/root/.cache/late.cubin"]]}}  # fmt: skip
+    lines = [
+        g_line("start", 900.0),
+        g_line("summary", 1004.0),
+        g_line("sign", W1 + 3.0, sign="file"),  # found by the walk 3 s after the end: counts
+        g_line("sign", until, sign="compiler"),  # exactly at the latency's end: counts
+        g_line("sign", until + 0.5, sign="file"),  # past it: not B's
+        *[s_line(1000.0 + i) for i in range(9)],
+        "S " + json.dumps(new_file, separators=(",", ":")),  # written in the window, listed after
+        "S " + json.dumps(late, separators=(",", ":")),  # written past the latency: not B's
+        "G-files 1",
+        "S-files 1",
+    ]
+    out = checks.bare_window_summary("\n".join(lines), W0, W1, podlogs.compiles_after,
+                                     signs_until=until)  # fmt: skip
+    signs = out["signs"]
+    assert signs["guard_signs"] == 2 and signs["files"] == 1 and signs["total"] == 3, signs
+    assert signs["until"] == until
+    # Cover and throttling stay on [W0, W1].
+    assert out["window"] == [W0, W1]
+    assert out["sampler"]["s_lines"] == 9 and out["sampler"]["last_t"] == W1
+    # With the window's end only (the read before D2), the guard's late-stamped signs were
+    # missed (the file counts by its mtime either way, if the read came after its listing).
+    before = checks.bare_window_summary("\n".join(lines), W0, W1, podlogs.compiles_after,
+                                        signs_until=W1)  # fmt: skip
+    assert before["signs"]["guard_signs"] == 0 and before["signs"]["total"] == 1
+    # The read's lines reach past the latency (the window script reads 120 s past the end).
+    assert checks.BARE_WINDOW_AFTER_S > judge.BARE_SIGN_LATENCY_S
+
+
+def test_the_sign_latency_is_the_guards_walk_plus_its_look() -> None:
+    """`BARE_SIGN_LATENCY_S` is derived from the guard's own periods, copied (the judge
+    cannot import the pod's script): 5 s + 1 s = 6.0 s, pinned here to the guard's."""
+    assert judge.BARE_GUARD_WALK_EVERY_S == cg.WALK_EVERY_S == 5.0
+    assert judge.BARE_GUARD_LOOK_EVERY_S == cg.LOOK_EVERY_S == 1.0
+    assert judge.BARE_SIGN_LATENCY_S == cg.WALK_EVERY_S + cg.LOOK_EVERY_S == 6.0
+
+
 def throttle_line(t: float, nr: int | None, *, cg: bool = True) -> str:
     doc: dict[str, Any] = {"kind": "s", "t": t}
     if cg:
@@ -272,9 +324,9 @@ def test_the_engine_cgroups_throttling_brackets_the_window() -> None:
     so a throttle anywhere inside the window counts; not read: None, never 0."""
     lines = [throttle_line(997.5, 4), throttle_line(999.5, 5), throttle_line(1003.0, 6),
              throttle_line(1008.5, 6), throttle_line(1009.5, 9), "S-files 1"]  # fmt: skip
-    eng = checks.bare_window_summary("\n".join(lines), W0, W1, podlogs.compiles_after)[
-        "engine_cgroup"
-    ]
+    eng = checks.bare_window_summary(
+        "\n".join(lines), W0, W1, podlogs.compiles_after, signs_until=W1
+    )["engine_cgroup"]
     assert (eng["start_t"], eng["end_t"]) == (999.5, 1008.5)
     assert (eng["nr_throttled_start"], eng["nr_throttled_end"], eng["nr_throttled_rise"]) == (
         5, 6, 1,
@@ -296,15 +348,17 @@ def test_the_engine_cgroups_throttling_brackets_the_window() -> None:
 
 
 def test_a_window_without_records_says_so() -> None:
-    out = checks.bare_window_summary("G-files 0\nS-files 0\n", W0, W1, podlogs.compiles_after)
+    out = checks.bare_window_summary(
+        "G-files 0\nS-files 0\n", W0, W1, podlogs.compiles_after, signs_until=W1
+    )
     assert out["sampler"]["s_lines"] == 0 and out["sampler"]["max_gap_s"] == W1 - W0
     assert out["guard"]["max_gap_s"] == W1 - W0  # no summary in it: the whole window
     assert out["guard"]["started_before"] is None
     assert out["problems"] == ["no compile guard file on the pod", "no pod sampler file on the pod"]
     stopped = "\n".join([g_line("start", 900.0), g_line("stop", 1002.0), "G-files 1", "S-files 1"])
-    assert checks.bare_window_summary(stopped, W0, W1, podlogs.compiles_after)["guard"][
-        "stopped_in_window"
-    ]
+    assert checks.bare_window_summary(stopped, W0, W1, podlogs.compiles_after, signs_until=W1)[
+        "guard"
+    ]["stopped_in_window"]
 
 
 @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="the pod's script needs O_NOFOLLOW")
@@ -407,9 +461,14 @@ def test_the_pods_window_script_keeps_only_the_fields_the_summary_reads(tmp_path
         "S " + json.dumps(big, separators=(",", ":")),
         "S-files 1",
     ]
-    whole_sum = checks.bare_window_summary("\n".join(whole_lines), W0, W1, podlogs.compiles_after)
+    whole_sum = checks.bare_window_summary(
+        "\n".join(whole_lines), W0, W1, podlogs.compiles_after, signs_until=W1
+    )
     assert whole_sum["signs"]["total"] == 3  # the guard's sign, ptxas, the new file
-    assert checks.bare_window_summary("\n".join(lines), W0, W1, podlogs.compiles_after) == whole_sum
+    assert (
+        checks.bare_window_summary("\n".join(lines), W0, W1, podlogs.compiles_after, signs_until=W1)
+        == whole_sum
+    )
 
 
 def test_a_cut_window_read_is_a_problem_never_read_as_whole(
@@ -426,7 +485,7 @@ def test_a_cut_window_read_is_a_problem_never_read_as_whole(
         return {"rc": 0, "stdout": whole[:max_stdout], "stderr_tail": ""}
 
     monkeypatch.setattr(checks, "ssh", fake_ssh)
-    data = {"window": [W0, W1]}
+    data = {"window": [W0, W1], "signs_until": W1}
     ok = checks.bare_window(data, max_stdout=len(whole))
     assert ok["cut"] is False and not any("cut" in p for p in ok["problems"])
     assert ok["sampler"]["s_lines"] == 9

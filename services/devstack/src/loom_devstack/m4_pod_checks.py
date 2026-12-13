@@ -948,15 +948,22 @@ def engine_throttling(s_docs: Sequence[dict[str, Any]], w0: float, w1: float) ->
 
 
 def bare_window_summary(
-    stdout: str, w0: float, w1: float, compiles_after: Callable[..., Any]
+    stdout: str,
+    w0: float,
+    w1: float,
+    compiles_after: Callable[..., Any],
+    *,
+    signs_until: float,
 ) -> dict[str, Any]:
     """`BARE_WINDOW_PY`'s lines read: the sampler's `s` lines in [w0, w1] (count, first,
     last, the largest gap with the window's edges) and its first line after w1; the guard
     started before w0 and not stopped up to w1, its `summary` lines in the window (count,
     the largest gap between them with the window's edges) and its first one after w1; the
-    signs in (w0, w1] (`compiles_after`): the guard's `sign`
-    lines, the sampler's stall seconds and compiler processes, the files written; and the
-    engine cgroup's `nr_throttled` over the window (`engine_throttling`)."""
+    signs stamped in (w0, signs_until] (`compiles_after`): the guard's `sign` lines, the
+    sampler's stall seconds and compiler processes, the files written. The driver passes
+    w1 + `m4_c10_judge.BARE_SIGN_LATENCY_S` (the guard's walk and look: a compile in the
+    window's last seconds is stamped after w1); cover and throttling stay on [w0, w1]; and
+    the engine cgroup's `nr_throttled` over the window (`engine_throttling`)."""
     guard: list[str] = []
     stats: list[str] = []
     files = {"G": 0, "S": 0}
@@ -985,7 +992,7 @@ def bare_window_summary(
     summaries = [t for d in g_docs if d.get("kind") == "summary" and (t := _t(d)) is not None]
     s_edges = [w0, *sorted(t for t in summaries if w0 <= t <= w1), w1]
     g_gaps = [b - a for a, b in itertools.pairwise(s_edges)]
-    c = compiles_after(w0, g_docs, s_docs, "", until=w1)
+    c = compiles_after(w0, g_docs, s_docs, "", until=max(w1, signs_until))
     if not files["G"]:
         problems.append("no compile guard file on the pod")
     if not files["S"]:
@@ -1010,6 +1017,7 @@ def bare_window_summary(
             "next_summary_after_end_t": min((t for t in summaries if t > w1), default=None),
         },
         "signs": {
+            "until": max(w1, signs_until),
             "total": c.signs,
             "guard_signs": len(c.guard_signs),
             "guard_sign_kinds": sorted({str(g.get("sign")) for g in c.guard_signs}),
@@ -1050,6 +1058,7 @@ def bare_window(
     character more than it keeps: a longer stdout was cut, and the summary of the part
     kept carries `cut` True and a problem (the coverage check then fails, class (2))."""
     w0, w1 = (float(x) for x in data["window"])
+    signs_until = float(data["signs_until"])  # the window's end + the guard's sign latency
     podlogs = importlib.import_module("loom_poolmgr.podlogs")
     script = bare_window_script(w0, w1, sorted(podlogs.COMPILER_COMMS))
     timeout_s = float(data.get("timeout_s") or 120)
@@ -1060,7 +1069,11 @@ def bare_window(
         return out
     stdout = str(r["stdout"])
     cut = len(stdout) > max_stdout
-    out.update(bare_window_summary(stdout[:max_stdout], w0, w1, podlogs.compiles_after))
+    out.update(
+        bare_window_summary(
+            stdout[:max_stdout], w0, w1, podlogs.compiles_after, signs_until=signs_until
+        )
+    )
     out["lines"] = window_lines(stdout[:max_stdout])
     out["cut"] = cut
     if cut:

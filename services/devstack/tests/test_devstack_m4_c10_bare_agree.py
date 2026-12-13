@@ -17,19 +17,19 @@ runs (the open loop, the transport or the connection, the HTTP and chunked decod
 SSE lines, the summary); only the socket is replaced.
 
 What the virtual clock cannot see is a gap in the two clients' real I/O cost (a slower
-connect, read or parse in one of them). So the first page's form runs beside it
-(`test_on_real_sockets_the_two_clients_ttft_p95_agree`): both clients against one stub
-engine on 127.0.0.1 with known first-token delays, on the wall clock, in
-`m4_c10_judge.BARE_CLIENT_AGREE_ROUNDS` rounds, the median of the per-round TTFT p95 gaps
-within `BARE_CLIENT_AGREE_MS` (why a median of rounds: the judge's comment). The other
-real-socket runs (`test_devstack_m4_c10_bare.py`, `test_devstack_m4_c10_bare_proc.py`)
+connect, read or parse in one of them). A real-socket form of this bound (both clients
+against the stub engine on loopback, the median of 15 rounds' TTFT p95 gaps within
+0.5 ms) was tried in d136d2c and removed (the operator's decision D3, 2026-12-12): under
+CI's flake load it failed 5 of 20 runs (CI run 49045144205; medians -0.545 to -1.251 ms,
+B's TTFT p95 lower than the bench client's, MEASURED), and a 0.5 ms wall-clock bound
+cannot be held there (no timing-flaky test; a bound is never widened to make a test
+pass). That difference is not gated (`m4_c10_judge.BARE_CLIENT_AGREE_MS`'s comment).
+The real-socket runs (`test_devstack_m4_c10_bare.py`, `test_devstack_m4_c10_bare_proc.py`)
 check behaviour, not that bound.
 """
 
 from __future__ import annotations
 
-import statistics
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -40,7 +40,6 @@ from devstack_m4_c10_bare_stub import (
     RUN_ID,
     BareFake,
     DirectFake,
-    Engine,
     Plan,
     VClock,
     index_of,
@@ -180,54 +179,3 @@ def test_the_bare_body_is_the_sets_body_with_usage_once_and_the_salt(
             k: v for k, v in bb.items() if k != "stream_options"
         }
     assert all(h.startswith("POST /v1/chat/completions HTTP/1.1") for h in bfake.heads)
-
-
-def real_plan(body: dict[str, Any], i: int) -> Plan:
-    """Known first-token delays 10-29 ms, 1 ms apart, so each repetition's TTFT p95 is set
-    by the two slowest requests; 3 tokens, as each request asks."""
-    return Plan(first_s=0.010 + 0.001 * i, gaps=[0.002] * 2, head_s=0.001, prompt_tokens=100 + i)
-
-
-@pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="asyncio fires a timer up to the monotonic clock's resolution early, 15.6 ms on"
-    " Windows, so the stub engine's delays are not known there (Linux: 1 ns; CI runs it)",
-)
-def test_on_real_sockets_the_two_clients_ttft_p95_agree(tmp_path: Path) -> None:
-    """The first page's form: the bench's client as the direct path runs it (plain HTTP to
-    the stub, its pool and transport as built) and `m4_c10_bare` (a loopback connection per
-    request, its send stamped before the connect), each against the same stub engine with
-    known first-token delays, on real sockets and the wall clock. In each of
-    `BARE_CLIENT_AGREE_ROUNDS` rounds both run the same 20 requests one after the other
-    (the order alternating); the median over the rounds of (B's TTFT p95 - the bench
-    client's) must be within `BARE_CLIENT_AGREE_MS` either way. Neither client may report
-    a first token before the engine sent it."""
-    n = 20
-    reqs = [request(i, max_tokens=3) for i in range(n)]
-    scripted_p95 = percentile([1000 * (0.010 + 0.001 * i) for i in range(n)], 95.0)
-
-    def data(**over: Any) -> dict[str, Any]:
-        return common(requests=reqs, arrivals=[0.0] * n, start_at_unix=time.time(), **over)
-
-    gaps: list[float] = []
-    with Engine(real_plan) as eng:
-        for k in range(judge.BARE_CLIENT_AGREE_ROUNDS):
-            p95: dict[str, float] = {}
-            for who in ("direct", "bare") if k % 2 == 0 else ("bare", "direct"):
-                if who == "direct":
-                    url = f"http://127.0.0.1:{eng.port}"
-                    out = direct.run_rep(
-                        RUN_ID,
-                        data(url=url, server_name="pod1", token="podtoken-x"),
-                        pid_dir=str(tmp_path),
-                    )
-                else:
-                    out = bare.run_mode("c10-bare", data(engine_port=eng.port))
-                s = out["summary"]
-                assert s["counts"] == {"ok": n, "error": 0, "timeout": 0, "aborted": 0}, who
-                assert s["ttft_ms"]["p95"] >= scripted_p95 - 0.001, (who, s["ttft_ms"])
-                p95[who] = s["ttft_ms"]["p95"]
-            gaps.append(p95["bare"] - p95["direct"])
-    assert len(gaps) == judge.BARE_CLIENT_AGREE_ROUNDS == 15
-    median = statistics.median(gaps)
-    assert abs(median) <= judge.BARE_CLIENT_AGREE_MS, (median, [round(g, 3) for g in gaps])

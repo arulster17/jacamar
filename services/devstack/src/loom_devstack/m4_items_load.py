@@ -2046,6 +2046,9 @@ def direct_rep(
         first_byte_ms=judge.exact(parsed.get("first_byte_ms") or []),
         salted=True,
         out_of_pod=oop,
+        # Rule (a)'s TTFT p95 for this repetition without the direct client's own
+        # handshake round trips (§9 item 28; `m4_c10_judge.direct_a_ttft`).
+        a_ttft=judge.direct_a_ttft(parsed.get("requests"), summary.ttft_ms.p95, summary.ttft_ms.n),
         invalid_new=invalid,
         **_client_record(parsed, cpu),
     )
@@ -2249,8 +2252,15 @@ def bare_window(ctx: SessionCtx, row: PodRow, w0: float, w1: float) -> dict[str,
     `m4_pod_checks bare-window`): whether each covers it, and the compile and stall signs
     in it. Never raises but a stop: a failed read is `{"read": false, "error": ...}`. The
     cut-down lines the read returns (`lines`) are not kept in the read: `bare_window_read`
-    puts them in the records file."""
-    data = {**items_pod.target(row), "window": [w0, w1], "timeout_s": BARE_WINDOW_TIMEOUT_S}
+    puts them in the records file. Signs count when stamped up to w1 +
+    `m4_c10_judge.BARE_SIGN_LATENCY_S` (`signs_until`: the guard's own detection latency,
+    D2); cover and throttling stay on [w0, w1]."""
+    data = {
+        **items_pod.target(row),
+        "window": [w0, w1],
+        "signs_until": w1 + judge.BARE_SIGN_LATENCY_S,
+        "timeout_s": BARE_WINDOW_TIMEOUT_S,
+    }
     try:
         doc = items_pod.probe(ctx, "bare-window", data, timeout=BARE_WINDOW_TIMEOUT_S + 60)
     except SessionStop:
@@ -2292,14 +2302,15 @@ def bare_read_at(
     call_end_box: float,
     window: tuple[float, float, str],
 ) -> float:
-    """When (the pod's clock) B's window is read: `m4_c10_judge.BARE_WINDOW_READ_AFTER_S`
-    past its end, so the sampler's first line at or after it can exist (the throttling
-    bracket's end, the cover's last edge), but never later than that past the driver's own
-    plan: with B's t0, the later of the planned drain's end + `BARE_START_ALIGN_MAX_S` (a
-    later start is a class (1) alignment fault) and the end of the driver's call; with no
-    t0 the window's end is the driver's own already. A pod clock stepped forward never
-    makes the driver wait that far; such a window is still read as it is (not covering:
-    class (2))."""
+    """When (the pod's clock) B's window is read: `m4_c10_judge.BARE_SIGN_LATENCY_S` past
+    its end (signs count when stamped up to there, D2) and then
+    `BARE_WINDOW_READ_AFTER_S`, so a sign stamped by then and the sampler's first line at
+    or after the end can exist (the throttling bracket's end, the cover's last edge); the
+    end never later than the driver's own plan: with B's t0, the later of the planned
+    drain's end + `BARE_START_ALIGN_MAX_S` (a later start is a class (1) alignment fault)
+    and the end of the driver's call; with no t0 the window's end is the driver's own
+    already. A pod clock stepped forward never makes the driver wait that far; such a
+    window is still read as it is (not covering: class (2))."""
     _, w1, source = window
     end = w1
     if source == "t0":
@@ -2307,7 +2318,7 @@ def bare_read_at(
             pod_start + rp.planned_s + judge.BARE_START_ALIGN_MAX_S, call_end_box + theta
         )
         end = min(w1, plan_end)
-    return end + judge.BARE_WINDOW_READ_AFTER_S
+    return end + judge.BARE_SIGN_LATENCY_S + judge.BARE_WINDOW_READ_AFTER_S
 
 
 def bare_window_read(
@@ -2340,6 +2351,7 @@ def bare_window_read(
             "run_id": run_id,
             "clock": "pod",
             "window": [w0, w1],
+            "signs_until": w1 + judge.BARE_SIGN_LATENCY_S,
             "window_from": source,
             "read": gs.get("read"),
             "lines": lines,
@@ -2581,6 +2593,9 @@ def bare_rep(
         first_byte_ms=judge.exact(result.get("first_byte_ms") or []),
         measured_requests=len(_measured_ids(table)),
         measured_tokens=_short_of_tokens(table, rp),
+        # B's own time before the wire on its measured requests (the body's encoding and
+        # its loopback connect: B connects per request), information only (§9 item 28).
+        wire_minus_sent_ms=judge.wire_minus_sent(table),
         salted=True,
         **_client_record(result, cpu),
     )
@@ -3333,7 +3348,9 @@ def bare_record(
 
 def _rep_figures(reps: Sequence[dict[str, Any]], path: str) -> dict[str, Any]:
     """Each repetition's TTFT p95 and its rule-c2 record (population, joined, missing,
-    the exact p95 outside the pod round trip) on one path, by repetition number."""
+    the exact p95 outside the pod round trip) on one path, by repetition number; on the
+    direct path also rule (a)'s new-connection record next to its TTFT p95 (`a_ttft`:
+    the figure (a) reads, its source, the counts and the time taken off)."""
     out: dict[str, Any] = {}
     for r in reps:
         if r.get("path") != path:
@@ -3342,6 +3359,7 @@ def _rep_figures(reps: Sequence[dict[str, Any]], path: str) -> dict[str, Any]:
         oop = oop if isinstance(oop, dict) else {}
         out[str(r.get("rep"))] = {
             "ttft_p95_ms": r.get("ttft_p95_ms"),
+            **({"a_ttft": r.get("a_ttft")} if path == "direct" else {}),
             "out_of_pod": {
                 "population": oop.get("population"),
                 "joined": oop.get("joined"),

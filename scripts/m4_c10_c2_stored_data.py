@@ -2,7 +2,7 @@
 what a stored session report can give: free, read-only, on the operator's copy of a report.
 Also how a stored C10 reads under the same-pod bare-arm rule (`new_rule_reading`).
 
-    uv run python scripts/m4_c10_c2_stored_data.py <m4-8b.json>
+    uv run python scripts/m4_c10_c2_stored_data.py <m4-8b.json> [<c10-8b.json.gz>]
 
 c2 is per request: client TTFT minus the pod round trip's first byte, its exact p95 per
 repetition, gateway <= direct + 10 ms. A report from before rule c2 (release 24324b4 and
@@ -21,15 +21,28 @@ measured: no bare arm" (their error limits still judged, as stored), and every o
 rule, product event and invalid reason as stored; the attempt's verdict then follows
 `m4_c10_judge.verdict`. Information only, never a verdict of record: a stored FAIL stands
 whatever this prints.
+
+With the session's C10 records file as a second argument (`c10-*.json.gz`,
+`m4_items_load.write_records`), it also prints how rule (a)'s new-connection term (the
+owner's answer of 2026-12-12T23:41:01Z, §9 item 28; DRAFT, not approved) reads the stored
+direct rows (`newconn_reading`): per direct repetition the measured requests, those on a
+new connection, those that qualified, those kept whole by reason, the rows with min_rtt,
+D's TTFT p95 as measured (from the rows; the report's beside it, when given) and as (a)
+reads it (`m4_c10_judge.direct_a_ttft` with the rows' own p95 and count), and both
+geometric means. Rows without min_rtt (before PR #151) print "rule takes nothing off".
+Information only: without a bare arm (a) stays "not measured: no bare arm".
 """
 
 from __future__ import annotations
 
+import gzip
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
 
+from loom_bench.stats import percentile
 from loom_devstack import m4_c10_judge as judge
 from loom_devstack import m4_items_load as load
 
@@ -132,9 +145,120 @@ def new_rule_reading(report: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _report_p95s(report: dict[str, Any] | None) -> dict[Any, float]:
+    """The report's per-repetition direct TTFT p95 (to print beside the rows'), by run id
+    and by (attempt, repetition)."""
+    out: dict[Any, float] = {}
+    for item in (report or {}).get("items") or []:
+        if item.get("item") != "c10":
+            continue
+        for n, attempt in enumerate((item.get("numbers") or {}).get("attempts") or []):
+            for r in attempt.get("reps") or []:
+                v = r.get("ttft_p95_ms")
+                if r.get("path") != "direct" or not isinstance(v, int | float):
+                    continue
+                if r.get("run_id"):
+                    out[str(r["run_id"])] = float(v)
+                out[(n, r.get("rep"))] = float(v)
+    return out
+
+
+def _geomean(values: list[float]) -> float | None:
+    if not values or any(v <= 0 for v in values):
+        return None
+    return round(math.exp(sum(math.log(v) for v in values) / len(values)), 3)
+
+
+def newconn_reading(
+    records: dict[str, Any], report: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Per C10 attempt in a records file: each direct repetition read by rule (a)'s
+    new-connection term (`m4_c10_judge.direct_a_ttft`, with the rows' own TTFT p95 and
+    measured count, so the rows decide alone), and both geometric means."""
+    by_report = _report_p95s(report)
+    attempts: dict[int, list[dict[str, Any]]] = {}
+    for rep in records.get("repetitions") or []:
+        if rep.get("path") != "direct":
+            continue
+        table = rep.get("table")
+        rows = judge.measured_rows(table) or []
+        ttfts = [
+            float(r["first_token_ms"]) - float(r["sent_ms"])
+            for r in rows
+            if r.get("status") == "ok"
+            and isinstance(r.get("first_token_ms"), int | float)
+            and isinstance(r.get("sent_ms"), int | float)
+        ]
+        p95 = percentile(ttfts, 95.0) if ttfts else None
+        a = judge.direct_a_ttft(table, p95, len(ttfts))
+        with_rtt = sum(1 for r in rows if isinstance(r.get("min_rtt_ms"), int | float))
+        att = int(rep.get("attempt") or 0)
+        report_ms = by_report.get(str(rep.get("run_id")), by_report.get((att, rep.get("rep"))))
+        attempts.setdefault(att, []).append(
+            {
+                "rep": rep.get("rep"),
+                "run_id": rep.get("run_id"),
+                "measured": a.get("measured", len(ttfts)),
+                "new": a.get("new"),
+                "qualified": a.get("qualified"),
+                "kept": a.get("kept"),
+                "with_min_rtt": with_rtt,
+                "as_measured_ms": None if p95 is None else round(p95, 3),
+                "report_ms": report_ms,
+                "rule_a_ms": None if a["p95_ms"] is None else round(float(a["p95_ms"]), 3),
+                "source": a["source"],
+                "reason": a.get("reason"),
+                "note": "rule takes nothing off" if with_rtt == 0 else None,
+            }
+        )
+    out = []
+    for n in sorted(attempts):
+        reps = attempts[n]
+        out.append(
+            {
+                "attempt": n,
+                "reps": reps,
+                "geomean": {
+                    k: _geomean([r[k] for r in reps if r[k] is not None])
+                    if all(r[k] is not None for r in reps)
+                    else None
+                    for k in ("as_measured_ms", "rule_a_ms")
+                },
+            }
+        )
+    return out
+
+
+def newconn_lines(reading: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "rule (a)'s new-connection term on the stored direct rows (information only; (a)"
+        f" stays {judge.NO_BARE_ARM_NOT_RUN!r} without a bare arm):"
+    ]
+    for att in reading:
+        for r in att["reps"]:
+            lines.append(
+                f"attempt {att['attempt']} direct rep {r['rep']}: measured {r['measured']},"
+                f" new connection {r['new']}, qualified {r['qualified']}, kept {r['kept']},"
+                f" rows with min_rtt {r['with_min_rtt']}; D TTFT p95 as measured"
+                f" {r['as_measured_ms']} (report {r['report_ms']}), as (a) reads it"
+                f" {r['rule_a_ms']} ({r['source']}"
+                + (f": {r['reason']}" if r["reason"] else "")
+                + ")"
+                + (f"; {r['note']}" if r["note"] else "")
+            )
+        g = att["geomean"]
+        lines.append(
+            f"attempt {att['attempt']} geometric means: D as measured {g['as_measured_ms']},"
+            f" D' as (a) reads it {g['rule_a_ms']}"
+        )
+    return lines
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 1:
-        sys.stderr.write("usage: python scripts/m4_c10_c2_stored_data.py <report.json>\n")
+    if len(argv) not in (1, 2):
+        sys.stderr.write(
+            "usage: python scripts/m4_c10_c2_stored_data.py <report.json> [<c10-records.json.gz>]\n"
+        )
         return 2
     report = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
     print("c2's p95 form: not computable (the report holds no per-request client records)")
@@ -152,6 +276,10 @@ def main(argv: list[str]) -> int:
             f"attempt {row['attempt']}: stored {row['stored_verdict']}, now {row['verdict']}"
             f" (C10 so far: {row['c10_outcome_so_far']}); rules {json.dumps(row['rules'])}"
         )
+    if len(argv) == 2:
+        records = json.loads(gzip.decompress(Path(argv[1]).read_bytes()))
+        for line in newconn_lines(newconn_reading(records, report)):
+            print(line)
     return 0
 
 

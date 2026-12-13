@@ -4,7 +4,8 @@ B with its raw RTT, (b) the gateway path within 10 ms of the direct path, (c) th
 path against B with its RTT term and §9 Q3's 10 ms, (r) connection reuse per pair; the
 like-for-like invalid rules; the verdict order and the strictness it guarantees (every part
 of C10 but the Lab-row terms of (a) and (c), which the owner replaced by B on 2026-12-12,
-never looser than the frozen old rule; an old miss is never re-labelled invalid);
+and (a)'s new-connection term, which the owner asked for at 2026-12-12T23:41:01Z, never
+looser than the frozen old rule; an old miss is never re-labelled invalid);
 observations without inferred causes; the gateway log's split. B's own rules (its
 validity classes, the bounding rule, "no bare arm"): `test_devstack_m4_c10_bare_rule.py`.
 The allowances against B are the package's proposal (2026-12-12), not approved.
@@ -174,6 +175,12 @@ def facts_attempt(
         judge.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
                             rehearsal=False,
                             bare=neutral_bare() if bare is DEFAULT else bare)  # fmt: skip
+        # No per-request tables here (no `a_ttft` record): (a)'s TTFT reads D as measured,
+        # exactly the path's figure (a)'s new-connection term never moves these loops.
+        gate_a = a["gates"].get("a")
+        if isinstance(gate_a, dict):
+            assert gate_a["d_ttft_p95_ms"]["rule_a"] == a["estimates"]["direct"]["ttft_p95_ms"]
+            assert gate_a["d_ttft_p95_ms"]["note"] is not None
     else:
         old_rule.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=old_r_hist, raw_rtt=raw,
                                lab=old_lab, rehearsal=False)  # fmt: skip
@@ -298,7 +305,9 @@ def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms
     sample) or the direct path's failure makes it unknown (the old rule re-ran a miss too,
     so no re-run is gained: the loop test below). So every part of C10 but the Lab-row
     terms of (a) and (c) is never looser; those terms are exempt by the owner's decision
-    alone (`test_the_lab_terms_are_exempt_by_the_owners_decision_only`)."""
+    alone (`test_the_lab_terms_are_exempt_by_the_owners_decision_only`), and so is (a)'s
+    new-connection term (`test_the_new_connection_term_is_exempt_by_the_owners_decision_only`;
+    these cases have no per-request tables, so (a) reads D as measured here)."""
     pairs = set()
     for facts, g, r, old, new in case_verdicts():
         pairs.add((old, new))
@@ -523,6 +532,109 @@ def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
     too_much = judged_by(False, 475.0, 470.0)
     assert too_much["verdict"] == "miss"
     assert "(a) direct TTFT p95 470.0 > 461.000" in too_much["misses"]
+
+
+# (a)'s new-connection term (the owner's answer of 2026-12-12T23:41:01Z, §9 item 28;
+# proposed, not approved): each direct request that had to open its own connection counts
+# its TTFT less 2 x its connection's min_rtt. A perfect product's request: 300 ms of engine
+# time + its time before the wire (2 x RTT + 5 ms on a new connection).
+NC_RTT = 30.0
+NC_ENGINE = 300.0
+
+
+def newconn_table(
+    n: int, ttft: float, *, new: bool, rtt: float | None = NC_RTT, wire: float = 2 * NC_RTT + 5,
+    idle: bool = False,
+) -> dict[str, Any]:  # fmt: skip
+    """`n` measured direct requests of `ttft` ms, each on a connection of its own (conn i),
+    `new_conn` = `new`; every earlier connection carrying at each send (its request ends at
+    1e9 ms), or with `idle` ended 900 ms before (an idle connection the client did not let
+    expire: the request keeps its whole TTFT)."""
+    fields = list(m4_c10_direct.REQUEST_FIELDS)
+    rows = []
+    for i in range(n):
+        sent = 1000.0 * i
+        done = sent + 100.0 if idle else 1e9
+        doc = {
+            "request_id": f"r{i}", "x_request_id": f"x{i}", "status": "ok", "http_status": 200,
+            "warmup": False, "scheduled_ms": sent, "sent_ms": sent, "wire_ms": sent + wire,
+            "headers_ms": sent + ttft - 1, "first_byte_ms": sent + ttft - 1,
+            "first_token_ms": sent + ttft, "last_token_ms": sent + ttft, "done_ms": done,
+            "prompt_tokens": 10, "completion_tokens": 400, "cached_tokens": 0,
+            "new_conn": new, "conn": i, "min_rtt_ms": rtt,
+        }  # fmt: skip
+        rows.append([doc[f] for f in fields])
+    return {"fields": fields, "rows": rows}
+
+
+def newconn_attempt(d_ttft: float, g_ttft: float = 370.0, **table_kw: Any) -> dict[str, Any]:
+    """An attempt whose direct repetitions carry `a_ttft` from `newconn_table`: B 290 ms,
+    (a) bound 290 + 10 + 21 = 321 ms; (c)'s RTT term 70 ms so that (c) (G <= 380) and (b)
+    (G <= D + 10) pass with G 370 and D 365."""
+    d_sum = summary(d_ttft / 1000)
+    reps = [rep(p, n) for n in range(3) for p in ("direct", "gateway")]
+    for r in reps:
+        if r["path"] == "direct":
+            t = newconn_table(d_sum.ttft_ms.n, d_ttft, **table_kw)
+            r["a_ttft"] = judge.direct_a_ttft(t, d_sum.ttft_ms.p95, d_sum.ttft_ms.n)
+    a: dict[str, Any] = {"reps": reps}
+    judge.judge_attempt(a, [summary(g_ttft / 1000)] * 3, [d_sum] * 3, rtt_hist_p95_ms=70.0,
+                        raw_rtt=judge.rtt_raw([21.0] * 5, []), lab=LAB, rehearsal=False,
+                        bare=cases.arm(reps=3))  # fmt: skip
+    return a
+
+
+def test_only_rule_a_s_ttft_reads_the_new_connection_term() -> None:
+    """Two attempts that differ only in the direct rows' `new_conn` and `min_rtt_ms`: the
+    same gates (b), c2, (r), (c), B, the error limits, (a)'s TPOT and tok/s, and the same
+    estimates; only (a)'s TTFT value and its `rule_a` figure differ."""
+    d = NC_ENGINE + 2 * NC_RTT + 5  # 365 ms
+    off = newconn_attempt(d, new=False, rtt=None)
+    on = newconn_attempt(d, new=True)
+    assert off["estimates"] == on["estimates"]
+    for key in set(off["gates"]) | set(on["gates"]):
+        if key != "a":
+            assert off["gates"][key] == on["gates"][key], key
+    ga_off, ga_on = off["gates"]["a"], on["gates"]["a"]
+    for key in ("tpot_p95_ms", "output_tok_s", "against"):
+        assert ga_off[key] == ga_on[key], key
+    assert ga_off["d_ttft_p95_ms"]["as_measured"] == ga_on["d_ttft_p95_ms"]["as_measured"]
+    assert ga_off["d_ttft_p95_ms"]["rule_a"] == off["estimates"]["direct"]["ttft_p95_ms"]
+    assert ga_on["d_ttft_p95_ms"]["rule_a"]["mean"] == pytest.approx(
+        d - 2 * NC_RTT + judge.BARE_ROW_ROUNDING_MS, abs=1e-3
+    )
+    assert ga_on["ttft_p95_ms"]["bound"] == ga_off["ttft_p95_ms"]["bound"]
+    assert ga_on["ttft_p95_ms"]["value"] < ga_off["ttft_p95_ms"]["value"]
+    assert {k: v for k, v in off["rules"].items() if k != "a"} == {
+        k: v for k, v in on["rules"].items() if k != "a"
+    }
+    # (b) reads D as measured on both: G 370 <= D 365 + 10.
+    assert off["gates"]["b"]["bound"] == on["gates"]["b"]["bound"] == pytest.approx(d + 10.0)
+
+
+def test_the_new_connection_term_is_exempt_by_the_owners_decision_only() -> None:
+    """The second place the current rule is looser than the old one, by the owner's answer
+    of 2026-12-12T23:41:01Z (not "at least as strict"): a perfect product whose direct
+    requests each had to open a connection (TTFT 300 ms + 2 x RTT + 5 ms) misses (a) with
+    the term off and passes with it. It still misses when those requests' handshake took
+    2 x RTT + 30 ms (only the two round trips come off), and when an earlier connection was
+    idle at their sends (each keeps its whole TTFT). (b)'s value is D as measured in all."""
+    d = NC_ENGINE + 2 * NC_RTT + 5
+    off = newconn_attempt(d, new=False)
+    assert off["rules"]["a"] == "miss" and off["verdict"] == "miss", off["misses"]
+    on = newconn_attempt(d, new=True)
+    assert on["rules"]["a"] == "pass" and on["verdict"] == "pass", on["misses"]
+    slow = NC_ENGINE + 2 * NC_RTT + 30
+    slow_hs = newconn_attempt(slow, g_ttft=slow + 5, new=True, wire=2 * NC_RTT + 30)
+    assert slow_hs["rules"]["a"] == "miss", slow_hs["gates"]["a"]
+    assert slow_hs["gates"]["a"]["ttft_p95_ms"]["value"] == pytest.approx(
+        NC_ENGINE + 30 + judge.BARE_ROW_ROUNDING_MS, abs=1e-3
+    )
+    idle = newconn_attempt(d, new=True, idle=True)
+    assert idle["rules"]["a"] == "miss", idle["gates"]["a"]
+    assert idle["gates"]["a"]["ttft_p95_ms"]["value"] == pytest.approx(d, abs=1e-3)
+    for a, dd in ((off, d), (on, d), (slow_hs, slow), (idle, d)):
+        assert a["gates"]["b"]["bound"] == pytest.approx(dd + judge.GATEWAY_BUDGET_MS)
 
 
 def test_old_and_current_differ_where_the_user_asked() -> None:

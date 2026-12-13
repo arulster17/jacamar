@@ -733,3 +733,57 @@ def test_a_stored_pass_without_a_bare_arm_reads_not_run_never_a_pass(stored: Mod
     c2_gone = {**every, "c2": judge.C2_NOT_RUN}
     (row,) = stored.new_rule_reading(_stored_report(c2_gone, verdict=judge.NOT_RUN))
     assert row["verdict"] == judge.NOT_RUN and row["rules"]["c2"] == judge.C2_NOT_RUN
+
+
+def _stored_records(*, with_rtt: bool) -> dict[str, Any]:
+    """A records file (`m4_items_load.write_records`) of one attempt: 3 direct
+    repetitions of 21 measured requests; in each, request 19 opened its own connection
+    while the others' connection (opened by a warm-up request) was carrying."""
+    from loom_devstack import m4_c10_direct as direct
+
+    fields = list(direct.REQUEST_FIELDS)
+    if not with_rtt:
+        fields.remove("min_rtt_ms")  # the stored 12-10 and probe rows have no min_rtt
+    reps = []
+    for n in range(3):
+        rows = []
+        for i in range(-1, 21):
+            new = i in (-1, 19)
+            sent = 10.0 * (i + 1) + (10_000.0 if i == 19 else 0.0)
+            ttft = 400.0 if i == 19 else (500.0 if i == 20 else 200.0 + i)
+            doc = {
+                "request_id": f"r{i}", "x_request_id": None, "status": "ok", "http_status": 200,
+                "warmup": i == -1, "scheduled_ms": sent, "sent_ms": sent,
+                "wire_ms": sent + (65.0 if new else 0.7), "headers_ms": sent + ttft,
+                "first_byte_ms": sent + ttft, "first_token_ms": sent + ttft,
+                "last_token_ms": sent + ttft, "done_ms": 1e9 if i == -1 else sent + ttft + 9,
+                "prompt_tokens": 10, "completion_tokens": 5, "cached_tokens": 0,
+                "new_conn": new, "conn": 1 if i == 19 else 0, "min_rtt_ms": 30.0,
+            }  # fmt: skip
+            rows.append([doc[f] for f in fields])
+        reps.append({"attempt": 0, "path": "direct", "rep": n, "run_id": f"d{n}",
+                     "table": {"fields": fields, "rows": rows}})  # fmt: skip
+        reps.append({"attempt": 0, "path": "gateway", "rep": n, "run_id": f"g{n}",
+                     "table": {"fields": fields, "rows": []}})  # fmt: skip
+    return {"format": "loom-m4-c10-records/1", "repetitions": reps}
+
+
+def test_the_stored_rows_read_by_rule_a_s_new_connection_term(stored: ModuleType) -> None:
+    """The script's optional records file: per direct repetition the counts, D's TTFT p95
+    from the rows as measured and as (a) reads it (`direct_a_ttft` with the rows' own p95
+    and count), and both geometric means. Rows without min_rtt: nothing taken off.
+    Information only: (a) stays not measured without a bare arm."""
+    (att,) = stored.newconn_reading(_stored_records(with_rtt=True))
+    assert att["attempt"] == 0 and len(att["reps"]) == 3
+    for r in att["reps"]:
+        assert (r["measured"], r["new"], r["qualified"], r["with_min_rtt"]) == (21, 1, 1, 21)
+        assert r["as_measured_ms"] == pytest.approx(400.0)
+        assert r["rule_a_ms"] == pytest.approx(340.001)
+    assert att["geomean"]["as_measured_ms"] == pytest.approx(400.0)
+    assert att["geomean"]["rule_a_ms"] == pytest.approx(340.001)
+    (none,) = stored.newconn_reading(_stored_records(with_rtt=False))
+    for r in none["reps"]:
+        assert r["rule_a_ms"] == r["as_measured_ms"] and r["note"] == "rule takes nothing off"
+    lines = stored.newconn_lines(stored.newconn_reading(_stored_records(with_rtt=False)))
+    assert any("rule takes nothing off" in x for x in lines)
+    assert any("not measured: no bare arm" in x for x in lines)

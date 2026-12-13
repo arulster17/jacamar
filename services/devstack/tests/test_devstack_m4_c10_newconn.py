@@ -1,0 +1,280 @@
+"""Rule (a)'s direct TTFT figure without the direct test client's own new-connection cost
+(`m4_c10_judge.direct_a_ttft`; the owner's answer of 2026-12-12T23:41:01Z, "1. Take the
+test client's own new-connection cost out of rule (a).", the design newconn-final; DRAFT,
+proposed in the package, NOT approved).
+
+Per direct repetition, a measured request (not warm-up, ok, with a first token) QUALIFIES
+when its row has `new_conn`, its connection was first used by it, `min_rtt_ms` and
+`wire_ms` are numbers with `wire_ms >= sent_ms`, and at its send every connection the
+client had opened earlier was carrying another request or was last used 60 s or more
+before (the client's own keep-alive expiry). A qualifying request counts its TTFT less
+min(2 x min_rtt, wire - sent); every other request its whole TTFT. The figure is the
+summary's TTFT p95 when none qualifies, else the smaller of it and the values' p95 + the
+rows' rounding; any doubt about the rows gives the summary's p95 (the stricter figure).
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Any
+
+import pytest
+
+from loom_bench.stats import percentile
+from loom_devstack import m4_c10_direct as direct
+from loom_devstack import m4_c10_judge as judge
+
+FIELDS = list(direct.REQUEST_FIELDS)
+RTT = 30.0  # ms: each connection's min_rtt in these tables
+
+
+def row(
+    i: int, *, sent: float, ttft: float, conn: int | None, new: bool, done: float | None = None,
+    wire: float | None = None, rtt: float | None = RTT, warmup: Any = False,
+    status: str = "ok",
+) -> dict[str, Any]:  # fmt: skip
+    """One request's row: `wire` is the time before the wire (wire - sent), default the
+    two handshake round trips + 5 ms on a new connection, 0.7 ms on a reused one."""
+    w = (2 * RTT + 5.0 if new else 0.7) if wire is None else wire
+    return {
+        "request_id": f"r{i}", "x_request_id": f"x{i}", "status": status, "http_status": 200,
+        "warmup": warmup, "scheduled_ms": sent, "sent_ms": sent, "wire_ms": sent + w,
+        "headers_ms": sent + ttft - 1, "first_byte_ms": sent + ttft - 1,
+        "first_token_ms": sent + ttft, "last_token_ms": sent + ttft + 100,
+        "done_ms": sent + ttft + 100 if done is None else done, "prompt_tokens": 10,
+        "completion_tokens": 5, "cached_tokens": 0, "new_conn": new, "conn": conn,
+        "min_rtt_ms": rtt,
+    }  # fmt: skip
+
+
+def table(rows: list[dict[str, Any]], fields: list[str] | None = None) -> dict[str, Any]:
+    f = FIELDS if fields is None else fields
+    return {"fields": f, "rows": [[r.get(k) for k in f] for r in rows]}
+
+
+def measured_ttfts(rows: list[dict[str, Any]]) -> list[float]:
+    return [
+        r["first_token_ms"] - r["sent_ms"]
+        for r in rows
+        if r["warmup"] is False and r["status"] == "ok" and r["first_token_ms"] is not None
+    ]
+
+
+def judged(rows: list[dict[str, Any]], p95: float | None = None) -> dict[str, Any]:
+    """`direct_a_ttft` with the rows' own p95 and count, as the summary gives them."""
+    t = measured_ttfts(rows)
+    return judge.direct_a_ttft(table(rows), percentile(t, 95.0) if p95 is None else p95, len(t))
+
+
+def base(n: int = 21) -> list[dict[str, Any]]:
+    """`n` measured requests reusing connection 0 (opened by a warm-up request that is
+    still carrying at every send), TTFTs 200 + i ms: with 21 rows the p95 is exactly the
+    second slowest (rank 0.95 x 20 = 19)."""
+    rows = [row(100, sent=0.0, ttft=50.0, conn=0, new=True, done=1e9, warmup=True)]
+    rows += [row(i, sent=10.0 * (i + 1), ttft=200.0 + i, conn=0, new=False) for i in range(n)]
+    return rows
+
+
+def with_new(rows: list[dict[str, Any]], ttft: float, **kw: Any) -> list[dict[str, Any]]:
+    """`rows` with one more measured request on a new connection (conn 7) sent after them:
+    every earlier connection (conn 0) is carrying (its warm-up request ends at 1e9)."""
+    return [*rows, row(99, sent=10_000.0, ttft=ttft, conn=7, new=True, **kw)]
+
+
+def test_no_new_connection_row_gives_the_summarys_p95_exactly() -> None:
+    rows = base()
+    p95 = percentile(measured_ttfts(rows), 95.0) + 0.0004  # the summary's own, unrounded
+    out = judged(rows, p95)
+    assert out["p95_ms"] == p95 and out["source"] == "as measured"
+    assert out["new"] == 0 and out["qualified"] == 0 and out["measured"] == 21
+
+
+def at_rank() -> list[dict[str, Any]]:
+    """21 measured requests: 19 reused at 200..218, the new-connection one at 400 and a
+    reused one at 500, so the new-connection request is the p95 (rank 0.95 x 20 = 19)."""
+    late = row(50, sent=20_000.0, ttft=500.0, conn=0, new=False)
+    return [*with_new(base(19), 400.0), late]
+
+
+def test_a_qualifying_row_at_the_p95_rank_drops_by_exactly_two_round_trips() -> None:
+    rows = at_rank()
+    t = measured_ttfts(rows)
+    assert sorted(t)[19] == 400.0 and percentile(t, 95.0) == 400.0
+    out = judged(rows)
+    assert out["source"] == "rows" and out["qualified"] == 1 and out["new"] == 1
+    # 400 - 60 = 340 is still above every other but the 500: the p95 is exactly 340.
+    assert out["p95_ms"] == pytest.approx(400.0 - 2 * RTT + judge.BARE_ROW_ROUNDING_MS, abs=1e-9)
+    assert out["taken_off_total_ms"] == pytest.approx(2 * RTT)
+    assert out["taken_off_max_ms"] == pytest.approx(2 * RTT)
+    # Above the p95 rank (the slowest of 21) it moves nothing: the summary's p95 exactly
+    # (the smaller of it and the rows' p95 + the rounding).
+    above = with_new(base(20), 300.0)
+    p95 = percentile(measured_ttfts(above), 95.0)
+    out2 = judged(above, p95)
+    assert out2["qualified"] == 1 and out2["p95_ms"] == p95
+
+
+def test_a_slow_handshake_keeps_all_but_the_two_round_trips() -> None:
+    """The pod proxy's accept and TLS work stay in (a): wire - sent = 2 x RTT + 300 ms."""
+    rows = at_rank()
+    rows[-2] = {**rows[-2], "wire_ms": rows[-2]["sent_ms"] + 2 * RTT + 300.0}
+    out = judged(rows)
+    assert out["taken_off_max_ms"] == pytest.approx(2 * RTT)  # 300 ms of it stays
+    assert out["p95_ms"] == pytest.approx(400.0 - 2 * RTT + judge.BARE_ROW_ROUNDING_MS)
+
+
+def test_the_cut_is_never_more_than_the_time_before_the_wire() -> None:
+    rows = at_rank()
+    rows[-2] = {**rows[-2], "wire_ms": rows[-2]["sent_ms"] + 1.0}  # 2 x RTT (60) > 1 ms
+    out = judged(rows)
+    assert out["qualified"] == 1 and out["taken_off_max_ms"] == pytest.approx(1.0)
+    assert out["p95_ms"] == pytest.approx(400.0 - 1.0 + judge.BARE_ROW_ROUNDING_MS)
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"rtt": None}, "no min_rtt"),
+        ({"wire": -1.0}, "no wire time"),  # the wire before the send
+    ],
+)
+def test_without_its_numbers_a_new_connection_row_keeps_its_whole_ttft(
+    kw: dict[str, Any], reason: str
+) -> None:
+    rows = with_new(base(20), 300.0, **kw)
+    out = judged(rows)
+    assert out["qualified"] == 0 and out["new"] == 1 and out["kept"] == {reason: 1}
+    assert out["source"] == "as measured"
+    assert out["p95_ms"] == percentile(measured_ttfts(rows), 95.0)
+
+
+def test_without_a_wire_time_a_new_connection_row_keeps_its_whole_ttft() -> None:
+    rows = with_new(base(20), 300.0)
+    rows[-1]["wire_ms"] = None
+    out = judged(rows)
+    assert out["qualified"] == 0 and out["kept"] == {"no wire time": 1}
+
+
+def test_an_earlier_connection_idle_at_the_send_keeps_the_whole_ttft() -> None:
+    """Connection 0's last request ended 5 ms before the new connection's send (the pool
+    had an idle connection: closed by the other end, or not yet back): not the client's
+    own cost. Idle 60 s or more (the client's own expiry): it qualifies. An earlier
+    request with no end never makes its connection carrying."""
+
+    def rows_idle(gap_ms: float, done: float | None = 1.0) -> list[dict[str, Any]]:
+        rows = [row(i, sent=10.0 * i, ttft=200.0 + i, conn=0, new=False) for i in range(20)]
+        send = max(r["done_ms"] for r in rows) + gap_ms  # connection 0 idle since its end
+        if done is None:
+            rows[-1]["done_ms"] = None
+        return [*rows, row(99, sent=send, ttft=300.0, conn=7, new=True)]
+
+    idle = judged(rows_idle(5.0))
+    assert idle["qualified"] == 0
+    ((reason, count),) = idle["kept"].items()
+    assert reason.startswith("earlier connection 0 idle 5.000 ms") and count == 1
+    expired = judged(rows_idle(judge.A_IDLE_EXPIRY_MS))
+    assert expired["qualified"] == 1
+    just_under = judged(rows_idle(judge.A_IDLE_EXPIRY_MS - 0.001))
+    assert just_under["qualified"] == 0
+    # The last request on connection 0 with no end: not carrying (its end not known), and
+    # its other requests ended 5 ms before: kept whole.
+    no_end = judged(rows_idle(5.0, done=None))
+    assert no_end["qualified"] == 0
+
+
+def test_an_earlier_connection_whose_only_request_has_no_end_is_not_carrying() -> None:
+    rows = [row(0, sent=0.0, ttft=200.0, conn=0, new=True, warmup=True)]
+    rows[0]["done_ms"] = None  # its only request has no end
+    rows += [row(i, sent=10.0 * i, ttft=200.0 + i, conn=1, new=i == 1, done=1e9)
+             for i in range(1, 21)]  # fmt: skip
+    rows.append(row(99, sent=5_000.0, ttft=300.0, conn=7, new=True))
+    out = judged(rows)
+    assert any(k.startswith("earlier connection 0 idle (no end)") for k in out["kept"])
+    assert out["qualified"] == 0
+
+
+def test_new_conn_on_a_connection_used_before_keeps_its_whole_ttft() -> None:
+    rows = base(20)
+    rows.append(row(99, sent=10_000.0, ttft=300.0, conn=0, new=True))  # conn 0 used before
+    out = judged(rows)
+    assert out["qualified"] == 0 and out["kept"] == {"its connection used before": 1}
+
+
+def test_rows_without_a_connection_never_count_as_an_earlier_connection() -> None:
+    rows = base(20)
+    rows.append(row(98, sent=9_000.0, ttft=250.0, conn=None, new=False, done=9_001.0))
+    rows = with_new(rows, 300.0)
+    out = judged(rows)
+    assert out["qualified"] == 1
+
+
+def test_a_summary_p95_a_rounding_step_off_the_rows_still_applies_the_term() -> None:
+    """2026-12-12 rep 1: the rows' p95 439.9605, the report's 439.96 (the summary is not
+    rounded, the rows are to the µs): no fallback, the term applies."""
+    rows = at_rank()
+    rows_p95 = percentile(measured_ttfts(rows), 95.0)
+    out = judged(rows, rows_p95 + 0.001)
+    assert out["source"] == "rows" and out["qualified"] == 1
+    assert out["p95_ms"] == pytest.approx(rows_p95 - 2 * RTT + judge.BARE_ROW_ROUNDING_MS)
+
+
+@pytest.mark.parametrize(
+    ("make", "reason"),
+    [
+        (lambda rows: (None, 21), "no per-request rows"),
+        (lambda rows: ({"fields": FIELDS}, 21), "no per-request rows"),
+        (lambda rows: (table(rows), len(measured_ttfts(rows)) + 1), "count"),
+        (lambda rows: (table(rows, [f for f in FIELDS if f != "min_rtt_ms"]), 21), "field"),
+        (
+            lambda rows: ({"fields": FIELDS, "rows": [[None]] + table(rows)["rows"]}, 21),
+            "short row",
+        ),
+        (lambda rows: (table([{**rows[1], "warmup": "no"}, *rows[2:]]), 21), "warm-up"),
+        (lambda rows: (table([{**rows[1], "sent_ms": None}, *rows[2:]]), 21), "send"),
+    ],
+)
+def test_any_doubt_about_the_rows_gives_the_summarys_p95(make: Any, reason: str) -> None:
+    rows = with_new(base(20), 300.0)
+    t, n = make(rows)
+    out = judge.direct_a_ttft(t, 431.5, n)
+    assert out["p95_ms"] == 431.5 and out["source"] == "fallback", out
+    assert reason in out["reason"], out["reason"]
+
+
+def test_no_summary_p95_gives_no_figure() -> None:
+    out = judge.direct_a_ttft(table(base()), None, 21)
+    assert out["p95_ms"] is None and out["source"] == "fallback"
+
+
+def test_random_tables_never_rise_above_the_summary_nor_fall_more_than_two_round_trips() -> None:
+    rng = random.Random(20261212)
+    for _ in range(300):
+        n = rng.randint(1, 60)
+        rows: list[dict[str, Any]] = []
+        conns: list[int] = []
+        for i in range(n):
+            sent = i * rng.uniform(0.0, 3_000.0)
+            new = not conns or rng.random() < 0.3
+            conn = len(conns) if new else rng.choice(conns)
+            if new:
+                conns.append(conn)
+            rtt = rng.choice([None, rng.uniform(1.0, 80.0)])
+            rows.append(row(i, sent=sent, ttft=rng.uniform(50.0, 800.0), conn=conn, new=new,
+                            rtt=rtt, wire=rng.uniform(-1.0, 200.0),
+                            done=rng.choice([None, sent + rng.uniform(1.0, 90_000.0)]),
+                            warmup=rng.random() < 0.1,
+                            status=rng.choice(["ok", "ok", "ok", "error"])))  # fmt: skip
+        t = measured_ttfts(rows)
+        if not t:
+            continue
+        p95 = percentile(t, 95.0)
+        out = judged(rows, p95)
+        rtts = [r["min_rtt_ms"] for r in rows if r["min_rtt_ms"] is not None] or [0.0]
+        assert out["p95_ms"] <= p95
+        assert out["p95_ms"] >= p95 - 2 * max(rtts) - judge.BARE_ROW_ROUNDING_MS
+        assert out["source"] in ("as measured", "rows")
+
+
+def test_the_terms_numbers_are_copied_not_chosen() -> None:
+    assert judge.A_IDLE_EXPIRY_MS == direct.KEEPALIVE_S * 1000 == 60_000.0
+    assert judge.HANDSHAKE_ROUND_TRIPS == 2

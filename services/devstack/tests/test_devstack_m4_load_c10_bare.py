@@ -320,9 +320,11 @@ def test_a_sign_in_a_b_window_without_a_start_time_is_a_miss(
 def test_the_window_is_read_once_the_pods_clock_is_past_its_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The read waits until the pod's clock is `BARE_WINDOW_READ_AFTER_S` past the window's
-    end (the drain's), so the sampler's first line at or after it can exist: a missing end
-    line is then never a race."""
+    """The read waits until the pod's clock is `BARE_SIGN_LATENCY_S` (the guard's walk and
+    look, D2) and then `BARE_WINDOW_READ_AFTER_S` past the window's end (the drain's), so
+    a sign stamped up to the latency's end and the sampler's first line at or after it
+    can exist: a missing end line or a late-stamped sign is then never a race. The read
+    counts signs up to the window's end + `BARE_SIGN_LATENCY_S`."""
     ctx, k, _, box = setup(tmp_path, monkeypatch)
     box.bare_clock = {**box.bare_clock, "theta_lo": 4.996, "theta_hi": 5.004}
     real = k.runner.scripts["bare-window"]
@@ -337,8 +339,10 @@ def test_the_window_is_read_once_the_pods_clock_is_past_its_end(
     assert res.status == "PASS", res.notes
     assert judge.BARE_WINDOW_READ_AFTER_S == judge.BARE_SAMPLER_MAX_GAP_S == 2.0
     assert len(at) == 3
+    assert judge.BARE_SIGN_LATENCY_S == 6.0
     for t, read in zip(at, box.bare_windows, strict=True):
-        assert t >= read["window"][1] + judge.BARE_WINDOW_READ_AFTER_S - 1e-6
+        assert read["signs_until"] == read["window"][1] + judge.BARE_SIGN_LATENCY_S
+        assert t >= read["signs_until"] + judge.BARE_WINDOW_READ_AFTER_S - 1e-6
 
 
 def test_a_start_time_far_ahead_never_makes_the_driver_wait_for_it(
@@ -412,8 +416,9 @@ def test_the_no_t0_window_is_the_packages_span_and_the_read_bound_follows_the_pl
     """`bare_check_window` with no t0: the package's span, from the planned start (warm-up
     included) to the later of the planned drain's end and the call's end (moved to the
     pod's clock); no other number (d44e523's union with 10 s and 120 s margins is gone);
-    with a t0, B's own window. `bare_read_at`: 2 s past the window's end, capped with a t0
-    at the driver's plan (the planned drain's end + 0.5 s, or the call's end)."""
+    with a t0, B's own window. `bare_read_at`: 6 s (the guard's sign latency, D2) + 2 s
+    past the window's end, the end capped with a t0 at the driver's plan (the planned
+    drain's end + 0.5 s, or the call's end)."""
     rp: Any = SimpleNamespace(warmup_s=30.0, duration_s=255.0, drain_timeout_s=60.0,
                               planned_s=315.0)  # fmt: skip
     assert not hasattr(judge, "BARE_NO_T0_BEFORE_S") and not hasattr(judge, "BARE_NO_T0_AFTER_S")
@@ -431,11 +436,11 @@ def test_the_no_t0_window_is_the_packages_span_and_the_read_bound_follows_the_pl
     assert load.bare_check_window(seventy, 1000.0, 0.0, 1100.0, None)[1] == 1270.0  # +270 s
     t0 = load.bare_check_window(rp, 1000.0, 0.0, 1200.0, 1000.2)
     assert t0 == (1030.2, 1000.2 + 315.0, "t0")
-    assert load.bare_read_at(rp, 1000.0, 0.0, 1200.0, w) == w[1] + 2.0
-    assert load.bare_read_at(rp, 1000.0, 0.0, 1200.0, t0) == t0[1] + 2.0  # within the cap
+    assert load.bare_read_at(rp, 1000.0, 0.0, 1200.0, w) == w[1] + 6.0 + 2.0
+    assert load.bare_read_at(rp, 1000.0, 0.0, 1200.0, t0) == t0[1] + 6.0 + 2.0  # in the cap
     far = load.bare_check_window(rp, 1000.0, 0.0, 1200.0, 4600.0)
-    assert load.bare_read_at(rp, 1000.0, 0.0, 1200.0, far) == 1000.0 + 315.0 + 0.5 + 2.0
-    assert load.bare_read_at(rp, 1000.0, 0.0, 1500.0, far) == 1500.0 + 2.0
+    assert load.bare_read_at(rp, 1000.0, 0.0, 1200.0, far) == 1000.0 + 315.0 + 0.5 + 6.0 + 2.0
+    assert load.bare_read_at(rp, 1000.0, 0.0, 1500.0, far) == 1500.0 + 6.0 + 2.0
 
 
 def test_no_serving_pods_row_for_b_is_the_pod_missing(
@@ -909,12 +914,15 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
         "BARE_LOOP_LAG_ASYM_MS", "BARE_CACHE_FRACTION_GAP", "BARE_NR_THROTTLED_RISE_MAX",
         "BARE_VLLM_TTFT_MEAN_GAP_MS", "BARE_CHUNK_GAP_MS", "BARE_SAMPLER_MIN_LINES_FRACTION",
         "BARE_GUARD_SUMMARY_EVERY_S", "BARE_ROW_ROUNDING_MS", "BARE_START_ALIGN_MAX_S",
-        "BARE_SAMPLER_MAX_GAP_S", "BARE_CLIENT_AGREE_ROUNDS",
+        "BARE_SAMPLER_MAX_GAP_S", "BARE_SIGN_LATENCY_S",
     ]  # fmt: skip
     text = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.py")}
     for name in names:
         where = [f for f, t in text.items() if re.search(rf"^{name}\s*=", t, re.M)]
         assert where == ["m4_c10_judge.py"], (name, where)
+    # The real-socket agreement test and its round count were removed (the operator's D3,
+    # 2026-12-12: it failed 5 of 20 flake runs on CI, run 49045144205).
+    assert not hasattr(judge, "BARE_CLIENT_AGREE_ROUNDS")
     judge_text = text["m4_c10_judge.py"]
     block = judge_text[judge_text.index("# C10's same-pod bare arm B") :]
     assert "PROPOSED in the package of 2026-12-12, NOT APPROVED" in block
@@ -946,3 +954,33 @@ def test_the_poolmgr_scripts_copies_of_the_clients_markers_are_the_clients() -> 
     assert checks.BARE_RUN_ID_RE.pattern == bare_client.RUN_ID.pattern
     assert checks.BARE_STOP_GRACE_S == load.BARE_STOP_GRACE_S
     assert re.match(bare_client.RUN_ID, load.new_run_id())
+
+
+def test_the_report_holds_rule_a_s_new_connection_record_and_b_s_wire_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each direct repetition's record holds rule (a)'s new-connection record
+    (`m4_c10_judge.direct_a_ttft` over its rows, with its summary's p95 and count), the
+    attempt's (a) both D figures side by side (as measured, (b)'s input too, and as (a)
+    reads it), and each B repetition its wire - send, information only."""
+    ctx, _, _, _ = setup(tmp_path, monkeypatch)
+    res = run_c10(ctx)
+    assert res.status == "PASS", res.notes
+    (attempt,) = res.numbers["attempts"]
+    directs = [r for r in attempt["reps"] if r["path"] == "direct"]
+    assert len(directs) == 3
+    for r in directs:
+        a_ttft = r["a_ttft"]
+        assert a_ttft["source"] in ("as measured", "rows"), a_ttft
+        assert a_ttft["p95_ms"] <= r["ttft_p95_ms"] + 1e-3
+        assert a_ttft["measured"] >= 1
+    pair = attempt["gates"]["a"]["d_ttft_p95_ms"]
+    assert pair["as_measured"] == attempt["estimates"]["direct"]["ttft_p95_ms"]
+    assert pair["rule_a"]["mean"] <= pair["as_measured"]["mean"]
+    assert attempt["gates"]["a"]["ttft_p95_ms"]["value"] == pair["rule_a"]["mean"]
+    assert attempt["gates"]["b"]["bound"] == pytest.approx(
+        pair["as_measured"]["mean"] + judge.GATEWAY_BUDGET_MS
+    )
+    for b in attempt["bare"]["reps"]:
+        w = b["wire_minus_sent_ms"]
+        assert w["n"] >= 1 and w["p50"] >= 0 and w["p95"] >= w["p50"]
