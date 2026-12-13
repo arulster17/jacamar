@@ -41,7 +41,7 @@ const CATALOG = [
 ];
 
 const saved: Record<string, string | undefined> = {};
-const VARS = ["LOOM_BRAND_NAME", "LOOM_PUBLIC_API_URL"];
+const VARS = ["LOOM_BRAND_NAME", "LOOM_PUBLIC_API_URL", "LOOM_SIGNUP_PROMO_MICROS"];
 
 beforeEach(() => {
   for (const v of VARS) saved[v] = process.env[v];
@@ -79,6 +79,15 @@ describe("home route", () => {
     const shown = html.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"');
     expect(shown).toContain('base_url="https://api.route-test.example/v1"');
     expect(html).toContain("$0.077");
+  });
+
+  it("shows the sign-up credit the approval grants (LOOM_SIGNUP_PROMO_MICROS)", async () => {
+    mocks.auth.mockResolvedValue(null);
+    mocks.listCatalog.mockResolvedValue(CATALOG);
+    process.env.LOOM_SIGNUP_PROMO_MICROS = "7500000";
+    const shown = (await renderHome()).replace(/<[^>]+>/g, "");
+    expect(shown.match(/start with \$7\.50 of free credit/g)).toHaveLength(2);
+    expect(shown).not.toContain("$5 of free credit");
   });
 
   it("still renders when the registry cannot be read", async () => {

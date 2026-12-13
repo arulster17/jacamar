@@ -29,8 +29,8 @@ const API = "https://api.example.test/v1";
 const doc = yaml.load(readFileSync(path.resolve(__dirname, "../../../../../config/models.yaml"), "utf8"));
 const MODELS = homeModels(catalogFromRegistry(doc));
 
-function render(brand: string | undefined, models: HomeModel[] | null = MODELS): string {
-  return renderToStaticMarkup(createElement(HomePage, { brand, apiBase: API, models }));
+function render(brand: string | undefined, models: HomeModel[] | null = MODELS, promo = "$5"): string {
+  return renderToStaticMarkup(createElement(HomePage, { brand, apiBase: API, promo, models }));
 }
 
 function decode(s: string): string {
@@ -125,6 +125,32 @@ describe("home page with a brand", () => {
     expect(pricing).not.toContain("llama-3.3-70b-instruct-fp8");
   });
 
+  it("shows the sign-up credit it is given, in the hero and the closing", () => {
+    const shown = text(render("Acme Test", MODELS, "$7.50"));
+    expect(shown.match(/start with \$7\.50 of free credit/g)).toHaveLength(2);
+    expect(shown).not.toContain("$5");
+  });
+
+  it("puts the cost header on non-streaming responses only, under the streaming sample", () => {
+    const shown = text(html);
+    expect(codeText(API)).toContain("stream=True");
+    expect(shown).toContain("Non-streaming responses carry their cost in the X-Loom-Cost-USD header");
+    expect(shown).toContain("streams carry it in the final usage chunk when you ask for usage");
+  });
+
+  it("labels the lab's verdicts Selected and Blocked, never Ships", () => {
+    const results = text(byId(html, "results"));
+    expect(results).toContain("Selected");
+    expect(results).toContain("Blocked");
+    expect(results).not.toMatch(/\bship/i);
+  });
+
+  it("names the results scroll box by the table's caption, not the section's heading", () => {
+    expect(html).toMatch(/role="region" aria-labelledby="results-caption"/);
+    expect(html).toMatch(/<caption id="results-caption"/);
+    expect(html.match(/aria-labelledby="results-heading"/g)).toHaveLength(1);
+  });
+
   it("uses the gradient once, on the code card", () => {
     const all = html.match(/linear-gradient/g) ?? [];
     expect(all).toHaveLength(1);
@@ -159,11 +185,14 @@ describe("what the page never says", () => {
       "always on",
       "uptime",
       "4.454",
+      "Each response carries its cost",
+      "Ships",
     ]) {
       expect(all, s).not.toContain(s);
     }
     expect(all).not.toMatch(/(^|[^\d.])4x\b/); // the mockup's "4x" (the method's "2.4x" is sourced)
     expect(all).not.toMatch(/\bLive\b/);
+    expect(all).not.toMatch(/\bship(s|ped|ping)?\b/i); // lab vocabulary that reads as availability
     expect(all).not.toMatch(/\[[A-Z][A-Z ]+\]/);
   });
 });

@@ -196,7 +196,8 @@ export interface ResultRow {
   gate: GateResult;
   /** Shown under the gate pill, one entry per line. */
   gateNote?: readonly string[];
-  ships: boolean;
+  /** The lab's decision for this config: selected, or blocked by its gate. Not a serving status. */
+  selected: boolean;
 }
 
 // Row 1: reports/70b-h100-v2/leaderboard.md:13 (run 9f0853d7, fixed-1k-1k, 2 req/s,
@@ -211,7 +212,7 @@ export const RESULT_ROWS: readonly ResultRow[] = [
     failsAt: "4",
     cost: "$0.5464",
     gate: "pass",
-    ships: true,
+    selected: true,
   },
   {
     name: "Qwen3 8B",
@@ -220,7 +221,7 @@ export const RESULT_ROWS: readonly ResultRow[] = [
     failsAt: "2.449",
     cost: "$0.1032",
     gate: "reference",
-    ships: true,
+    selected: true,
   },
   {
     name: "Qwen3 8B",
@@ -230,6 +231,6 @@ export const RESULT_ROWS: readonly ResultRow[] = [
     cost: "$0.0467",
     gate: "inconclusive",
     gateNote: ["GSM8K −0.28 [−1.14, +0.61],", "margin −1.00"],
-    ships: false,
+    selected: false,
   },
 ];

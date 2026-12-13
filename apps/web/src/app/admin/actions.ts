@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { userMessage } from "@/lib/action-errors";
 import { isPlatformAdmin, isUuid } from "@/lib/authz";
+import { signupPromoMicros } from "@/lib/billing-settings";
 import { adjustCredits, approveOrg, assertNotOwnOrg, rejectOrg, suspendOrg, unsuspendOrg } from "@/lib/data/admin";
 import { loadActor } from "@/lib/data/orgs";
 import { formatUsd, parseUsdToMicros } from "@/lib/money";
@@ -22,11 +23,6 @@ async function adminActor() {
   return actor && isPlatformAdmin(actor) ? actor : null;
 }
 
-function promoMicros(): bigint {
-  const raw = process.env.LOOM_SIGNUP_PROMO_MICROS;
-  return raw && /^\d+$/.test(raw) ? BigInt(raw) : 5_000_000n;
-}
-
 function done(orgId: string, ok: string): AdminState {
   revalidatePath("/admin");
   revalidatePath(`/admin/orgs/${orgId}`);
@@ -43,8 +39,8 @@ export async function orgStatusAction(_prev: AdminState, form: FormData): Promis
     switch (op) {
       case "approve":
         await assertNotOwnOrg(actor, orgId);
-        await approveOrg(actor, orgId, promoMicros());
-        return done(orgId, `Approved; ${formatUsd(promoMicros())} credit added.`);
+        await approveOrg(actor, orgId, signupPromoMicros());
+        return done(orgId, `Approved; ${formatUsd(signupPromoMicros())} credit added.`);
       case "reject":
         await rejectOrg(actor, orgId, reason || null);
         return done(orgId, "Rejected.");

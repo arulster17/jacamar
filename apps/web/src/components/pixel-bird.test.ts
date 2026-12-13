@@ -1,7 +1,8 @@
 // The logo: a 7-square pixel bird on a 4 x 4 grid, one rect per horizontal run, the
-// same colours everywhere; src/app/icon.svg draws the same rects and is the only icon.
+// same colours everywhere; src/app/icon.svg draws the same rects, and src/app/favicon.ico
+// (for clients that ask for /favicon.ico directly) holds the same grid at 16 and 32 px.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { createElement } from "react";
@@ -68,7 +69,33 @@ describe("site icon", () => {
     expect(rects).toEqual(PIXEL_BIRD_RECTS.map((r) => ({ ...r })));
   });
 
-  it("is the only icon: the starter favicon.ico is gone", () => {
-    expect(existsSync(path.join(APP, "favicon.ico"))).toBe(false);
+  it("src/app/favicon.ico is the same bird at 16 and 32 px, transparent elsewhere", () => {
+    const ico = readFileSync(path.join(APP, "favicon.ico"));
+    expect([ico.readUInt16LE(0), ico.readUInt16LE(2)]).toEqual([0, 1]); // reserved, type icon
+    const count = ico.readUInt16LE(4);
+    const sizes: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const e = 6 + 16 * i;
+      const n = ico[e] || 256;
+      const off = ico.readUInt32LE(e + 12);
+      sizes.push(n);
+      // A 32bpp BMP (BITMAPINFOHEADER, height doubled for the AND mask), rows bottom-up, BGRA.
+      expect(ico.readUInt32LE(off), `entry ${n}`).toBe(40);
+      expect([ico.readInt32LE(off + 4), ico.readInt32LE(off + 8), ico.readUInt16LE(off + 14)]).toEqual([n, 2 * n, 32]);
+      const px = off + 40;
+      for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) {
+          const o = px + ((n - 1 - y) * n + x) * 4;
+          const c = GRID[Math.floor((y * 4) / n)][Math.floor((x * 4) / n)];
+          const rgba = [ico[o + 2], ico[o + 1], ico[o], ico[o + 3]];
+          const want =
+            c === "."
+              ? [0, 0, 0, 0]
+              : [...[1, 3, 5].map((k) => parseInt(FILL[c].slice(k, k + 2), 16)), 255];
+          expect(rgba, `${n}px at ${x},${y}`).toEqual(want);
+        }
+      }
+    }
+    expect(sizes).toEqual([16, 32]);
   });
 });

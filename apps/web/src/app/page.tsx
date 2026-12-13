@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 
 import { auth } from "@/auth";
+import { signupPromoLabel } from "@/lib/billing-settings";
 import { brandName } from "@/lib/brand";
 import { listCatalog } from "@/lib/models";
 import { publicApiBase } from "@/lib/services";
@@ -36,5 +37,5 @@ export default async function Home() {
     console.error("home: model registry unreadable", e);
     models = null;
   }
-  return <HomePage brand={brandName()} apiBase={publicApiBase()} models={models} />;
+  return <HomePage brand={brandName()} apiBase={publicApiBase()} promo={signupPromoLabel()} models={models} />;
 }

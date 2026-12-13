@@ -66,13 +66,14 @@ function CodeCard({ apiBase }: { apiBase: string }) {
         </pre>
       </figure>
       <p className={`${mono} mt-3 text-[12px] text-home-muted`}>
-        Each response carries its cost in the X-Loom-Cost-USD header.
+        Non-streaming responses carry their cost in the X-Loom-Cost-USD header; streams carry it in the final usage
+        chunk when you ask for usage.
       </p>
     </div>
   );
 }
 
-export function Hero({ apiBase }: { apiBase: string }) {
+export function Hero({ apiBase, promo }: { apiBase: string; promo: string }) {
   return (
     <section aria-labelledby="hero-heading">
       <div className={`${container} pt-12 pb-14 lg:pt-20 lg:pb-[72px]`}>
@@ -87,12 +88,11 @@ export function Hero({ apiBase }: { apiBase: string }) {
         </div>
         <h1
           id="hero-heading"
-          className="mt-8 font-display text-[clamp(34px,8.5vw,64px)] leading-[1.02] font-bold tracking-[-0.025em]"
+          className="mt-8 font-display text-[clamp(22px,7.6vw,64px)] leading-[1.02] font-bold tracking-[-0.025em]"
         >
           <span className="block">Open-weight models.</span>
-          <span className="block">
-            <span className="whitespace-nowrap">OpenAI-compatible</span> API.
-          </span>
+          {/* One line at every width: 7.6vw keeps it inside the content box down to 320 px. */}
+          <span className="block whitespace-nowrap">OpenAI-compatible API.</span>
           <span className="block">
             Prices set by <span className="text-home-emerald">measurement.</span>
           </span>
@@ -114,7 +114,7 @@ export function Hero({ apiBase }: { apiBase: string }) {
             </div>
             <div className="flex flex-col gap-2 text-[14px] text-home-muted">
               <p>
-                Approved accounts start with <span className={`${mono} text-home-text`}>$5</span> of free credit.
+                Approved accounts start with <span className={`${mono} text-home-text`}>{promo}</span> of free credit.
               </p>
               <p className="md:hidden">
                 Have an account?{" "}

@@ -13,10 +13,12 @@ import { Architecture, Closing, LimitsStrip, Method, Results } from "./sections"
 export interface HomePageProps {
   brand?: string;
   apiBase: string;
+  /** The sign-up credit as shown, from LOOM_SIGNUP_PROMO_MICROS (signupPromoLabel()). */
+  promo: string;
   models: HomeModel[] | null;
 }
 
-export function HomePage({ brand, apiBase, models }: HomePageProps) {
+export function HomePage({ brand, apiBase, promo, models }: HomePageProps) {
   return (
     <div
       data-landing
@@ -24,13 +26,13 @@ export function HomePage({ brand, apiBase, models }: HomePageProps) {
     >
       <HomeHeader brand={brand} />
       <main>
-        <Hero apiBase={apiBase} />
+        <Hero apiBase={apiBase} promo={promo} />
         <LimitsStrip />
         <Pricing models={models} />
         <Method />
         <Results />
         <Architecture />
-        <Closing />
+        <Closing promo={promo} />
       </main>
       <HomeFooter brand={brand} />
     </div>
