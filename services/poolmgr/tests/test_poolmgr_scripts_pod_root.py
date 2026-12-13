@@ -29,9 +29,11 @@ with a stand-in pod-scoped key in its environment, then, as a pod sees them:
 8. the pod's 1 s sampler (M4 decision D2, 2026-12-09), started by serve_engine next to the
    engine: it runs as loomengine at nice 19, writes one JSON line a second with the GPU
    rows of a long-running nvidia-smi loop (a stand-in), the engine's /metrics and its
-   cgroup's cpu.stat into a loomengine directory; the pod-log fetch the manager and the
-   driver run (`loom_poolmgr.podlogs.FETCH_SCRIPT`, as root) brings back the engine log,
-   the proxy log and those lines; the sampler exits when the engine dies;
+   cgroup's cpu.stat into a loomengine directory (that cgroup found through mountinfo and
+   its cgroup.procs, read as loomengine: the start line's `cgroup_facts`, version 3);
+   the pod-log fetch the manager and the driver run (`loom_poolmgr.podlogs.FETCH_SCRIPT`,
+   as root) brings back the engine log, the proxy log and those lines; the sampler exits
+   when the engine dies;
 9. the traffic warm-up and compile probe (`pod_warmup.py`, part 2 of the Cause A fix),
    run for real by serve_engine against the stand-in engine as loomengine, its records
    in root's /var/log/loom/warmup.jsonl.
@@ -69,6 +71,7 @@ import pytest
 
 from loom_bench.providers import runpod_layout
 from loom_poolmgr import bootstrap, podlogs, scripts
+from loom_poolmgr.scripts import pod_sampler as ps
 
 IMAGE = (
     "python:3.12-slim-bookworm"
@@ -895,6 +898,21 @@ def test_the_sampler_runs_as_loomengine_niced_and_writes_a_line_a_second(pod: Po
     lines = [json.loads(x) for x in pod.sampler.get("line", [])]
     assert lines and lines[0]["kind"] == "start" and lines[0]["uid"] == bootstrap.ENGINE_UID
     assert lines[0]["nice"] == 19
+    # The cgroup search (version 3) on a real kernel, as uid 10003: the engine's cgroup
+    # found through mountinfo and confirmed by its cgroup.procs, which that uid can read
+    # here; these hold on any layout where the container sees its own cgroup.
+    assert lines[0]["version"] == ps.VERSION
+    facts = lines[0]["cgroup_facts"]
+    assert facts["proc_cgroup"], facts
+    cpu_dir = facts["dirs"]["cpu"]
+    assert cpu_dir is not None, facts
+    assert any(
+        c["member"] == "yes" and c["dir"] == cpu_dir
+        for h in facts["hierarchies"]
+        for c in h["candidates"]
+    ), facts
+    assert facts["quota_levels"][0]["dir"] == cpu_dir, facts
+    assert facts["kernel"], facts
     full = [x for x in lines if x["kind"] == "s" and x.get("gpu") and x.get("vllm")]
     assert len(full) >= 3, (lines, pod.sampler.get("samplerlog"))
     row = full[-1]

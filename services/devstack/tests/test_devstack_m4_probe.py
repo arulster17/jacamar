@@ -988,6 +988,7 @@ class Box:
             setup=lambda ctx: None,
             finish=finish,
             steps={name: self.step(name) for name in probe.STEPS},
+            cgroup_check=lambda ctx: {"outcome": "counter_found", "why": "fake"},
         )
 
 
