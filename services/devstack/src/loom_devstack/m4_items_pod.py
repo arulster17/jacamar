@@ -356,11 +356,18 @@ def c7(ctx: SessionCtx, res: ItemResult) -> None:
 #
 # The pod script reads the pod sampler's files (`podstats.jsonl.1`, then `podstats.jsonl`;
 # regular files only, never through a link): the last `start` line (its keys in
-# `CGROUP_START_KEEP`) and every `s` line after it. A last line with no newline yet is a line
-# still being written: set aside (`partial`), never parsed or counted. A complete `start` or
-# `s` line that does not parse is counted in `bad_lines` and makes the outcome "not_read",
-# never a stop. It prints only counts, the `t` of the first and last `s` line, the last
-# `nr_throttled`, and the start line's kept keys.
+# `CGROUP_START_KEEP`) and every `s` line after it. Only a file that does not exist (ENOENT)
+# is absent. Every other name in its place is counted in `unreadable` and makes the outcome
+# "not_read", never "no_sampler_lines" (a failed read is never a missing file): one the open
+# refuses (a link: ELOOP under O_NOFOLLOW; EACCES, ENOTDIR, ENXIO for a socket, EIO), one
+# that opens but whose fstat is not a regular file (a directory, a FIFO: O_NONBLOCK keeps
+# its open from waiting for a writer), and one whose fstat or read fails. Its descriptor is
+# closed on every path. A last line with no newline yet is a line still being written: set
+# aside (`partial`), never parsed or counted. A complete `start` or `s` line that does not
+# parse (json's ValueError, or its RecursionError on a line nested too deep) is counted in
+# `bad_lines` and makes the outcome "not_read", never a stop. It prints only counts, the
+# `t` of the first and last `s` line, the last `nr_throttled`, and the start line's kept
+# keys.
 CGROUP_CHECK_END = "LOOM-CGROUP-CHECK-END"
 CGROUP_START_KEEP = (
     "kind",
@@ -380,7 +387,7 @@ KEEP = """
     + r"""
 START = b'{"kind":"start"'
 S = b'{"kind":"s"'
-files = partial = 0
+files = partial = unreadable = 0
 start = None
 s_lines = with_counter = bad = 0
 first_t = last_t = last_nr = None
@@ -392,15 +399,39 @@ def is_int(v):
 
 for name in ("podstats.jsonl.1", "podstats.jsonl"):
     try:
-        fd = os.open(os.path.join(D, name), os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError:
+        fd = os.open(os.path.join(D, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
         continue
-    with os.fdopen(fd, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            continue
-        files += 1
-        data = f.read()
+    except OSError:
+        unreadable += 1
+        continue
+    data = None
+    # fstat on the descriptor before any read: a directory or a FIFO opens read-only.
+    # 1048576 is only the size of one read, not a bound. Any size reads the whole file;
+    # 1 MiB means at most 32 reads for the sampler's 32 MiB MAX_BYTES file.
+    try:
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            parts = []
+            while True:
+                b = os.read(fd, 1048576)
+                if not b:
+                    break
+                parts.append(b)
+            data = b"".join(parts)
+            del parts
+    except OSError:
+        data = None
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    if data is None:
+        unreadable += 1
+        continue
+    files += 1
     lines = data.split(b"\n")
+    del data
     if lines.pop():
         partial += 1
     for line in lines:
@@ -409,7 +440,7 @@ for name in ("podstats.jsonl.1", "podstats.jsonl"):
             first_t = last_t = last_nr = None
             try:
                 d = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 d = None
             if isinstance(d, dict):
                 start = d
@@ -419,7 +450,7 @@ for name in ("podstats.jsonl.1", "podstats.jsonl"):
         elif line.startswith(S):
             try:
                 d = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 d = None
             if not isinstance(d, dict):
                 bad += 1
@@ -443,6 +474,7 @@ def show(v):
 
 out = sys.stdout
 out.write("files %d\n" % files)
+out.write("unreadable %d\n" % unreadable)
 if start is None:
     out.write("start none\n")
 elif start == "unparsable":
@@ -481,7 +513,7 @@ CGROUP_CHECK_SSH_TIMEOUT_S = 30.0
 # (The driver treats only `is True` as a stop: None, the value until then, goes on.)
 NO_LINES_STOPS: bool | None = None
 CGROUP_OUTCOMES = ("counter_found", "no_counter", "no_sampler_lines", "not_read")
-_COUNTS = ("files", "s_lines", "with_counter", "bad_lines", "partial")
+_COUNTS = ("files", "unreadable", "s_lines", "with_counter", "bad_lines", "partial")
 
 
 def cgroup_check_script() -> str:
@@ -550,9 +582,11 @@ def parse_cgroup_check(stdout: str) -> dict[str, Any]:
       `s` line after the start line (`cgroup_check` reads again while it waits; whether it
       stops is `NO_LINES_STOPS`);
     - "not_read", with its cause: no python3, no end line (output cut or the script died),
-      output that does not parse, an unparsable start line or unparsable sampler lines with
-      no counter, or `s` lines with no start line before them. A read that failed is never
-      "no counter found"."""
+      output that does not parse, a sampler file that exists but could not be read
+      (`unreadable`, even beside a counter: the file not read may hold the last start
+      line), an unparsable start line or unparsable sampler lines with no counter, or `s`
+      lines with no start line before them. A read that failed is never "no counter
+      found" and never "no sampler file"."""
     lines = [ln.strip() for ln in stdout.splitlines()]
     if "no-python3" in lines:
         return _not_read("no python3 on the pod")
@@ -594,6 +628,9 @@ def parse_cgroup_check(stdout: str) -> dict[str, Any]:
             cgroup_facts=start.get("cgroup_facts"),
         )
     rec["quota_flag"] = quota_flag(rec.get("cpu_quota"))
+    if rec["unreadable"] > 0:
+        why = f"{rec['unreadable']} sampler file(s) exist but could not be read"
+        return {**rec, "outcome": "not_read", "why": why}
     if rec["with_counter"] >= 1:
         rec.update(outcome="counter_found", why=f"{rec['with_counter']} s line(s) hold it")
         if rec["quota_flag"] != "set":

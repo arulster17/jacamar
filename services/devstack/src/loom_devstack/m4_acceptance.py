@@ -1697,7 +1697,8 @@ def cgroup_row_problems(ctx: SessionCtx, numbers: dict[str, Any], *, ask: bool) 
     preflight in both modes): the count's problems refuse the start; under
     `CGROUP_STOPS_IN_ROW_MAX` stops in a row it goes on; at it, when `ask` (nothing else
     refuses the start), the operator gives the owner's word at the MANUAL step
-    `CGROUP_REOPEN` (the words, exact, and their time, after the last stop), which is
+    `CGROUP_REOPEN` (the words, exact, and their time, after the last stop and not later
+    than the driver's clock), which is
     appended to `CGROUP_REOPENS_FILE` and ends the row. No answer, a refused answer or a
     failed write keeps the refusal (the next start asks again)."""
     n, row, problems = cgroup_row(ctx.acceptance_dir)
@@ -1733,8 +1734,14 @@ def cgroup_row_problems(ctx: SessionCtx, numbers: dict[str, Any], *, ask: bool) 
             f"{refusal} (owner_words_at {answer.get('owner_words_at')!r} is not a time after"
             f" the last stop, {row[-1]['at']})"
         ]
+    now = ctx.clock.now()
+    if words_at > now:
+        return [
+            f"{refusal} (owner_words_at {answer.get('owner_words_at')!r} is later than now,"
+            f" {now.isoformat()}: the owner's time cannot be in the future)"
+        ]
     reopen = {
-        "at": ctx.clock.now().isoformat(),
+        "at": now.isoformat(),
         "owner_words": words,
         "owner_words_at": words_at.isoformat(),
         "after_stops": n,

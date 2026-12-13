@@ -79,6 +79,7 @@ START = {
 def output(
     *,
     files: int = 1,
+    unreadable: int = 0,
     start: dict[str, Any] | str | None = None,
     s_lines: int = 3,
     with_counter: int = 3,
@@ -91,6 +92,7 @@ def output(
     shown = st if isinstance(st, str) else json.dumps(st, separators=(",", ":"))
     lines = [
         f"files {files}",
+        f"unreadable {unreadable}",
         f"start {shown}",
         f"s_lines {s_lines}",
         f"with_counter {with_counter}",
@@ -146,6 +148,9 @@ def test_no_sampler_lines_is_its_own_outcome(kw: dict[str, Any], why: str) -> No
         (output().replace("files 1", "files 1\nfiles 2"), "does not parse"),
         (output().replace("s_lines 3", "s_lines 2"), "does not parse"),  # 3 with a counter
         (output().replace("start {", "start ["), "does not parse"),
+        (output().replace("unreadable 0\n", ""), "does not parse"),
+        (output(unreadable=1, files=0, start="none", s_lines=0, with_counter=0), "not be read"),
+        (output(unreadable=1), "could not be read"),  # beside a counter: still not read
         ("", "no end line"),
     ],
 )
@@ -260,11 +265,45 @@ def test_the_script_takes_only_an_integer_counter(tmp_path: Path, cg: Any) -> No
 
 @NOFOLLOW
 def test_the_script_does_not_follow_a_link(tmp_path: Path) -> None:
+    """A link is opened with O_NOFOLLOW (ELOOP): a file that exists but was not read, so
+    "not_read", never "no pod sampler file" (which could be a D stop)."""
     other = tmp_path / "elsewhere.jsonl"
     other.write_text(jl(START, s(2.0, {"nr_throttled": 3})))
     (tmp_path / "podstats.jsonl").symlink_to(other)
     rec = pod.parse_cgroup_check(run_script(tmp_path))
-    assert rec["files"] == 0 and rec["outcome"] == "no_sampler_lines"
+    assert rec["files"] == 0 and rec["unreadable"] == 1
+    assert rec["outcome"] == "not_read" and "could not be read" in rec["why"]
+
+
+@NOFOLLOW
+def test_the_script_counts_a_file_that_is_not_regular_as_unreadable(tmp_path: Path) -> None:
+    (tmp_path / "podstats.jsonl.1").write_text(jl(START, s(2.0, {"nr_throttled": 3})))
+    (tmp_path / "podstats.jsonl").mkdir()
+    rec = pod.parse_cgroup_check(run_script(tmp_path))
+    assert rec["files"] == 1 and rec["unreadable"] == 1
+    assert rec["outcome"] == "not_read"  # the older file's counter does not end a row
+
+
+@NOFOLLOW
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads a file of mode 000"
+)
+def test_the_script_counts_a_file_it_may_not_open_as_unreadable(tmp_path: Path) -> None:
+    f = tmp_path / "podstats.jsonl"
+    f.write_text(jl(START, s(2.0)))
+    f.chmod(0)
+    try:
+        rec = pod.parse_cgroup_check(run_script(tmp_path))
+    finally:
+        f.chmod(0o600)
+    assert rec["files"] == 0 and rec["unreadable"] == 1 and rec["outcome"] == "not_read"
+
+
+@NOFOLLOW
+def test_the_script_counts_a_sampler_dir_that_is_a_file_as_unreadable(tmp_path: Path) -> None:
+    (tmp_path / "podstats").write_text("")
+    rec = pod.parse_cgroup_check(run_script(tmp_path / "podstats"))  # ENOTDIR
+    assert rec["files"] == 0 and rec["unreadable"] == 2 and rec["outcome"] == "not_read"
 
 
 @NOFOLLOW
@@ -273,6 +312,15 @@ def test_the_script_counts_an_unparsable_complete_line_as_bad(tmp_path: Path) ->
     rec = pod.parse_cgroup_check(run_script(tmp_path))
     assert rec["bad_lines"] == 1 and rec["s_lines"] == 1
     assert rec["outcome"] == "not_read" and "unparsable sampler lines" in rec["why"]
+
+
+@NOFOLLOW
+def test_the_script_counts_a_too_deep_line_as_bad(tmp_path: Path) -> None:
+    """json raises RecursionError (not a ValueError) on a deeply nested line: bad, no crash."""
+    deep = '{"kind":"s","t":3.0,"x":' + "[" * 200_000 + "]" * 200_000 + "}\n"
+    (tmp_path / "podstats.jsonl").write_text(jl(START, s(2.0)) + deep)
+    rec = pod.parse_cgroup_check(run_script(tmp_path))
+    assert rec["bad_lines"] == 1 and rec["s_lines"] == 1 and rec["outcome"] == "not_read"
 
 
 @NOFOLLOW
@@ -297,7 +345,8 @@ def test_the_script_reports_an_unparsable_start_line(tmp_path: Path) -> None:
 @NOFOLLOW
 def test_the_script_with_no_files(tmp_path: Path) -> None:
     rec = pod.parse_cgroup_check(run_script(tmp_path / "missing"))
-    assert rec["files"] == 0 and rec["outcome"] == "no_sampler_lines"
+    assert rec["files"] == 0 and rec["unreadable"] == 0
+    assert rec["outcome"] == "no_sampler_lines" and rec["why"] == "no pod sampler file"
 
 
 def test_the_pod_command_wraps_the_script() -> None:
@@ -936,6 +985,17 @@ def test_c0_refuses_a_wrong_answer(
     res = m4.run_item(ctx, "c0", m4.c0)
     assert res.status == "FAIL" and any("two D stops in a row" in n for n in res.notes)
     assert not (ctx.acceptance_dir / CGROUP_REOPENS_FILE).exists()
+
+
+def test_c0_refuses_an_owners_time_later_than_the_drivers_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, k = c0_ctx(tmp_path, monkeypatch)
+    words = {"owner_words": "Go on.", "owner_words_at": (T0 + dt.timedelta(minutes=5)).isoformat()}
+    answer_manual(ctx, k.clock, "cgroup-reopen", words, at=4)
+    res = m4.run_item(ctx, "c0", m4.c0)
+    assert res.status == "FAIL" and any("cannot be in the future" in n for n in res.notes)
+    assert m4.cgroup_row(ctx.acceptance_dir)[0] == 2
 
 
 def test_c0_refuses_when_the_reopen_cannot_be_written(
