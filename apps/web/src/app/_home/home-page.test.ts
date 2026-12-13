@@ -175,6 +175,13 @@ describe("home page with a brand", () => {
     }
   });
 
+  it("labels the verdict on every results card as the lab's", () => {
+    // Below lg the table (and its "Lab verdict" head) is hidden: a bare "Selected" could read as a serving status.
+    const cards = [...html.matchAll(/<li class="flex flex-col gap-3 p-5 [^"]*">([\s\S]*?)<\/li>/g)].map((m) => text(m[1]));
+    expect(cards).toHaveLength(3);
+    for (const c of cards) expect(c).toMatch(/Lab verdict (Selected|Blocked)/);
+  });
+
   it("uses no gradient", () => {
     expect(html).not.toMatch(/linear-gradient|bg-linear-/);
   });

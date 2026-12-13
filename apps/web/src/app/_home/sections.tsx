@@ -3,12 +3,9 @@ import type { ReactNode } from "react";
 
 import { LIMITS, METHOD_FIGURES, RESULT_ROWS, RESULTS_URL, type LimitGroup, type ResultRow } from "./content";
 import { BracketMark, CheckMark, DashMark } from "./icons";
-import { btnMain, container, h2, h2Small, mono, tableHead, textLink } from "./styles";
+import { btnMain, container, fieldLabel, h2, h2Small, mono, tableHeadText, textLink } from "./styles";
 
 // ---------------------------------------------------------------------------
-
-/** The price cards' label style, for the results cards' fields. */
-const fieldLabel = `${mono} text-[11px] tracking-[0.06em] text-home-muted uppercase`;
 
 const figure = `${mono} text-home-text`;
 
@@ -91,13 +88,19 @@ function Verdict({ selected }: { selected: boolean }) {
   );
 }
 
-/** A config's detail with each "·"-separated part kept whole ("1k in / 1k out" never splits). */
+/**
+ * A config's detail with each "·"-separated part kept whole ("1k in / 1k out" never splits),
+ * and each dot kept with the part before it, so no line starts with "·".
+ */
 function DetailParts({ detail }: { detail: string }) {
   const parts = detail.split(" · ");
   return parts.map((part, i) => (
     <span key={part}>
-      <span className="whitespace-nowrap">{part}</span>
-      {i < parts.length - 1 ? " · " : null}
+      <span className="whitespace-nowrap">
+        {part}
+        {i < parts.length - 1 ? " ·" : null}
+      </span>
+      {i < parts.length - 1 ? " " : null}
     </span>
   ));
 }
@@ -127,7 +130,8 @@ function ResultCards() {
         <li key={r.detail} className={`flex flex-col gap-3 p-5 ${r.selected ? "bg-home-raised" : "bg-home-ground"}`}>
           <div className="flex items-start justify-between gap-3">
             <span className="font-display text-[18px] leading-[1.25] font-semibold">{r.name}</span>
-            <span className="shrink-0">
+            <span className="flex shrink-0 flex-col items-end gap-1.5">
+              <span className={fieldLabel}>Lab verdict</span>
               <Verdict selected={r.selected} />
             </span>
           </div>
@@ -170,19 +174,21 @@ function ResultTable() {
         </caption>
         <thead>
           <tr className="border-b border-home-line">
-            <th scope="col" className={`${tableHead} w-[31%] px-5 text-left`}>
+            {/* px-5, the same as the cells, so the right-aligned heads end where their numbers do. */}
+            <th scope="col" className={`${tableHeadText} w-[31%] px-5 text-left`}>
               Config
             </th>
-            <th scope="col" className={`${tableHead} w-[15%] px-5 text-right`}>
+            <th scope="col" className={`${tableHeadText} w-[15%] px-5 text-right`}>
               Req/s at target
             </th>
-            <th scope="col" className={`${tableHead} w-[15%] px-5 text-right`}>
-              Blended cost / 1M
+            <th scope="col" className={`${tableHeadText} w-[15%] px-5 text-right`}>
+              {/* No-break spaces keep the unit whole: "Blended" over "cost / 1M", never "/ 1M" alone. */}
+              Blended cost{" / "}1M
             </th>
-            <th scope="col" className={`${tableHead} w-[25%] px-5 text-left`}>
+            <th scope="col" className={`${tableHeadText} w-[25%] px-5 text-left`}>
               Quality gate
             </th>
-            <th scope="col" className={`${tableHead} w-[14%] px-5 text-left`}>
+            <th scope="col" className={`${tableHeadText} w-[14%] px-5 text-left`}>
               Lab verdict
             </th>
           </tr>

@@ -27,4 +27,11 @@ export const textLink = `text-home-emerald underline-offset-4 transition-colors 
 
 export const navLink = `inline-flex min-h-11 items-center text-home-text no-underline transition-colors hover:text-home-gold ${focusRing}`;
 
-export const tableHead = `${mono} px-6 py-3.5 text-[12px] font-medium uppercase tracking-[0.06em] text-home-muted`;
+/** A table head's type, with no side padding: each table adds the same px as its cells. */
+export const tableHeadText = `${mono} py-3.5 text-[12px] font-medium uppercase tracking-[0.06em] text-home-muted`;
+
+/** The price table's head (its cells use px-6). */
+export const tableHead = `${tableHeadText} px-6`;
+
+/** A field's label on a card (the price and results cards). */
+export const fieldLabel = `${mono} text-[11px] tracking-[0.06em] text-home-muted uppercase`;

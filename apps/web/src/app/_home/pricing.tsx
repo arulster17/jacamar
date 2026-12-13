@@ -1,5 +1,5 @@
 import { COST_MODEL_URL, type HomeModel } from "./content";
-import { container, h2, mono, tableHead, textLink } from "./styles";
+import { container, fieldLabel, h2, mono, tableHead, textLink } from "./styles";
 
 const ERROR_TEXT = "Prices could not be loaded. Try again shortly.";
 
@@ -34,7 +34,7 @@ function PriceTable({ models }: { models: HomeModel[] | null }) {
         <caption className="sr-only">Prices in USD per 1M tokens</caption>
         <thead>
           <tr className="border-b border-home-line">
-            <th scope="col" className={`${tableHead} w-[30%] text-left`}>
+            <th scope="col" className={`${tableHead} w-[32%] text-left`}>
               Model
             </th>
             <th scope="col" className={`${tableHead} w-[17%] text-right`}>
@@ -46,7 +46,7 @@ function PriceTable({ models }: { models: HomeModel[] | null }) {
             <th scope="col" className={`${tableHead} w-[14%] text-left`}>
               Measured on
             </th>
-            <th scope="col" className={`${tableHead} w-[22%] text-left`}>
+            <th scope="col" className={`${tableHead} w-[20%] text-left`}>
               Precision
             </th>
           </tr>
@@ -63,7 +63,8 @@ function PriceTable({ models }: { models: HomeModel[] | null }) {
               <tr key={m.id} data-model={m.id} className="border-b border-home-line last:border-b-0">
                 <th scope="row" className="px-6 py-7 text-left align-middle font-normal">
                   <span className="flex flex-col items-start gap-2">
-                    <span className="flex flex-wrap items-baseline gap-3">
+                    {/* Pill under the name below xl, beside it from xl: the same layout in every row. */}
+                    <span className="flex flex-col items-start gap-2 xl:flex-row xl:items-baseline xl:gap-3">
                       <span className="font-display text-[24px] leading-[1.2] font-bold tracking-[-0.01em]">{m.name}</span>
                       <Pill tag={m.tag} />
                     </span>
@@ -109,11 +110,11 @@ function PriceCards({ models }: { models: HomeModel[] | null }) {
             </div>
             <dl className="grid grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
-                <dt className={`${mono} text-[11px] tracking-[0.06em] text-home-muted uppercase`}>Input / 1M</dt>
+                <dt className={fieldLabel}>Input / 1M</dt>
                 <dd className={priceClass(m, "card")}>{m.input}</dd>
               </div>
               <div className="flex flex-col gap-1.5">
-                <dt className={`${mono} text-[11px] tracking-[0.06em] text-home-muted uppercase`}>Output / 1M</dt>
+                <dt className={fieldLabel}>Output / 1M</dt>
                 <dd className={priceClass(m, "card")}>{m.output}</dd>
               </div>
             </dl>
