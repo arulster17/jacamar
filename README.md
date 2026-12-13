@@ -18,9 +18,8 @@ and commands keep it.
   webhook retry-and-resend check, which is partly done ([record](docs/phase1-m3-acceptance.md)).
 - Anyone can request an account at [jacamar.dev](https://jacamar.dev) by signing in with an
   email link. (Google sign-in is set up, but its consent screen is in Google's testing mode,
-  which admits only listed test users.) A person reviews each one, and approved accounts start with $5 of
-  free credit ([record](docs/phase1-m3-acceptance.md)). Payments run in
-  Stripe test mode, so no real money changes hands.
+  which admits only listed test users.) A person reviews each one, and approved accounts
+  start with $5 of free credit ([record](docs/phase1-m3-acceptance.md)). Payments run in Stripe test mode, so no real money changes hands.
 - Real-GPU serving through the platform has **not passed** its acceptance test. Qwen3-8B on
   one L40S GPU has served through the live gateway in paid test sessions, and the
   latency-under-load check failed each time it was measured. The 70B model has not run on
