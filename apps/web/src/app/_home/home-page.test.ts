@@ -88,7 +88,7 @@ describe("home page with a brand", () => {
     const classes = (tag: string) => [...html.matchAll(new RegExp(`<${tag}[^>]*class="([^"]*)"`, "g"))].map((m) => m[1]);
     const h1 = sizeAt390(classes("h1")[0]);
     const h2s = classes("h2");
-    expect(h2s.length).toBeGreaterThanOrEqual(5);
+    expect(h2s.length).toBeGreaterThanOrEqual(4);
     for (const c of h2s) expect(h1, c).toBeGreaterThanOrEqual(1.25 * sizeAt390(c));
   });
 
@@ -160,16 +160,23 @@ describe("home page with a brand", () => {
     expect(results).not.toMatch(/\bship/i);
   });
 
-  it("names the results scroll box by the table's caption, not the section's heading", () => {
-    expect(html).toMatch(/role="region" aria-labelledby="results-caption"/);
+  it("captions the results table, with no scroll region, and names the section once", () => {
     expect(html).toMatch(/<caption id="results-caption"/);
+    expect(html).not.toContain('role="region"');
     expect(html.match(/aria-labelledby="results-heading"/g)).toHaveLength(1);
   });
 
-  it("uses the gradient once, on the code card", () => {
-    const all = html.match(/linear-gradient/g) ?? [];
-    expect(all).toHaveLength(1);
-    expect(part(html, "figure")).toContain("linear-gradient");
+  it("labels every field of the results cards", () => {
+    const cards = [...html.matchAll(/<dl class="grid grid-cols-2 gap-4 md:grid-cols-3">([\s\S]*?)<\/dl>/g)].map((m) => m[1]);
+    expect(cards).toHaveLength(3);
+    for (const c of cards) {
+      const terms = [...c.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt>/g)].map((m) => text(m[1]));
+      expect(terms).toEqual(["Req/s at target", "Blended cost / 1M", "Quality gate"]);
+    }
+  });
+
+  it("uses no gradient", () => {
+    expect(html).not.toMatch(/linear-gradient|bg-linear-/);
   });
 });
 

@@ -12,10 +12,12 @@ export const container = "mx-auto w-full max-w-[1120px] px-5 sm:px-8";
 
 export const mono = "font-code tabular-nums";
 
-export const eyebrow = `${mono} text-[13px] uppercase tracking-[0.1em] text-home-emerald`;
-
 export const h2 =
   "font-display text-[clamp(30px,6vw,44px)] font-bold leading-[1.05] tracking-[-0.02em] text-balance";
+
+/** A quieter h2, for a section that sits beside its content (Architecture). */
+export const h2Small =
+  "font-display text-[clamp(24px,4vw,32px)] font-bold leading-[1.1] tracking-[-0.02em] text-balance";
 
 export const btnMain = `inline-flex items-center justify-center gap-2.5 rounded-[3px] bg-home-rufous font-semibold text-home-ink no-underline transition-colors hover:bg-home-rufous-hover hover:text-home-ink ${focusRing}`;
 

@@ -165,19 +165,30 @@ export interface Limit {
   caption: string;
 }
 
+export interface LimitGroup {
+  label: string;
+  figures: readonly [Limit, Limit];
+}
+
 // The lab's latency target, docs/cost-model.md:27 ({ttft_ms: {p95: 1000}, tpot_ms:
 // {p95: 50}}) and :39-40 (a load point meets it only if the upper end of each p95's 95%
 // CI is within it). The quality gate's hard limits, docs/quality-gate.md:3-8 (KL 0.05
-// nats, top-1 95%).
-export const LIMITS: readonly Limit[] = [
+// nats, top-1 95%); the gate also uses task scores (:7-8), so the label says "hard limits".
+export const LIMITS: readonly [LimitGroup, LimitGroup] = [
   {
-    value: "1",
-    unit: " s",
-    caption: "Time to first token, p95. The target every config in the lab is measured against.",
+    label: "Latency target, p95",
+    figures: [
+      { value: "1", unit: " s", caption: "to first token" },
+      { value: "50", unit: " ms", caption: "per output token" },
+    ],
   },
-  { value: "50", unit: " ms", caption: "Time per output token, p95. The same target." },
-  { value: "0.05", unit: " nats", caption: "Maximum KL divergence from BF16. A hard limit of the quality gate." },
-  { value: "95", unit: "%", caption: "Minimum top-1 token agreement with BF16. Also a hard limit." },
+  {
+    label: "Quality gate, hard limits against BF16",
+    figures: [
+      { value: "0.05", unit: " nats", caption: "max KL divergence" },
+      { value: "95", unit: "%", caption: "min top-1 token agreement" },
+    ],
+  },
 ];
 
 // docs/benchmark-lab.md:891-918 (run 7a8237d0, chat-sharegpt, 1x L40S): fp8-kv8 5.239

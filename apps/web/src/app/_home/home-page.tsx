@@ -8,7 +8,7 @@ import { HomeFooter } from "./footer";
 import { HomeHeader } from "./header";
 import { Hero } from "./hero";
 import { Pricing } from "./pricing";
-import { Architecture, Closing, LimitsStrip, Method, Results } from "./sections";
+import { Architecture, Closing, Results } from "./sections";
 
 export interface HomePageProps {
   brand?: string;
@@ -27,9 +27,7 @@ export function HomePage({ brand, apiBase, promo, models }: HomePageProps) {
       <HomeHeader brand={brand} />
       <main>
         <Hero apiBase={apiBase} promo={promo} />
-        <LimitsStrip />
         <Pricing models={models} />
-        <Method />
         <Results />
         <Architecture />
         <Closing promo={promo} />

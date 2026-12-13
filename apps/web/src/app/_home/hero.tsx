@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { CODE_LINES, codeText, type CodeToken } from "./content";
 import { CopyButton } from "./copy-button";
-import { ArrowShort, Square } from "./icons";
+import { ArrowShort } from "./icons";
 import { btnGhost, btnMain, container, mono, textLink } from "./styles";
 
 const TOKEN_CLASS: Record<NonNullable<CodeToken["kind"]>, string> = {
@@ -30,7 +30,6 @@ function CodeCard({ apiBase }: { apiBase: string }) {
   return (
     <div>
       <figure className="m-0 overflow-hidden rounded-[3px] border border-home-line bg-home-surface">
-        <div aria-hidden="true" className="h-[3px] bg-[linear-gradient(90deg,#0F7D5C,#34C491,#DDB65E,#E0722F)]" />
         <figcaption
           className={`${mono} flex h-11 items-center justify-between gap-4 border-b border-home-line pl-4 text-[12px] tracking-[0.04em] sm:pl-6`}
         >
@@ -77,15 +76,9 @@ export function Hero({ apiBase, promo }: { apiBase: string; promo: string }) {
   return (
     <section aria-labelledby="hero-heading">
       <div className={`${container} pt-12 pb-14 lg:pt-20 lg:pb-[72px]`}>
-        <div className="flex items-center gap-4">
-          <p className={`${mono} text-[13px] tracking-[0.08em] whitespace-nowrap text-home-muted uppercase`}>
-            Inference for open-weight LLMs
-          </p>
-          <span aria-hidden="true" className="flex flex-1 items-center">
-            <span className="h-px flex-1 bg-home-line" />
-            <Square />
-          </span>
-        </div>
+        <p className={`${mono} text-[13px] tracking-[0.08em] whitespace-nowrap text-home-muted uppercase`}>
+          Inference for open-weight LLMs
+        </p>
         <h1
           id="hero-heading"
           className="mt-8 font-display text-[clamp(36px,10vw,64px)] leading-[1.02] font-bold tracking-[-0.025em] sm:text-[clamp(22px,7.6vw,64px)]"
@@ -101,8 +94,7 @@ export function Hero({ apiBase, promo }: { apiBase: string; promo: string }) {
         <div className="mt-10 grid grid-cols-1 items-start gap-10 lg:mt-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14">
           <div className="flex flex-col gap-8">
             <p className="max-w-[46ch] text-[17px] leading-[1.6] text-pretty text-home-muted sm:text-[19px]">
-              Works with the OpenAI SDKs: change the base URL, the key and the model name. Every price starts from what the model
-              measured to cost at our latency target, on rented GPUs.
+              Every price starts from what the model measured to cost at our latency target, on rented GPUs.
             </p>
             <div className="flex flex-wrap gap-3">
               <Link href="/signin" className={`${btnMain} min-h-[52px] px-6 text-[16px]`}>

@@ -1,78 +1,37 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
-import { LIMITS, METHOD_FIGURES, RESULT_ROWS, RESULTS_URL, type ResultRow } from "./content";
-import { ArrowLong, ArrowShort, BracketMark, CheckMark, DashMark, Square } from "./icons";
-import { btnMain, container, eyebrow, h2, mono, tableHead, textLink } from "./styles";
-
-// ---------------------------------------------------------------------------
-
-export function LimitsStrip() {
-  return (
-    <section aria-labelledby="limits-heading" className="border-y border-home-line bg-home-surface">
-      <div className={`${container} pt-8 pb-8`}>
-        <p id="limits-heading" className={eyebrow}>
-          The lab&apos;s limits
-        </p>
-        <ul className="mt-6 -mx-4 grid grid-cols-2 gap-px bg-home-line lg:-mx-6 lg:grid-cols-4">
-          {LIMITS.map((l) => (
-            <li key={l.value} className="flex flex-col gap-3 bg-home-surface px-4 py-6 lg:px-6 lg:py-8">
-              <Square className="bg-home-emerald" />
-              {/* Smaller floor and unit on phones so "0.05 nats" stays on one line in a 2-column cell. */}
-              <p
-                className={`${mono} text-[clamp(32px,6vw,48px)] leading-none font-medium tracking-[-0.03em] whitespace-nowrap`}
-              >
-                {l.value}
-                <span className="text-[18px] tracking-normal text-home-muted sm:text-[22px]">{l.unit}</span>
-              </p>
-              <p className="text-[14px] leading-[1.55] text-pretty text-home-muted">{l.caption}</p>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
-  );
-}
+import { LIMITS, METHOD_FIGURES, RESULT_ROWS, RESULTS_URL, type LimitGroup, type ResultRow } from "./content";
+import { BracketMark, CheckMark, DashMark } from "./icons";
+import { btnMain, container, h2, h2Small, mono, tableHead, textLink } from "./styles";
 
 // ---------------------------------------------------------------------------
+
+/** The price cards' label style, for the results cards' fields. */
+const fieldLabel = `${mono} text-[11px] tracking-[0.06em] text-home-muted uppercase`;
 
 const figure = `${mono} text-home-text`;
 
-export function Method() {
+/** One of the lab's two rules: its limits as figures, then the rule in a sentence. */
+function RuleGroup({ group, children }: { group: LimitGroup; children: ReactNode }) {
   return (
-    <section aria-labelledby="method-heading" className="border-t border-home-line">
-      <div className={`${container} flex flex-col gap-10 py-16 lg:py-24`}>
-        <div className="flex flex-col gap-3">
-          <p className={eyebrow}>Method</p>
-          <h2 id="method-heading" className={h2}>
-            Measured before it is priced.
-          </h2>
-        </div>
-        <ul className="grid grid-cols-1 gap-8 lg:grid-cols-3 lg:gap-10">
-          <li className="flex flex-col gap-3 border-t border-home-line pt-5">
-            <h3 className="font-display text-[22px] leading-[1.25] font-semibold">The upper bound, not the average</h3>
-            <p className="text-[15px] text-pretty text-home-muted">
-              A load counts only if the upper end of each p95&apos;s 95% interval, over three runs, stays inside the
-              target. Every price is set at that load.
+    <div className="border-t border-home-line pt-5">
+      <p className={`${mono} text-[12px] tracking-[0.06em] text-home-muted uppercase`}>{group.label}</p>
+      <div className="mt-3 flex gap-8">
+        {group.figures.map((f) => (
+          <div key={f.value} className="flex flex-col gap-1.5">
+            <p
+              className={`${mono} text-[clamp(26px,3.2vw,34px)] leading-none font-medium tracking-[-0.03em] whitespace-nowrap`}
+            >
+              {f.value}
+              <span className="text-[16px] tracking-normal text-home-muted">{f.unit}</span>
             </p>
-          </li>
-          <li className="flex flex-col gap-3 border-t border-home-line pt-5">
-            <h3 className="font-display text-[22px] leading-[1.25] font-semibold">Quality is a gate</h3>
-            <p className="text-[15px] text-pretty text-home-muted">
-              A faster config is selected only if it passes the quality gate against BF16. On Qwen3 8B chat, FP8
-              weights with an FP8 KV cache held <span className={figure}>{METHOD_FIGURES.loadRatio}</span> BF16&apos;s load for{" "}
-              <span className={figure}>{METHOD_FIGURES.costShare}</span> of its blended cost. Its gate was inconclusive,
-              so it was not selected.
-            </p>
-          </li>
-          <li className="flex flex-col gap-3 border-t border-home-line pt-5">
-            <h3 className="font-display text-[22px] leading-[1.25] font-semibold">Prepaid, so no surprise invoice</h3>
-            <p className="text-[15px] text-pretty text-home-muted">
-              Every request is checked against your balance before it runs. Usage, balance and keys are in the dashboard.
-            </p>
-          </li>
-        </ul>
+            <p className="text-[13px] text-home-muted">{f.caption}</p>
+          </div>
+        ))}
       </div>
-    </section>
+      <p className="mt-4 max-w-[52ch] text-[15px] text-pretty text-home-muted">{children}</p>
+    </div>
   );
 }
 
@@ -143,6 +102,126 @@ function DetailParts({ detail }: { detail: string }) {
   ));
 }
 
+/**
+ * A load in the table's right-aligned column: an integer gets an invisible ".000" so its
+ * units digit sits under those of "2.213" and "5.239". Nothing prints "2.000".
+ */
+function AlignedLoad({ value }: { value: string }) {
+  return (
+    <>
+      {value}
+      {value.includes(".") ? null : (
+        <span aria-hidden="true" className="invisible">
+          .000
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Below lg: one card per config, every field labelled. */
+function ResultCards() {
+  return (
+    <ul className="divide-y divide-home-line overflow-hidden rounded-[3px] border border-home-line lg:hidden">
+      {RESULT_ROWS.map((r) => (
+        <li key={r.detail} className={`flex flex-col gap-3 p-5 ${r.selected ? "bg-home-raised" : "bg-home-ground"}`}>
+          <div className="flex items-start justify-between gap-3">
+            <span className="font-display text-[18px] leading-[1.25] font-semibold">{r.name}</span>
+            <span className="shrink-0">
+              <Verdict selected={r.selected} />
+            </span>
+          </div>
+          <p className={`${mono} text-[13px] text-home-muted`}>
+            <DetailParts detail={r.detail} />
+          </p>
+          {/* Three columns from md: below it a third column is too narrow for the gate's note, which does not wrap. */}
+          <dl className="grid grid-cols-2 gap-4 md:grid-cols-3">
+            <div className="flex flex-col gap-1.5">
+              <dt className={fieldLabel}>Req/s at target</dt>
+              <dd>
+                <span className={`${mono} block text-[17px] leading-[1.3]`}>{r.load}</span>
+                <span className={`${mono} block text-[12px] text-home-muted`}>fails at {r.failsAt}</span>
+              </dd>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <dt className={fieldLabel}>Blended cost / 1M</dt>
+              <dd className={`${mono} text-[17px] leading-[1.3]`}>{r.cost}</dd>
+            </div>
+            <div className="col-span-2 flex flex-col gap-1.5 md:col-span-1">
+              <dt className={fieldLabel}>Quality gate</dt>
+              <dd>
+                <Gate row={r} />
+              </dd>
+            </div>
+          </dl>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** From lg: the same rows as a table. */
+function ResultTable() {
+  return (
+    <div className="hidden overflow-hidden rounded-[3px] border border-home-line bg-home-ground lg:block">
+      <table className="w-full border-collapse text-[15px]">
+        <caption id="results-caption" className="sr-only">
+          Lab results for three configs
+        </caption>
+        <thead>
+          <tr className="border-b border-home-line">
+            <th scope="col" className={`${tableHead} w-[31%] px-5 text-left`}>
+              Config
+            </th>
+            <th scope="col" className={`${tableHead} w-[15%] px-5 text-right`}>
+              Req/s at target
+            </th>
+            <th scope="col" className={`${tableHead} w-[15%] px-5 text-right`}>
+              Blended cost / 1M
+            </th>
+            <th scope="col" className={`${tableHead} w-[25%] px-5 text-left`}>
+              Quality gate
+            </th>
+            <th scope="col" className={`${tableHead} w-[14%] px-5 text-left`}>
+              Lab verdict
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {RESULT_ROWS.map((r) => (
+            <tr
+              key={r.detail}
+              className={`border-b border-home-line last:border-b-0 ${r.selected ? "bg-home-raised" : "bg-home-ground"}`}
+            >
+              <th scope="row" className="px-5 py-4 text-left align-middle font-normal">
+                <span className="block font-semibold">{r.name}</span>
+                <span className={`${mono} block text-[13px] text-home-muted`}>
+                  <DetailParts detail={r.detail} />
+                </span>
+              </th>
+              <td className="px-5 py-4 text-right align-middle">
+                <span className={`${mono} block text-[15px] whitespace-nowrap`}>
+                  <AlignedLoad value={r.load} />
+                </span>
+                <span className={`${mono} block text-[12px] whitespace-nowrap text-home-muted`}>
+                  fails at <AlignedLoad value={r.failsAt} />
+                </span>
+              </td>
+              <td className={`${mono} px-5 py-4 text-right align-middle text-[15px]`}>{r.cost}</td>
+              <td className="px-5 py-4 align-middle">
+                <Gate row={r} />
+              </td>
+              <td className="px-5 py-4 align-middle">
+                <Verdict selected={r.selected} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function Results() {
   return (
     <section
@@ -150,89 +229,34 @@ export function Results() {
       aria-labelledby="results-heading"
       className="scroll-mt-6 border-y border-home-line bg-home-surface"
     >
-      <div className={`${container} flex flex-col gap-8 py-16 lg:py-[88px]`}>
-        <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-4">
-          <div className="flex flex-col gap-3">
-            <p className={eyebrow}>Results</p>
-            <h2 id="results-heading" className={h2}>
-              Measured in the open
-            </h2>
-          </div>
-          <a href={RESULTS_URL} className={`${textLink} inline-flex min-h-11 items-center gap-3 font-semibold no-underline`}>
+      <div className={`${container} flex flex-col gap-10 py-16 lg:py-24`}>
+        <div className="flex flex-wrap items-baseline-last justify-between gap-x-12 gap-y-4">
+          <h2 id="results-heading" className={h2}>
+            Measured before it is priced.
+          </h2>
+          <a href={RESULTS_URL} className={`${textLink} inline-flex min-h-11 items-center font-semibold underline`}>
             See all results
-            <ArrowLong />
           </a>
         </div>
-        <div className="relative">
-          <div
-            role="region"
-            aria-labelledby="results-caption"
-            tabIndex={0}
-            className="overflow-x-auto rounded-[3px] border border-home-line bg-home-ground focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-home-gold"
-          >
-            <table className="w-full min-w-[760px] border-collapse text-[15px] lg:min-w-0">
-              <caption id="results-caption" className="sr-only">
-                Lab results for three configs
-              </caption>
-              <thead>
-                <tr className="border-b border-home-line">
-                  <th scope="col" className={`${tableHead} sticky left-0 z-[1] w-[31%] bg-home-ground px-5 text-left`}>
-                    Config
-                  </th>
-                  <th scope="col" className={`${tableHead} w-[18%] px-5 text-right`}>
-                    Load at target (req/s)
-                  </th>
-                  <th scope="col" className={`${tableHead} w-[17%] px-5 text-right`}>
-                    Our cost per 1M tokens, blended
-                  </th>
-                  <th scope="col" className={`${tableHead} w-[21%] px-5 text-left`}>
-                    Quality gate
-                  </th>
-                  <th scope="col" className={`${tableHead} w-[13%] px-5 text-left`}>
-                    Lab verdict
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {RESULT_ROWS.map((r) => {
-                  const bg = r.selected ? "bg-home-raised" : "bg-home-ground";
-                  return (
-                    <tr key={r.detail} className={`border-b border-home-line last:border-b-0 ${bg}`}>
-                      <th scope="row" className={`sticky left-0 z-[1] px-5 py-4 text-left align-middle font-normal ${bg}`}>
-                        <span className="block font-semibold">{r.name}</span>
-                        <span className={`${mono} block text-[13px] text-home-muted`}>
-                          <DetailParts detail={r.detail} />
-                        </span>
-                      </th>
-                      <td className="px-5 py-4 text-right align-middle">
-                        <span className={`${mono} block text-[15px] whitespace-nowrap`}>{r.load}</span>
-                        <span className={`${mono} block text-[12px] whitespace-nowrap text-home-muted`}>fails at {r.failsAt}</span>
-                      </td>
-                      <td className={`${mono} px-5 py-4 text-right align-middle text-[15px]`}>{r.cost}</td>
-                      <td className="px-5 py-4 align-middle">
-                        <Gate row={r} />
-                      </td>
-                      <td className="px-5 py-4 align-middle">
-                        <Verdict selected={r.selected} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {/* Below lg the table scrolls sideways: a fade on the right edge shows there is more. */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-px right-px w-8 rounded-r-[3px] bg-linear-to-l from-home-ground to-transparent lg:hidden"
-          />
+        <div className="grid grid-cols-1 gap-10 md:grid-cols-2 md:gap-12">
+          <RuleGroup group={LIMITS[0]}>
+            A load counts only if the upper end of each p95&apos;s 95% interval, over three runs, stays inside the
+            target. Every price is set at that load.
+          </RuleGroup>
+          <RuleGroup group={LIMITS[1]}>
+            A faster config is selected only if it passes the quality gate against BF16. On Qwen3 8B chat, FP8 weights
+            with an FP8 KV cache held <span className={figure}>{METHOD_FIGURES.loadRatio}</span> BF16&apos;s load for{" "}
+            <span className={figure}>{METHOD_FIGURES.costShare}</span> of its blended cost. Its gate was inconclusive, so
+            it was not selected.
+          </RuleGroup>
         </div>
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
+          <ResultCards />
+          <ResultTable />
           <p className="text-[14px] text-pretty text-home-muted">
             Our measured cost to serve, at each run&apos;s October 2026 GPU price; not a customer price. Loads compare
             only within one workload.
           </p>
-          <p className="text-[15px] text-home-muted">The bench, the quality gate and the platform are open source.</p>
         </div>
       </div>
     </section>
@@ -242,59 +266,37 @@ export function Results() {
 // ---------------------------------------------------------------------------
 
 const STEPS = [
-  { n: "01", title: "Your client", body: "The OpenAI SDK, or any OpenAI-style client." },
-  { n: "02", title: "Gateway", body: "OpenAI-compatible, with streaming. Keys, rate limits and balance checks." },
-  { n: "03", title: "Pool manager", body: "Starts GPU pods on demand and stops them when idle." },
-  { n: "04", title: "GPU pods on RunPod", body: "Mutual TLS to the gateway." },
+  { title: "Gateway", body: "OpenAI-compatible, with streaming. Keys, rate limits and balance checks." },
+  { title: "Pool manager", body: "Starts GPU pods on demand and stops them when idle." },
+  { title: "GPU pods on RunPod", body: "Mutual TLS to the gateway." },
 ] as const;
-
-function FlowArrow() {
-  return (
-    <span aria-hidden="true" className="flex items-center justify-center">
-      {/* Below lg: a vertical line with a down triangle. */}
-      <span className="flex h-7 flex-col items-center lg:hidden">
-        <span className="h-5 w-px bg-home-muted" />
-        <span className="size-0 border-x-4 border-t-[6px] border-x-transparent border-t-home-muted" />
-      </span>
-      {/* lg and up: a horizontal line with a right triangle. */}
-      <span className="hidden w-full items-center lg:flex">
-        <span className="h-px flex-1 bg-home-muted" />
-        <span className="size-0 border-y-4 border-l-[6px] border-y-transparent border-l-home-muted" />
-      </span>
-    </span>
-  );
-}
 
 export function Architecture() {
   return (
     <section aria-labelledby="architecture-heading">
-      <div className={`${container} flex flex-col gap-10 py-16 lg:py-24`}>
-        <div className="flex flex-col gap-3">
-          <p className={eyebrow}>Architecture</p>
-          <h2 id="architecture-heading" className={h2}>
+      <div
+        className={`${container} grid grid-cols-1 gap-8 py-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14 lg:py-16`}
+      >
+        <div className="flex flex-col gap-4">
+          <h2 id="architecture-heading" className={h2Small}>
             From your client to a GPU.
           </h2>
+          <p className="text-[15px] text-pretty text-home-muted">
+            Around it: prepaid, double-entry billing with Stripe Checkout; a dashboard with keys, usage and a playground;
+            AWS infrastructure defined in Terraform.
+          </p>
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_36px_1fr_36px_1fr_36px_1fr] lg:items-stretch">
-          {STEPS.map((s, i) => (
-            <div key={s.n} className="contents">
-              {i > 0 ? <FlowArrow /> : null}
-              <div
-                className={`flex flex-col gap-1.5 rounded-[3px] border border-home-line p-5 ${
-                  i === STEPS.length - 1 ? "bg-home-raised" : "bg-home-surface"
-                }`}
-              >
-                <span className={`${mono} text-[12px] text-home-muted`}>{s.n}</span>
-                <h3 className="font-display text-[20px] leading-[1.25] font-semibold">{s.title}</h3>
-                <p className="text-[14px] text-home-muted">{s.body}</p>
-              </div>
+        <dl>
+          {STEPS.map((s) => (
+            <div
+              key={s.title}
+              className="border-t border-home-line py-4 last:border-b sm:grid sm:grid-cols-[200px_1fr] sm:gap-6"
+            >
+              <dt className="font-display text-[18px] leading-[1.35] font-semibold">{s.title}</dt>
+              <dd className="mt-1 text-[15px] text-home-muted sm:mt-0">{s.body}</dd>
             </div>
           ))}
-        </div>
-        <p className="border-t border-home-line pt-5 text-[16px] text-pretty text-home-muted">
-          Around it: prepaid, double-entry billing with Stripe Checkout; a dashboard with keys, usage and a playground;
-          AWS infrastructure defined in Terraform.
-        </p>
+        </dl>
       </div>
     </section>
   );
@@ -309,7 +311,6 @@ export function Closing({ promo }: { promo: string }) {
         className={`${container} grid grid-cols-1 gap-8 py-14 lg:grid-cols-[1fr_auto] lg:items-end lg:gap-16 lg:py-[72px]`}
       >
         <div className="flex flex-col gap-3">
-          <p className={eyebrow}>Access</p>
           <h2
             id="access-heading"
             className="font-display text-[clamp(28px,5vw,40px)] leading-[1.05] font-bold tracking-[-0.02em] text-balance"
@@ -337,7 +338,6 @@ export function Closing({ promo }: { promo: string }) {
         <div className="flex flex-col items-stretch gap-3 sm:items-start">
           <Link href="/signin" className={`${btnMain} min-h-[52px] px-6 text-[16px]`}>
             Request access
-            <ArrowShort />
           </Link>
           <p className="text-[14px] text-home-muted">
             Have an account?{" "}
