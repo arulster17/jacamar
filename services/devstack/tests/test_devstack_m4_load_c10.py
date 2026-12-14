@@ -141,7 +141,8 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert n["verdict"] == "pass" and len(n["attempts"]) == 1
     assert n["rate_req_s"] == pytest.approx(RATE_8B) and n["gpus"] == 1
     assert n["lab"]["ttft_p95_ms"]["hi"] == pytest.approx(360.854)
-    assert set(n["rules"]) == {"a", "b", "c", "c2", "r", "bare", "order"}
+    # "noise": the noise rule's text (the operator's proposal until the owner's yes).
+    assert set(n["rules"]) == {"a", "b", "c", "c2", "r", "bare", "order", "noise"}
     attempt = n["attempts"][0]
     # G0 D0 B0 | B1 D1 G1 | B2 D2 G2 (the bare arm B, the package's order): each plan on all
     # three arms, never two gateway repetitions in a row; without B the gateway and direct
@@ -164,9 +165,10 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert attempt["verdict"] == "pass" and attempt["rtt_p95_ms"] == pytest.approx(10.0)
     assert attempt["rtt"]["gateway_hist_p95_ms"] == pytest.approx(23.5)
     assert attempt["rtt"]["c_term_source"] == "histogram bucket lower edge"
-    # (c) against the bare arm B (290 ms): B + the TTFT allowance + R_c + §9 Q3's 10 ms.
-    assert attempt["bounds"]["c"]["ttft_p95_ms_max"] == pytest.approx(290.0 + 10.0 + 10.0 + 10)
-    assert attempt["bounds"]["a"]["ttft_p95_ms_max"] == pytest.approx(290.0 + 10.0 + 21.0)
+    # (c) against the bare arm B (290 ms): B + the TTFT allowance (20 ms, the owner's
+    # decision A of 2026-12-14) + R_c + §9 Q3's 10 ms.
+    assert attempt["bounds"]["c"]["ttft_p95_ms_max"] == pytest.approx(290.0 + 20.0 + 10.0 + 10)
+    assert attempt["bounds"]["a"]["ttft_p95_ms_max"] == pytest.approx(290.0 + 20.0 + 21.0)
     assert attempt["gates"]["bare"]["source"] == "measured"
     assert attempt["product"] == [] and attempt["rules"] == dict.fromkeys(
         ["c", "r", "a", "b", "c2"], "pass"
@@ -182,7 +184,7 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert attempt["rtt"]["direct_raw"]["p95_ms"] == pytest.approx(21.0)
     # (a) against B (290 ms) + the TTFT allowance + that RTT term; the Lab row is not a
     # bound, only information beside the rules.
-    assert gates["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 10.0 + 21.0, abs=1e-3)
+    assert gates["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 20.0 + 21.0, abs=1e-3)
     assert gates["a"]["tpot_p95_ms"]["bound"] == pytest.approx(30.0 + 1.0)
     assert gates["a"]["output_tok_s"]["bound"] == pytest.approx(
         0.99 * est["direct"]["output_tok_s"]["mean"], abs=1e-3
@@ -271,22 +273,22 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
 def test_c10_rtt_term_is_never_inside_a_bucket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(c) against the bare arm B (290 ms): 325 ms on the gateway path would pass with the
-    histogram's interpolated RTT term (B + 10 + 23.5 + 10 = 333.5) but not with the
-    bucket's lower edge (B + 10 + 10 + 10 = 320): (c) misses (§9 Q11, audit 2.7). 320 ms
-    passes."""
-    ctx, _, _, box = setup(tmp_path, monkeypatch, {"ttft": 0.325})
-    box.direct_profiles = [{"ttft": 0.316}]
+    """(c) against the bare arm B (290 ms): 335 ms on the gateway path would pass with the
+    histogram's interpolated RTT term (B + 20 + 23.5 + 10 = 343.5; 20 ms the TTFT
+    allowance, the owner's decision A) but not with the bucket's lower edge (B + 20 + 10 +
+    10 = 330): (c) misses (§9 Q11, audit 2.7). 330 ms passes."""
+    ctx, _, _, box = setup(tmp_path, monkeypatch, {"ttft": 0.335})
+    box.direct_profiles = [{"ttft": 0.326}]
     res = run_c10(ctx)
     assert res.status == "FAIL" and len(res.numbers["attempts"]) == 1
-    assert res.numbers["attempts"][0]["misses"][0].startswith("TTFT p95 325.0 > 320.000")
-    ctx, _, _, box = setup(tmp_path / "ok", monkeypatch, {"ttft": 0.320})
-    box.direct_profiles = [{"ttft": 0.315}]
+    assert res.numbers["attempts"][0]["misses"][0].startswith("TTFT p95 335.0 > 330.000")
+    ctx, _, _, box = setup(tmp_path / "ok", monkeypatch, {"ttft": 0.330})
+    box.direct_profiles = [{"ttft": 0.325}]
     assert run_c10(ctx).status == "PASS"
     # Metrics gone after the preflight: no RTT samples, so (c) adds 0 ms and misses. A miss
     # stays a miss although the gateway windows are also invalid now.
-    ctx, _, _, box = setup(tmp_path / "b", monkeypatch, {"ttft": 0.320})
-    box.direct_profiles = [{"ttft": 0.315}]
+    ctx, _, _, box = setup(tmp_path / "b", monkeypatch, {"ttft": 0.330})
+    box.direct_profiles = [{"ttft": 0.325}]
     box.metrics_fail_from = 3
     res = run_c10(ctx)
     first = res.numbers["attempts"][0]

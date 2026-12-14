@@ -967,8 +967,9 @@ def test_a_paid_c10_s_records_say_the_arm_ran(
 
 def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge() -> None:
     """The approved allowances and B's new validity numbers live only in `m4_c10_judge`
-    (one place, under the block that says they were approved on 2026-12-13, §9 item 28);
-    no other source file assigns them, and no rule text or attempt says they are not
+    (one place, under the block that says they were approved on 2026-12-13, §9 item 28,
+    and that the TTFT allowance was moved by the owner's decision A of 2026-12-14); no
+    other source file assigns them, and no rule text or attempt says they are not
     approved."""
     names = [
         "BARE_CLIENT_AGREE_MS", "BARE_TTFT_ALLOWANCE_MS", "BARE_TPOT_ALLOWANCE_MS",
@@ -976,7 +977,7 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
         "BARE_LOOP_LAG_ASYM_MS", "BARE_CACHE_FRACTION_GAP", "BARE_NR_THROTTLED_RISE_MAX",
         "BARE_VLLM_TTFT_MEAN_GAP_MS", "BARE_CHUNK_GAP_MS", "BARE_SAMPLER_MIN_LINES_FRACTION",
         "BARE_GUARD_SUMMARY_EVERY_S", "BARE_ROW_ROUNDING_MS", "BARE_START_ALIGN_MAX_S",
-        "BARE_SAMPLER_MAX_GAP_S", "BARE_SIGN_LATENCY_S",
+        "BARE_SAMPLER_MAX_GAP_S", "BARE_SIGN_LATENCY_S", "TTFT_ALLOWANCE_DECIDED_ON",
     ]  # fmt: skip
     text = {p.name: p.read_text(encoding="utf-8") for p in SRC.glob("*.py")}
     for name in names:
@@ -990,11 +991,27 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
     assert "APPROVED by the owner on 2026-12-13T03:39:01Z" in block
     assert "NOT APPROVED" not in block.upper()
     assert judge.APPROVED_ON == "2026-12-13T03:39:01Z"
-    for key in ("a", "c", "bare"):
-        assert judge.RULES[key].endswith(" (approved 2026-12-13, §9 item 28)"), key
+    # The owner's decision A (2026-12-14T00:44:10.460Z, by name) moved one number of the
+    # package after a run: the TTFT allowance of (a) and (c), 10 -> 20 ms. Its own time is
+    # recorded beside APPROVED_ON, which stays the package's yes; (a)'s and (c)'s texts say
+    # both, the bare arm's text (no TTFT allowance in it) only the package's.
+    assert judge.TTFT_ALLOWANCE_DECIDED_ON == "2026-12-14T00:44:10.460Z"
+    for key in ("a", "c"):
+        assert judge.RULES[key].endswith(
+            " (approved 2026-12-13, §9 item 28; the TTFT allowance 20 ms by the owner's"
+            " decision A, 2026-12-14T00:44:10.460Z)"
+        ), key
+    assert judge.RULES["bare"].endswith(" (approved 2026-12-13, §9 item 28)")
     assert not [k for k, v in judge.RULES.items() if "not approved" in v.lower()]
     assert not hasattr(judge, "_PROPOSED")
     assert "never moved after a run" in block
+    # ... except by the owner's own decision by name, and the block names the one there is.
+    flat = re.sub(r"\n#\s*", " ", block)  # the comment's lines joined
+    assert (
+        "never moved after a run (the trial pod's run included), except by the owner's own"
+        " decision by name" in flat
+    )
+    assert "by the owner's decision A of 2026-12-14T00:44:10.460Z" in flat
     # The copied validity numbers are the direct path's own, by reference.
     assert judge.BARE_SEND_LAG_P99_MS == judge.SEND_LAG_P99_MS == load.SEND_LAG_P99_MS == 50.0
     assert judge.BARE_LOOP_LAG_ASYM_MS == judge.LOOP_LAG_ASYM_MS
@@ -1002,7 +1019,12 @@ def test_every_bare_allowance_and_validity_number_is_defined_once_in_the_judge()
     assert (judge.BARE_CPU_AT_LIMIT_PCT, judge.BARE_CPU_RUN) == (
         judge.GEN_CPU_AT_LIMIT_PCT, judge.GEN_CPU_RUN,
     )  # fmt: skip
-    assert judge.BARE_TTFT_ALLOWANCE_MS == judge.GATEWAY_BUDGET_MS  # copied, its own name
+    # The TTFT allowance is no longer copied from the gateway budget (the owner's decision
+    # A): 20 ms from the f6ed82b run's pod-hop figures; the gateway budget stays 10 ms and
+    # stays (c)'s own extra term (`test_devstack_m4_c10_noise.py` checks the 20 ms against
+    # the owner's 12 ms test on those figures).
+    assert judge.BARE_TTFT_ALLOWANCE_MS == 20.0
+    assert judge.GATEWAY_BUDGET_MS == 10.0
     assert judge.BARE_TOK_S_FRACTION == 1 - judge.MAX_ERROR_RATE  # copied
     assert judge.BARE_CHUNK_GAP_MS == judge.SEND_LAG_P99_MS  # copied, its own name
     # The start lead: the judge's value; the driver's name for it only reads it.
