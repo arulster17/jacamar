@@ -21,9 +21,11 @@ below.
 The noise rule (`noise_ms`, `term_inconclusive`; the owner's decision B, item 1, of
 2026-12-14T00:44:10.460Z, exact: "1. A C10 miss smaller than the run's own measured noise
 is INCONCLUSIVE, not FAIL, and may be measured again on the same release. A pass still
-needs a run under the limit."). The owner's words give no formula; the formula below is
-the operator's proposal, made the rule only by the owner's yes (`NOISE_RULE_APPROVED_ON`,
-"PENDING-OWNER-YES" until then). Only the TTFT and TPOT terms of rules (a), (b), (c) and
+needs a run under the limit."). The owner's words give no formula; the formula below was
+the operator's proposal, approved by the owner's yes of 2026-12-14T04:28:36.556Z
+(`NOISE_RULE_APPROVED_ON`; exact: "Yes to A and B as written in your message and in
+WORDING.md, with your readings and your five choices as they are. B7: agreed, not in this
+release."; M4 spec §9 item 30). Only the TTFT and TPOT terms of rules (a), (b), (c) and
 c2: for each, d_i is the term's left figure minus its right figure in repetition i (the
 rule's fixed additions left out; (a)'s TTFT reads D'_i, (b) D as measured, and with B
 incomplete B_i are the figures of the B the miss stands on); the noise is the sample
@@ -120,7 +122,7 @@ replaces the Lab terms of (a) and (c) for every C10 the driver judges, on any re
 paid session without a bare arm has (a) and (c) NOT RUN.
 
 Verdict (`verdict`, §9 Q11: "A miss is a fail", the user, 2026-12-05; with the noise rule
-above, the operator's proposal until the owner's yes). Each rule is judged on its own
+above, approved by the owner's yes of 2026-12-14T04:28:36.556Z). Each rule is judged on its own
 inputs:
 
 1. Product events are misses whatever else was measured (`product`): the gateway at its
@@ -432,14 +434,16 @@ BARE_WINDOW_WAIT_SLICE_S = 1.0
 # than the run's own measured noise is INCONCLUSIVE, not FAIL, and may be measured again on
 # the same release. A pass still needs a run under the limit." The owner's words give no
 # formula: everything below (the terms, the noise figure, the allowance cap, the verdict
-# order) is the operator's proposal (the CLAUDE.md bullet "M4 C10 noise", items (1) to
-# (4), shown to the owner on 2026-12-14), and becomes the rule only with the owner's yes.
+# order) was the operator's proposal (the CLAUDE.md bullet "M4 C10 noise", items (1) to
+# (7), shown to the owner on 2026-12-14), approved by the owner's yes of
+# 2026-12-14T04:28:36.556Z, exact: "Yes to A and B as written in your message and in
+# WORDING.md, with your readings and your five choices as they are. B7: agreed, not in this
+# release." (M4 spec §9 item 30).
 #
 # The time of that yes, recorded with the noise figures in each attempt
-# (`gates.noise.approved_on`). "PENDING-OWNER-YES" until the owner says yes: a test
-# (`test_the_noise_rule_waits_for_the_owner_s_yes`) fails on purpose while it is not a UTC
-# time, so this code cannot merge as an approved rule before the yes is recorded here.
-NOISE_RULE_APPROVED_ON = "PENDING-OWNER-YES"
+# (`gates.noise.approved_on`). A test (`test_the_noise_rule_waits_for_the_owner_s_yes`)
+# pins its form, a UTC time as the record of the owner's words gives it.
+NOISE_RULE_APPROVED_ON = "2026-12-14T04:28:36.556Z"
 # A C10 attempt's verdict, and a rule's state, when its only misses are inconclusive term
 # misses (`term_inconclusive`): never a pass, never a FAIL, never re-run in the session.
 INCONCLUSIVE = "inconclusive"
@@ -691,7 +695,8 @@ _APPROVED_A = (
     " (approved 2026-12-13, §9 item 28; the TTFT allowance 20 ms by the owner's decision A,"
     f" {TTFT_ALLOWANCE_DECIDED_ON})"
 )
-# The noise rule's label: the operator's proposal until the owner's yes is recorded.
+# The noise rule's label: the owner's yes (`NOISE_RULE_APPROVED_ON`); the first form was the
+# label while the placeholder stood, before the yes.
 _NOISE_LABEL = (
     " (the operator's proposal, not yet the owner's rule)"
     if NOISE_RULE_APPROVED_ON == "PENDING-OWNER-YES"
@@ -2194,7 +2199,7 @@ def judge_attempt(
             else NOT_RUN
         ),
     }
-    # The noise rule (the operator's proposal until the owner's yes, NOISE_RULE_APPROVED_ON):
+    # The noise rule (approved by the owner's yes, NOISE_RULE_APPROVED_ON):
     # every TTFT and TPOT term of (a), (b), (c) and c2 recorded with its inputs, missed or
     # not; a rule whose every miss is an inconclusive term miss becomes INCONCLUSIVE.
     terms = noise_terms(

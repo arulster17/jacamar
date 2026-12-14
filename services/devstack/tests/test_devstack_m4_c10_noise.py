@@ -1,6 +1,7 @@
 """C10's TTFT allowance of 20 ms (the owner's decision A, 2026-12-14T00:44:10.460Z, by name)
 and the noise rule (the owner's decision B, item 1, same message; its formula the
-operator's proposal until the owner's yes, `m4_c10_judge.NOISE_RULE_APPROVED_ON`): the pure
+operator's proposal, approved by the owner's yes of 2026-12-14T04:28:36.556Z,
+`m4_c10_judge.NOISE_RULE_APPROVED_ON`): the pure
 functions (`noise_ms`, `term_inconclusive`, `noise_cap`, `noise_state`, `verdict`), the
 judge's record of every term's inputs, the verdict order with an inconclusive miss, and the
 driver's INCONCLUSIVE status and exit code 6. The stored f6ed82b run is never re-judged:
@@ -451,10 +452,10 @@ def test_report_items_problems_reads_inconclusive_as_neither_pass_nor_fail() -> 
 
 
 def test_the_noise_rule_waits_for_the_owner_s_yes() -> None:
-    """Fails on purpose until the owner says yes to the noise rule's wording (the CLAUDE.md
-    bullet "M4 C10 noise"): `NOISE_RULE_APPROVED_ON` must then hold the time of that yes, as
-    the record of the owner's words gives it (YYYY-MM-DDTHH:MM:SS, optional fraction, Z).
-    Until then the rule is the operator's proposal, and this branch must not merge."""
+    """The owner said yes to the noise rule's wording (the CLAUDE.md bullet "M4 C10 noise")
+    at 2026-12-14T04:28:36.556Z: `NOISE_RULE_APPROVED_ON` holds the time of that yes, as the
+    record of the owner's words gives it (YYYY-MM-DDTHH:MM:SS, optional fraction, Z). This
+    test pins that form (it failed on purpose while the placeholder stood, before the yes)."""
     assert re.fullmatch(
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z", judge.NOISE_RULE_APPROVED_ON
     ), (

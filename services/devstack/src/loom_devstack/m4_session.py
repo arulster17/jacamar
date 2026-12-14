@@ -346,7 +346,8 @@ class Pending(Exception):
 # C10's noise rule (the owner's decision B, item 1, at 2026-12-14T00:44:10.460Z, exact: "1. A
 # C10 miss smaller than the run's own measured noise is INCONCLUSIVE, not FAIL, and may be
 # measured again on the same release. A pass still needs a run under the limit."; its
-# formula, `m4_c10_judge.term_inconclusive`, the operator's proposal until the owner's yes):
+# formula, `m4_c10_judge.term_inconclusive`, approved by the owner's yes of
+# 2026-12-14T04:28:36.556Z, `m4_c10_judge.NOISE_RULE_APPROVED_ON`):
 # C10's status when its verdict is "inconclusive". Never a pass and never a FAIL: the
 # session cannot pass (`M4Report.passed`) and exits `EXIT_INCONCLUSIVE` when nothing failed
 # and no stop fired. The two-in-a-row stop on one release is counted by the operator's kit
