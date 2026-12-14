@@ -37,7 +37,15 @@ from loom_devstack import m4_c10_bare as bare_client
 from loom_devstack import m4_c10_direct as client
 from loom_devstack import m4_items_load as load
 from loom_devstack.acceptance import AcceptanceError, ItemResult
-from loom_devstack.m4_session import MODEL_OF, M4Start, NotRun, SessionCtx, Tenant
+from loom_devstack.m4_session import (
+    INCONCLUSIVE,
+    MODEL_OF,
+    Inconclusive,
+    M4Start,
+    NotRun,
+    SessionCtx,
+    Tenant,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 KEY = "loom_sk_c10tenantsecret"
@@ -802,5 +810,8 @@ def run_c10(ctx: SessionCtx) -> ItemResult:
         res.notes.append(str(e))
     except NotRun as e:  # as the session's item runner records it
         res.status = "NOT RUN"
+        res.notes.append(str(e))
+    except Inconclusive as e:  # as the session's item runner records it (the noise rule)
+        res.status = INCONCLUSIVE
         res.notes.append(str(e))
     return res

@@ -117,8 +117,10 @@ from loom_devstack.m4_session import (
     CGROUP_REOPENS_FORMAT,
     CGROUP_STOP,
     CGROUP_STOPS_IN_ROW_MAX,
+    EXIT_INCONCLUSIVE,
     FALLBACK_SETTLE_S,
     FP8_SMOKE_CAP_USD,
+    INCONCLUSIVE,
     ITEMS,
     M4_CAP_REASON,
     M4_CAP_USD,
@@ -140,6 +142,7 @@ from loom_devstack.m4_session import (
     SIGNAL_SETTLE_S,
     START_FILE,
     TIME_BOX_S,
+    Inconclusive,
     Lead,
     M4Report,
     M4Start,
@@ -1176,6 +1179,11 @@ def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], l
                 f"{name} {st} (its verdict waits for the console look: `loom-m4-acceptance"
                 f" c18-look --phase {phase}`{late})"
             )
+        elif st == INCONCLUSIVE:  # C10's noise rule: never a pass, never a FAIL
+            incomplete.append(
+                f"{name} {st} (a miss smaller than the run's own noise: not a pass and not a"
+                " FAIL; C10 may be measured again in a new session on the same release)"
+            )
         else:
             fails.append(f"{name} {st}")
     missing = sorted(expected_items(phase) - set(status))
@@ -1859,7 +1867,8 @@ def run_item(
     ctx: SessionCtx, key: str, fn: Callable[..., Any], *extra: Any, record: bool = True
 ) -> ItemResult:
     """Run one item: time it, record its window, catch its failure (the session goes on),
-    `NotRun` (status NOT RUN), and let a `SessionStop` through after recording it."""
+    `NotRun` (status NOT RUN), `Pending` (PENDING), `Inconclusive` (INCONCLUSIVE, C10's
+    noise rule), and let a `SessionStop` through after recording it."""
     res = ItemResult(key, TITLES[key])
     say(f"\n== {key}: {res.title}")
     start = ctx.clock.now()
@@ -1871,6 +1880,9 @@ def run_item(
         res.notes.append(str(e))
     except Pending as e:  # C18's verdict waits for the console look (`c18-look`)
         res.status = PENDING
+        res.notes.append(str(e))
+    except Inconclusive as e:  # C10's noise rule: never a pass, never a FAIL
+        res.status = INCONCLUSIVE
         res.notes.append(str(e))
     except SessionStop as e:
         res.status = "FAIL"
@@ -2434,6 +2446,13 @@ def summary(ctx: SessionCtx) -> None:
         for i in r.items:
             if i.status == "FAIL":
                 say(f"{i.item} recorded FAIL: does not count (reading 1)")
+    elif r.exit_code == EXIT_INCONCLUSIVE:
+        say(
+            f"C10 INCONCLUSIVE (exit {EXIT_INCONCLUSIVE}): {', '.join(r.inconclusive)}: a miss"
+            " smaller than the run's own noise; not a pass and not a FAIL; nothing failed;"
+            " C10 may be measured again in a new session on the same release (the kit"
+            " counts such sessions in a row)"
+        )
     elif not r.passed and not r.failed:
         say(
             f"incomplete (exit 4): not run {r.not_run or '-'}, pending {r.pending or '-'},"
@@ -2801,10 +2820,13 @@ def m4_verdict(
     rehearsal, the 8B's and the 70B's own reports (each recomputed from its items,
     `check_session_report`), all of one release, the last teardown (C18 PASS in mode m3),
     and m4-start.json (M4's start, the FP8 smoke recorded as passed before the 70B).
-    Returns (the verdict document, the exit code: 0 passed, 1 something failed, 4
-    incomplete: a report missing or holding a NOT RUN). M4 passes only on exit 0."""
+    Returns (the verdict document, the exit code: 0 passed, 1 something failed, 6
+    (`EXIT_INCONCLUSIVE`) nothing failed and an 8B or 70B report's C10 is INCONCLUSIVE
+    (decided before 4), 4 incomplete: a report missing or holding a NOT RUN). M4 passes
+    only on exit 0."""
     fails: list[str] = []
     incomplete: list[str] = []
+    inconclusive: list[str] = []
     docs = {
         phase: read_json(acceptance_dir / f"m4-{phase}.json")
         for phase in ("rehearse", "8b", "70b", "teardown")
@@ -2831,6 +2853,13 @@ def m4_verdict(
         judge(check_rehearsal(docs["rehearse"], release, domain))
     for phase in ("8b", "70b"):
         judge(check_session_report(docs[phase], phase, release))
+        doc_p = docs[phase]
+        if doc_p is not None and not not_run_stop(doc_p):
+            inconclusive += [
+                f"m4-{phase}.json: {i.get('item')} {INCONCLUSIVE}"
+                for i in doc_p.get("items") or []
+                if isinstance(i, dict) and i.get("status") == INCONCLUSIVE
+            ]
     try:
         start = M4Start.load(acceptance_dir / START_FILE)
     except (OSError, ValueError, KeyError) as e:
@@ -2863,7 +2892,12 @@ def m4_verdict(
         )
     incomplete += [f"{START_FILE}: {p}" for p in start.start_problems()]
     incomplete += [f"{START_FILE}: {p}" for p in start.order_problems()]
-    code = 1 if fails else (4 if incomplete else 0)
+    if fails:
+        code = 1
+    elif inconclusive:
+        code = EXIT_INCONCLUSIVE
+    else:
+        code = 4 if incomplete else 0
     doc = {
         "driver": "loom-m4-acceptance",
         "command": "verdict",
@@ -2875,6 +2909,7 @@ def m4_verdict(
         "exit_code": code,
         "failures": fails,
         "incomplete": incomplete,
+        "inconclusive": inconclusive,
     }
     return doc, code
 
@@ -2889,7 +2924,12 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     except OSError as e:
         say(f"verdict not written to {path}: {e}")
     say(json.dumps(doc, indent=2))
-    say(f"M4 {'PASSED' if code == 0 else 'FAILED' if code == 1 else 'INCOMPLETE'} (exit {code})")
+    if code == EXIT_INCONCLUSIVE:
+        say(f"M4 NOT PASSED: C10 INCONCLUSIVE (exit {code})")
+    else:
+        say(
+            f"M4 {'PASSED' if code == 0 else 'FAILED' if code == 1 else 'INCOMPLETE'} (exit {code})"
+        )
     return code
 
 

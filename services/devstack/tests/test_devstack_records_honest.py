@@ -47,9 +47,11 @@ PASS_CELL = re.compile(r"^(?:pass|passed|met|done|ok)\b", re.IGNORECASE)
 # Every other verdict a verdict table may hold. A table is a verdict table when at least
 # half its verdict cells start with a known word; then every cell must (an unknown word,
 # "verified" or "complete" say, could be a pass the gap scan never reads). "recorded" is
-# for an item with no pass rule ("recorded, not gated"): never a pass.
+# for an item with no pass rule ("recorded, not gated"): never a pass. "inconclusive" is
+# C10's noise rule (the owner's decision B, item 1, 2026-12-14T00:44:10.460Z: "A C10 miss
+# smaller than the run's own measured noise is INCONCLUSIVE, not FAIL"): never a pass.
 NON_PASS_CELL = re.compile(
-    r"^(?:partly|fail|failed|not met|not run|keep|changed|deferred|recorded)\b",
+    r"^(?:partly|fail|failed|not met|not run|keep|changed|deferred|recorded|inconclusive)\b",
     re.IGNORECASE,
 )
 # Words with which a row says that something its pass rule needs was not made or not seen.
@@ -187,9 +189,13 @@ def test_verdict_words() -> None:
         "partly (2026-12-02)",
         "keep",
         "recorded, not gated (no pass rule)",
+        "INCONCLUSIVE (miss 0.132 ms < noise 6.615 ms)",
     ):
         assert known_verdict(v), v
     assert not PASS_CELL.match("recorded, not gated (no pass rule)")
+    # C10's INCONCLUSIVE is a known word and never read as a pass.
+    assert NON_PASS_CELL.match("INCONCLUSIVE (miss 0.132 ms < noise 6.615 ms)")
+    assert not PASS_CELL.match("INCONCLUSIVE (miss 0.132 ms < noise 6.615 ms)")
     for v in ("verified", "complete", "yes", "✓", "1891 pass, 2 known skips"):
         assert not known_verdict(v), v
 

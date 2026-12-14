@@ -158,6 +158,43 @@ def test_a_failed_item_fails(tmp_path: Path) -> None:
     assert code == 1 and any("c10 FAIL" in p for p in doc["failures"]), doc
 
 
+def test_an_inconclusive_c10_exits_6_when_nothing_failed(tmp_path: Path) -> None:
+    """C10's noise rule (the owner's decision B, item 1, 2026-12-14T00:44:10.460Z; its
+    formula the operator's proposal until the owner's yes): an 8B report whose C10 is
+    INCONCLUSIVE is not a pass and not a FAIL; with nothing failed the verdict exits 6,
+    decided before 4 (here the 70B's report is missing too)."""
+    doc, code = verdict(box(tmp_path, **{"8b": report("8b", c10="INCONCLUSIVE"), "70b": None}))
+    assert code == m4.EXIT_INCONCLUSIVE == 6 and not doc["passed"], doc
+    assert doc["failures"] == [] and doc["inconclusive"] == ["m4-8b.json: c10 INCONCLUSIVE"]
+    assert any("c10 INCONCLUSIVE" in p and "m4-8b.json" in p for p in doc["incomplete"])
+    # Any failure still exits 1.
+    (tmp_path / "f").mkdir()
+    doc, code = verdict(
+        box(tmp_path / "f", **{"8b": report("8b", c10="INCONCLUSIVE"),
+                                "70b": report("70b", c11="FAIL")})
+    )  # fmt: skip
+    assert code == 1 and doc["inconclusive"], doc
+
+
+def test_cmd_verdict_says_not_passed_for_an_inconclusive_c10(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    d = box(tmp_path, **{"8b": report("8b", c10="INCONCLUSIVE")})
+    args = m4.parser().parse_args(
+        ["verdict", "--acceptance-dir", str(d), "--domain", DOMAIN, "--release", RELEASE]
+    )
+    assert m4.cmd_verdict(args) == 6
+    assert "M4 NOT PASSED: C10 INCONCLUSIVE" in capsys.readouterr().out
+    assert json.loads((d / m4.VERDICT_FILE).read_text())["exit_code"] == 6
+
+
+def test_the_70b_refuses_after_an_inconclusive_8b() -> None:
+    problems = m4.check_before_70b(
+        report("8b", c10="INCONCLUSIVE"), RELEASE, M4Start(started_at=BASELINE_AT)
+    )
+    assert any("c10 INCONCLUSIVE" in p and "§3 step 4" in p for p in problems), problems
+
+
 def test_a_missing_report_is_incomplete(tmp_path: Path) -> None:
     doc, code = verdict(box(tmp_path, **{"70b": None}))
     assert code == 4 and any("no m4-70b.json" in p for p in doc["incomplete"]), doc

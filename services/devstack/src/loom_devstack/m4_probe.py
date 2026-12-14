@@ -357,7 +357,9 @@ SAMPLER_ON_MIN_LINES_FRACTION = 0.9
 # tenses, as the driver writes them (upper case): a report value that is exactly one of
 # these is an item verdict field, which the probe never writes (`withhold_verdicts`). A
 # lower-case word ("failed", a pod's state) is the driver's own name and stays.
-ITEM_STATUSES = frozenset({"PASS", "FAIL", "NOT RUN", "N/A", "PENDING", "PASSED", "FAILED"})
+ITEM_STATUSES = frozenset(
+    {"PASS", "FAIL", "NOT RUN", "N/A", "PENDING", "INCONCLUSIVE", "PASSED", "FAILED"}
+)
 VERDICT_KEYS = frozenset({"verdict", "verdicts"})
 WITHHELD = "withheld: an item verdict (the probe gives none)"
 
