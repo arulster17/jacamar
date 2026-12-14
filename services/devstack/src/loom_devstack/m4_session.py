@@ -343,6 +343,30 @@ class Pending(Exception):
     """Raised by an item whose verdict waits for a later step (status `PENDING`)."""
 
 
+# C10's noise rule (the owner's decision B, item 1, at 2026-12-14T00:44:10.460Z, exact: "1. A
+# C10 miss smaller than the run's own measured noise is INCONCLUSIVE, not FAIL, and may be
+# measured again on the same release. A pass still needs a run under the limit."; its
+# formula, `m4_c10_judge.term_inconclusive`, approved by the owner's yes of
+# 2026-12-14T04:28:36.556Z, `m4_c10_judge.NOISE_RULE_APPROVED_ON`):
+# C10's status when its verdict is "inconclusive". Never a pass and never a FAIL: the
+# session cannot pass (`M4Report.passed`) and exits `EXIT_INCONCLUSIVE` when nothing failed
+# and no stop fired. The two-in-a-row stop on one release is counted by the operator's kit
+# from the release's reports, not by this driver.
+INCONCLUSIVE = "INCONCLUSIVE"
+# The session's and the verdict script's exit code for it. Who needs it: the operator's kit
+# (its report check) and the operator, to tell an INCONCLUSIVE session from one that failed
+# (1) or is incomplete (4, a NOT RUN or C18 waiting for its look). Where it comes from: the
+# first code neither the driver nor the verdict script used (they use 0 to 4; the kit's
+# report check uses 5 for a D stop), the operator's choice, a B3 constant (it changes no
+# verdict: the item status does).
+EXIT_INCONCLUSIVE = 6
+
+
+class Inconclusive(Exception):
+    """Raised by C10 when its verdict is inconclusive (status `INCONCLUSIVE`): a miss
+    smaller than the run's own noise and than the term's allowance, and no other miss."""
+
+
 # ---------------------------------------------------------------------------- the clock
 
 
@@ -1387,6 +1411,11 @@ class M4Report(Report):
         return [i.item for i in self.items if i.status == PENDING]
 
     @property
+    def inconclusive(self) -> list[str]:
+        """Items recorded INCONCLUSIVE (C10's noise rule): never a pass, never a FAIL."""
+        return [i.item for i in self.items if i.status == INCONCLUSIVE]
+
+    @property
     def missing(self) -> list[str]:
         """Items of the phase the report does not hold at all (an `--only` run, a stop)."""
         got = {i.item for i in self.items}
@@ -1458,18 +1487,21 @@ class M4Report(Report):
 
     @property
     def exit_code(self) -> int:
-        """0 passed; 1 an item failed or a stop rule fired; 4 incomplete (an item NOT
-        RUN, PENDING, an unplanned N/A or missing, and nothing failed). A D stop
-        (`not_run_stop`) exits 4 when its cleanup held, 1 when it failed
+        """0 passed; 1 an item failed or a stop rule fired; 6 (`EXIT_INCONCLUSIVE`) C10
+        INCONCLUSIVE and nothing failed and no stop fired, decided before 4; 4 incomplete
+        (an item NOT RUN, PENDING, an unplanned N/A or missing, and nothing failed). A D
+        stop (`not_run_stop`) exits 4 when its cleanup held, 1 when it failed
         (`d_stop_problems`: stop and look, not a restart), whatever an item recorded."""
         if self.passed:
             return 0
         if self.not_run_stop:
             return 1 if self.d_stop_problems else 4
         if self.failed or not all(
-            self._ok(i) or i.status in ("NOT RUN", "N/A", PENDING) for i in self.items
+            self._ok(i) or i.status in ("NOT RUN", "N/A", PENDING, INCONCLUSIVE) for i in self.items
         ):
             return 1
+        if self.inconclusive:
+            return EXIT_INCONCLUSIVE
         return 4
 
     def to_json(self) -> dict[str, Any]:
@@ -1491,6 +1523,7 @@ class M4Report(Report):
             complete=self.complete,
             not_run=self.not_run,
             pending=self.pending,
+            inconclusive=self.inconclusive,
             missing=self.missing,
             not_run_stop=self.not_run_stop,
             d_stop_problems=self.d_stop_problems,
@@ -1500,9 +1533,9 @@ class M4Report(Report):
     @classmethod
     def judged(cls, doc: dict[str, Any]) -> M4Report:
         """A written report's phase, items, stop, stopping and session read back, for its
-        verdict (`passed`, `complete`, `not_run`, `pending`, `missing`, `not_run_stop`,
-        `d_stop_problems`, `exit_code`): `c18-look` rewrites a report and recomputes these
-        from its items, never from the stored values."""
+        verdict (`passed`, `complete`, `not_run`, `pending`, `inconclusive`, `missing`,
+        `not_run_stop`, `d_stop_problems`, `exit_code`): `c18-look` rewrites a report and
+        recomputes these from its items, never from the stored values."""
         r = cls(str(doc.get("phase")), str(doc.get("model")))
         r.items = [
             ItemResult(

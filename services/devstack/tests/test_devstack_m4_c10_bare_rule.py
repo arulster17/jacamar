@@ -1,6 +1,7 @@
 """C10's rules (a) and (c) against the same-pod bare arm B (`m4_c10_judge`; the owner's
 decision of 2026-12-12T18:42Z, by name; the allowances, B's validity numbers and classes
-and the bounding rule are the package of 2026-12-12, approved 2026-12-13): each
+and the bounding rule are the package of 2026-12-12, approved 2026-12-13, but for the TTFT
+allowance, 20 ms by the owner's decision A of 2026-12-14T00:44:10.460Z): each
 comparison on its bound, the allowances read from their one place, the Lab row read by no
 rule, B's validity in its three classes, the bounding rule for an incomplete B, the verdict
 order, "no bare arm" giving NOT RUN and never a pass, the rehearsal's labels, a paid report
@@ -87,8 +88,10 @@ def judged(
 @pytest.mark.parametrize(
     ("d_kw", "miss"),
     [
-        ({"d_ms": 321.0}, None),  # B 290 + 10 + R_raw 21 = 321: on its bound
-        ({"d_ms": 321.5}, "(a) direct TTFT p95 321.5 > 321.000"),
+        # B 290 + 20 (the owner's decision A, 2026-12-14; 10 until then) + R_raw 21 = 331:
+        # on its bound.
+        ({"d_ms": 331.0}, None),
+        ({"d_ms": 331.5}, "(a) direct TTFT p95 331.5 > 331.000"),
         ({"d": {"tpot_s": 0.031}}, None),  # B 30 + 1.0
         ({"d": {"tpot_s": 0.0315}}, "(a) direct TPOT p95 31.5 > 31.000"),
         ({"d": {"tokens": 396}}, None),  # 36 x 396 / 9 = 1584 = 0.99 x B's 1600
@@ -98,9 +101,9 @@ def judged(
 def test_a_is_the_direct_path_against_b_plus_the_allowances(
     d_kw: dict[str, Any], miss: str | None
 ) -> None:
-    """(a): D TTFT p95 <= B's + 10 ms + the raw RTT term; D TPOT p95 <= B's + 1.0 ms; D
-    tok/s >= 0.99 x B's; on the 3 repetitions' geometric means (B: 290 ms, 30 ms,
-    1600 tok/s). The gateway path stays inside (b) and (c) (315 ms)."""
+    """(a): D TTFT p95 <= B's + 20 ms (the owner's decision A) + the raw RTT term; D TPOT
+    p95 <= B's + 1.0 ms; D tok/s >= 0.99 x B's; on the 3 repetitions' geometric means (B:
+    290 ms, 30 ms, 1600 tok/s). The gateway path stays inside (b) and (c) (315 ms)."""
     kw = {"g_ms": 315.0, "d_ms": 312.0, **d_kw}
     a = judged(bare=cases.arm(), **kw)
     if miss is None:
@@ -109,14 +112,16 @@ def test_a_is_the_direct_path_against_b_plus_the_allowances(
         assert a["verdict"] == "miss" and a["rules"]["a"] == "miss"
         assert a["misses"] == [miss]
     assert a["gates"]["a"]["against"] == "bare"
-    assert a["bounds"]["a"]["ttft_p95_ms_max"] == pytest.approx(321.0)
+    assert a["bounds"]["a"]["ttft_p95_ms_max"] == pytest.approx(331.0)
 
 
 @pytest.mark.parametrize(
     ("g_kw", "miss"),
     [
-        ({"g_ms": 320.0}, None),  # B 290 + 10 + R_c 10 + §9 Q3's 10 = 320
-        ({"g_ms": 320.5}, "TTFT p95 320.5 > 320.000"),
+        # B 290 + 20 (decision A) + R_c 10 + §9 Q3's 10 = 330 (the direct path at 322 ms,
+        # so (b) holds G <= 332).
+        ({"g_ms": 330.0}, None),
+        ({"g_ms": 330.5}, "TTFT p95 330.5 > 330.000"),
         ({"g": {"tpot_s": 0.031}}, None),
         ({"g": {"tpot_s": 0.0315}}, "TPOT p95 31.5 > 31.000"),
         ({"g": {"tokens": 396}}, None),
@@ -126,13 +131,13 @@ def test_a_is_the_direct_path_against_b_plus_the_allowances(
 def test_c_is_the_gateway_path_against_b_plus_the_allowances_its_rtt_and_its_own_10_ms(
     g_kw: dict[str, Any], miss: str | None
 ) -> None:
-    kw = {"d_ms": 312.0, **g_kw}
+    kw = {"d_ms": 322.0, **g_kw}
     a = judged(bare=cases.arm(), **kw)
     if miss is None:
         assert a["verdict"] == "pass" and a["rules"]["c"] == "pass", a["misses"]
     else:
         assert a["rules"]["c"] == "miss" and miss in a["misses"]
-    assert a["bounds"]["c"]["ttft_p95_ms_max"] == pytest.approx(320.0)
+    assert a["bounds"]["c"]["ttft_p95_ms_max"] == pytest.approx(330.0)
 
 
 def test_the_allowances_are_read_from_their_one_place(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -148,7 +153,7 @@ def test_the_allowances_are_read_from_their_one_place(monkeypatch: pytest.Monkey
     assert a["bounds"]["c"]["ttft_p95_ms_max"] == 290.0 + 5.0 + 10.0 + 10.0
     assert a["gates"]["bare"]["allowances"] == {
         "ttft_ms": 5.0, "tpot_ms": 0.5, "tok_s_fraction": 0.95, "approved": True,
-        "approved_on": "2026-12-13T03:39:01Z",
+        "approved_on": "2026-12-13T03:39:01Z", "ttft_decided_on": "2026-12-14T00:44:10.460Z",
     }  # fmt: skip
 
 
@@ -204,7 +209,7 @@ def test_b_s_test_client_makes_a_would_be_pass_invalid_and_never_a_miss_anything
     assert any("(bare)" in r or r.startswith("B's preflight") for r in a["invalid_reasons"])
     assert a["gates"]["bare"]["client_faults"]
     assert judged(500.0, 295.0, bare=b)["verdict"] == "miss"  # (b) and (c) miss
-    assert judged(330.0, 325.0, bare=b)["verdict"] == "miss" or name in (
+    assert judged(340.0, 335.0, bare=b)["verdict"] == "miss" or name in (
         "the session lost, no result",
         "did not run",
     )  # (a) against B: a miss stands; without B2's result its bound is open
@@ -522,20 +527,21 @@ def test_a_complete_b_repetition_is_its_summary_and_an_incomplete_one_favours_th
 
 def test_with_b_incomplete_a_miss_stands_only_if_it_holds_in_the_platform_s_favour() -> None:
     """B with one failed measured request in every repetition: its measured TTFT p95 is
-    327.3 ms, counted with the failed one the slowest 328.251 ms. D 359.0 ms misses the
-    measured bound (327.3 + 10 + 21 = 358.3) but not the favourable one (359.251): not a
-    miss, and (a) not measured (class (2)). D 360.0 misses both: the miss stands."""
+    327.3 ms, counted with the failed one the slowest 328.251 ms. D 369.0 ms misses the
+    measured bound (327.3 + 20 + 21 = 368.3; 20 ms the owner's decision A) but not the
+    favourable one (369.251): not a miss, and (a) not measured (class (2)). D 370.0 misses
+    both: the miss stands."""
     b = cases.arm(results={r: {"fail": 5, "spread_s": 0.001} for r in range(3)})
-    a = judged(355.0, 359.0, bare=b)
+    a = judged(355.0, 369.0, bare=b)
     assert a["gates"]["bare"]["source"] == "bounded"
     assert a["gates"]["bare"]["figures"]["ttft_p95_ms"] == pytest.approx(328.251, abs=1e-3)
     assert a["rules"]["a"] == judge.BARE_NOT_MEASURED and a["verdict"] == judge.NOT_RUN
     gate = a["gates"]["a"]["ttft_p95_ms"]
     assert gate["pass"] is None and gate["misses_on_one_only"] is True
-    assert gate["bound_as_read"] == pytest.approx(327.3 + 10 + 21, abs=1e-3)
-    missed = judged(355.0, 360.0, bare=b)
+    assert gate["bound_as_read"] == pytest.approx(327.3 + 20 + 21, abs=1e-3)
+    missed = judged(355.0, 370.0, bare=b)
     assert missed["rules"]["a"] == "miss" and missed["verdict"] == "miss"
-    assert "(a) direct TTFT p95 360.0 > 359.251" in missed["misses"]
+    assert "(a) direct TTFT p95 370.0 > 369.251" in missed["misses"]
 
 
 def test_a_miss_against_b_needs_both_b_s_figure_as_read_and_its_bound() -> None:
@@ -575,10 +581,10 @@ def test_short_b_requests_never_open_the_bound_so_a_miss_on_b_s_figures_stands()
     failed or missing B request" says, the miss on B's figures stands. With no miss, the
     short requests are B's class (2) reason on their own: NOT RUN."""
     b = cases.arm(results={r: {"short": ["r12", "r20"]} for r in range(3)}, want=400)
-    a = judged(d_ms=321.5, bare=b)  # D 321.5 > B 290 + 10 + R_raw 21
+    a = judged(d_ms=331.5, bare=b)  # D 331.5 > B 290 + 20 + R_raw 21
     assert a["gates"]["bare"]["source"] == "measured"
     assert a["verdict"] == "miss" and a["rules"]["a"] == "miss"
-    assert "(a) direct TTFT p95 321.5 > 321.000" in a["misses"]
+    assert "(a) direct TTFT p95 331.5 > 331.000" in a["misses"]
     on = judged(bare=b)
     assert on["verdict"] == judge.NOT_RUN
     assert any("2 of 36 measured requests short of their tokens" in w

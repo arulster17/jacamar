@@ -104,6 +104,7 @@ from loom_devstack.acceptance import AcceptanceError, ItemResult, check, say
 from loom_devstack.m4_requests import RequestSet, RequestSetError, load_set
 from loom_devstack.m4_session import (
     SERVING_MODE,
+    Inconclusive,
     Lead,
     NotRun,
     PodRow,
@@ -3666,7 +3667,10 @@ def _c10_measure(
     attempts: list[dict[str, Any]] = []
     res.numbers["attempts"] = attempts
     # §9 Q11: a miss is a fail; only an invalid attempt is re-run (INVALID_RERUNS, once),
-    # and the verdict is the first valid attempt's (MISS_RERUNS = 0: never best of two).
+    # and the verdict is the first valid attempt's (MISS_RERUNS = 0: never best of two). An
+    # inconclusive attempt (the noise rule) is valid: it decides, never re-run here; it may
+    # be measured again only in a new session on the same release (the operator's kit
+    # counts those sessions; this driver does not).
     reason = "first"
     planned = attempt_planned_s(plans, bare=bare) + C10_PREFLIGHTS_S
     while True:
@@ -3703,6 +3707,19 @@ def _c10_measure(
             " round trip): not vLLM"
         )
         res.notes.append(f"rehearsal: {NO_BARE_ARM}; no SSH was tried")
+    if final["verdict"] == judge.INCONCLUSIVE:
+        noise = "noise rule: " + (
+            f"the owner's yes of {judge.NOISE_RULE_APPROVED_ON}"
+            if judge.noise_rule_approved()
+            else "the operator's proposal, not yet the owner's yes"
+        )
+        raise Inconclusive(
+            "C10 INCONCLUSIVE: every miss is smaller than the run's own noise and than its"
+            f" term's allowance ({'; '.join(final.get('inconclusive') or [])}); not a pass and"
+            " not a FAIL; C10 may be measured again in a new session on the same release if"
+            ' no other item of the session FAILs (with a FAIL, "Re-runs after a FAIL"'
+            f" applies) ({noise})"
+        )
     if final["verdict"] == judge.NOT_RUN:
         why = judge.not_run_reasons(final)
         raise NotRun(
@@ -3719,8 +3736,10 @@ def _c10_measure(
 def c10_outcome(verdicts: Sequence[str]) -> str | None:
     """C10's re-run rule over its attempts' verdicts so far (§9 Q11, "A miss is a fail"):
     None, run another attempt (the last was invalid and an invalid re-run is left); else
-    the outcome: the first valid attempt's verdict ("pass" or "miss"), or "not measured"
-    when every attempt was invalid. A miss is never re-run (`MISS_RERUNS` = 0)."""
+    the outcome: the first valid attempt's verdict ("pass", "miss", "inconclusive" or "not
+    run"), or "not measured" when every attempt was invalid. A miss is never re-run
+    (`MISS_RERUNS` = 0), and neither is an inconclusive attempt (the noise rule: a valid
+    verdict)."""
     if not verdicts:
         return None
     reruns = len(verdicts) - 1

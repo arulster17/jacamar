@@ -5,10 +5,14 @@ path against B with its RTT term and §9 Q3's 10 ms, (r) connection reuse per pa
 like-for-like invalid rules; the verdict order and the strictness it guarantees (every part
 of C10 but the Lab-row terms of (a) and (c), which the owner replaced by B on 2026-12-12,
 and (a)'s new-connection term, which the owner asked for at 2026-12-12T23:41:01Z, never
-looser than the frozen old rule; an old miss is never re-labelled invalid);
+looser than the frozen old rule; an old miss is never re-labelled invalid; the owner's
+decisions of 2026-12-14T00:44:10.460Z, the TTFT allowance of 20 ms (A) and the noise rule
+(B, item 1; its formula the operator's proposal until the owner's yes), exempt each by its
+own test);
 observations without inferred causes; the gateway log's split. B's own rules (its
 validity classes, the bounding rule, "no bare arm"): `test_devstack_m4_c10_bare_rule.py`.
-The allowances against B are the package of 2026-12-12, approved 2026-12-13 (§9 item 28).
+The allowances against B are the package of 2026-12-12, approved 2026-12-13 (§9 item 28),
+but for the TTFT allowance, 20 ms by the owner's decision A of 2026-12-14.
 """
 
 from __future__ import annotations
@@ -32,7 +36,8 @@ from loom_devstack import m4_items_load as load
 
 LAB = load.lab_figures("8b", [REPO])  # TTFT p95 high 360.854, TPOT high 42.681, tok/s lo 627.6
 # The bare arm B these tests judge against by default: TTFT p95 290 ms, TPOT 30 ms, the
-# same tokens as the paths (so (a) is D <= 290 + 10 + R_raw, (c) G <= 290 + 10 + R_c + 10).
+# same tokens as the paths (so (a) is D <= 290 + 20 + R_raw, (c) G <= 290 + 20 + R_c + 10;
+# 20 ms the TTFT allowance by the owner's decision A of 2026-12-14, 10 ms until then).
 DEFAULT = object()
 
 
@@ -307,9 +312,16 @@ def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms
     terms of (a) and (c) is never looser; those terms are exempt by the owner's decision
     alone (`test_the_lab_terms_are_exempt_by_the_owners_decision_only`), and so is (a)'s
     new-connection term (`test_the_new_connection_term_is_exempt_by_the_owners_decision_only`;
-    these cases have no per-request tables, so (a) reads D as measured here)."""
+    these cases have no per-request tables, so (a) reads D as measured here). The owner's
+    decisions of 2026-12-14 are exempt the same way, each by its own test: the TTFT
+    allowance of 20 ms (decision A,
+    `test_the_pod_hop_allowance_is_exempt_by_the_owners_decision_a_only`) and the noise
+    rule (decision B, item 1, `test_the_noise_rule_is_exempt_by_the_owners_decision_b1_only`).
+    Every case here has three identical repetitions, so every term's noise is 0 and no
+    miss is inconclusive: the relation below is unchanged by B1, and the loop asserts it."""
     pairs = set()
     for facts, g, r, old, new in case_verdicts():
+        assert new != judge.INCONCLUSIVE, (facts, g, r)  # noise 0: B1 never applies here
         pairs.add((old, new))
         if new == "pass":
             assert old == "pass", (facts, g, r)
@@ -330,7 +342,7 @@ def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms
 # allowance, TPOT high = B + the TPOT allowance, tok/s low = the tok/s fraction x B. The
 # old (a) is then D <= B + allowance + R_raw and the old (c) G <= B + allowance + R_c +
 # 10 ms: the current rule's own terms, RTT terms included. B near the paths (290 ms), so
-# its terms decide cases: with (b) passing, D 380 misses (a) (380 > 290 + 10 + 21).
+# its terms decide cases: with (b) passing, D 380 misses (a) (380 > 290 + 20 + 21).
 NEAR_B_TTFT_S = 0.290
 
 
@@ -378,9 +390,13 @@ def test_against_b_the_rule_is_the_old_one_with_a_lab_row_made_of_b() -> None:
     relation of the test above, so every other part of (a) and (c) (their RTT terms, (c)'s
     own 10 ms, the error limits: the `gateway_errors` and `direct_errors` facts) is never
     looser either; and B's terms decide some cases ((a) or (c) missed with (b) passing, in
-    both)."""
+    both). The old rule's Lab row is made of B with the current TTFT allowance (20 ms, the
+    owner's decision A), so A moves both sides alike here; A's own looser case is pinned by
+    `test_the_pod_hop_allowance_is_exempt_by_the_owners_decision_a_only`, and the noise rule
+    (B1, never applying here: identical repetitions, noise 0) by its own exemption test."""
     pairs = set()
     for facts, g, r, old, new in near_b_verdicts():
+        assert new != judge.INCONCLUSIVE, (facts, g, r)  # noise 0: B1 never applies here
         pairs.add((old, new))
         if new == "pass":
             assert old == "pass", (facts, g, r)
@@ -421,7 +437,9 @@ def test_c10_s_loop_is_never_looser_than_the_old_loop(length: int) -> None:
     """Over every sequence of attempts whose (old, current) verdicts occur above, the
     current loop (one re-run, only after an invalid attempt; a miss is a fail) passes only
     where the old loop (one invalid and one miss re-run, the last valid attempt decides)
-    passed on the same attempts."""
+    passed on the same attempts. (No case above is inconclusive; an inconclusive attempt is
+    a final outcome, never a pass and never re-run:
+    `test_the_noise_rule_is_exempt_by_the_owners_decision_b1_only`.)"""
     outcomes = sorted(
         {(old, new) for *_, old, new in case_verdicts()}
         | {(old, new) for *_, old, new in near_b_verdicts()}
@@ -508,9 +526,10 @@ def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
     of 2026-12-12 (by name; not "at least as strict"): a slower engine on this pod (B at
     430 ms) with paths that add little to it (D 436, G 440): the old rule misses (a) and
     (c) against the October Lab row (D 436 > 360.854 + 21), the current one passes against
-    B. The same data with a platform that adds too much still misses (D 470 > 430 + 31)."""
+    B. The same data with a platform that adds too much still misses (D 480 > 430 + 41; 20
+    ms of it the TTFT allowance, the owner's decision A)."""
     fill_summaries()
-    slow = {t: summary(t / 1000) for t in (436.0, 440.0, 470.0, 475.0)}
+    slow = {t: summary(t / 1000) for t in (436.0, 440.0, 480.0, 485.0)}
     b = cases.arm(ttft_s=0.430)
 
     def judged_by(old: bool, g: float, d: float) -> dict[str, Any]:
@@ -527,11 +546,81 @@ def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
     assert judged_by(True, 440.0, 436.0)["verdict"] == "miss"
     now = judged_by(False, 440.0, 436.0)
     assert now["verdict"] == "pass", now["misses"]
-    assert now["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(430.0 + 10.0 + 21.0)
-    assert now["gates"]["c"]["ttft_p95_ms"]["bound"] == pytest.approx(430.0 + 10.0 + 10 + 10)
-    too_much = judged_by(False, 475.0, 470.0)
+    assert now["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(430.0 + 20.0 + 21.0)
+    assert now["gates"]["c"]["ttft_p95_ms"]["bound"] == pytest.approx(430.0 + 20.0 + 10 + 10)
+    too_much = judged_by(False, 485.0, 480.0)
     assert too_much["verdict"] == "miss"
-    assert "(a) direct TTFT p95 470.0 > 461.000" in too_much["misses"]
+    assert "(a) direct TTFT p95 480.0 > 471.000" in too_much["misses"]
+
+
+def test_the_pod_hop_allowance_is_exempt_by_the_owners_decision_a_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The third place the current rule is looser than before, by the owner's decision A of
+    2026-12-14T00:44:10.460Z, by name ("the pod-hop TTFT allowance in C10 rules (a) and (c)
+    changes from 10 ms"; 20 ms by the owner's 12 ms test on the f6ed82b figures), not "at
+    least as strict": B 290 ms, R_raw 21 ms, R_c 10 ms; D 326 and G 330 miss (a) and (c)
+    under 10 ms (bounds 321 and 320) and pass under 20 (331 and 330). A platform that adds
+    more still misses (D 332 > 331), and (c) keeps its own 10 ms gateway budget on top (G
+    330.5 > 290 + 20 + 10 + 10). Nothing else moves: (b), c2, the TPOT and tok/s terms."""
+    now = attempt(330.0, 326.0, r_hist=10.0)
+    assert now["verdict"] == "pass", now["misses"]
+    assert now["bounds"]["a"]["ttft_p95_ms_max"] == pytest.approx(290.0 + 20.0 + 21.0)
+    assert now["bounds"]["c"]["ttft_p95_ms_max"] == pytest.approx(290.0 + 20.0 + 10.0 + 10.0)
+    with monkeypatch.context() as m:
+        m.setattr(judge, "BARE_TTFT_ALLOWANCE_MS", 10.0)
+        before = attempt(330.0, 326.0, r_hist=10.0)
+    assert before["verdict"] == "miss"
+    assert before["rules"]["a"] == before["rules"]["c"] == "miss"
+    for key in ("b", "c2"):
+        assert before["gates"][key] == now["gates"][key], key
+    for rule in ("a", "c"):
+        for k in ("tpot_p95_ms", "output_tok_s"):
+            assert before["gates"][rule][k] == now["gates"][rule][k], (rule, k)
+    more = attempt(330.0, 332.0, r_hist=10.0)
+    assert more["verdict"] == "miss" and "(a) direct TTFT p95 332.0 > 331.000" in more["misses"]
+    c_own = attempt(330.5, 326.0, r_hist=10.0)
+    assert c_own["rules"]["c"] == "miss" and "TTFT p95 330.5 > 330.000" in c_own["misses"]
+
+
+def _spread_attempt(d_ms: tuple[float, float, float]) -> dict[str, Any]:
+    """A paid attempt whose direct repetitions differ (TTFT p95 `d_ms`), the gateway path 3
+    ms above each, against B 290 ms (a)'s bound 331 ms; (c)'s RTT term 30 ms (bound 350)."""
+    a: dict[str, Any] = {"reps": [rep(p, n) for n in range(3) for p in ("direct", "gateway")]}
+    judge.judge_attempt(
+        a, [summary((x + 3.0) / 1000) for x in d_ms], [summary(x / 1000) for x in d_ms],
+        rtt_hist_p95_ms=30.0, raw_rtt=judge.rtt_raw([21.0] * 5, []), lab=LAB,
+        rehearsal=False, bare=cases.arm(reps=3),
+    )  # fmt: skip
+    return a
+
+
+def test_the_noise_rule_is_exempt_by_the_owners_decision_b1_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fourth place, by the owner's decision B, item 1, of 2026-12-14T00:44:10.460Z ("A
+    C10 miss smaller than the run's own measured noise is INCONCLUSIVE, not FAIL"; its
+    formula the operator's proposal until the owner's yes), not "at least as strict": D
+    320, 345, 335 ms (geometric mean 333.2) miss (a)'s 331 ms by about 2.2 ms, inside the
+    noise of d = 30, 55, 45 ms (7.26 ms) and under 20 ms: inconclusive, where "A miss is a
+    fail" (the noise rule switched off) says miss. Never a pass, and never re-run: an
+    inconclusive attempt is a final outcome. The same miss over its noise (D 332, 334,
+    334: noise 0.67 ms) is a miss."""
+    spread = _spread_attempt((320.0, 345.0, 335.0))
+    term = spread["gates"]["noise"]["terms"]["a.ttft_p95_ms"]
+    assert term["miss_ms"] == pytest.approx(2.2, abs=0.1)
+    assert term["noise_ms"] == pytest.approx(7.26, abs=0.01)
+    assert spread["verdict"] == judge.INCONCLUSIVE and spread["rules"]["a"] == judge.INCONCLUSIVE
+    with monkeypatch.context() as m:
+        m.setattr(judge, "term_inconclusive", lambda *_: False)
+        old = _spread_attempt((320.0, 345.0, 335.0))
+    assert old["verdict"] == "miss" and old["rules"]["a"] == "miss"
+    for seq in (["inconclusive"], ["invalid", "inconclusive"]):
+        assert load.c10_outcome(seq) == judge.INCONCLUSIVE  # final, never a pass
+    assert load.c10_outcome(["inconclusive", "pass"]) == judge.INCONCLUSIVE  # never re-run
+    tight = _spread_attempt((332.0, 334.0, 334.0))
+    assert tight["verdict"] == "miss" and tight["rules"]["a"] == "miss"
+    assert tight["gates"]["noise"]["terms"]["a.ttft_p95_ms"]["inconclusive"] is False
 
 
 # (a)'s new-connection term (the owner's answer of 2026-12-12T23:41:01Z, §9 item 28;
@@ -581,7 +670,7 @@ def newconn_table(
 
 def newconn_attempt(d_ttft: float, g_ttft: float = 370.0, **table_kw: Any) -> dict[str, Any]:
     """An attempt whose direct repetitions carry `a_ttft` from `newconn_table`: B 290 ms,
-    (a) bound 290 + 10 + 21 = 321 ms; (c)'s RTT term 70 ms so that (c) (G <= 380) and (b)
+    (a) bound 290 + 20 + 21 = 331 ms; (c)'s RTT term 70 ms so that (c) (G <= 390) and (b)
     (G <= D + 10) pass with G 370 and D 365."""
     d_sum = summary(d_ttft / 1000)
     reps = [rep(p, n) for n in range(3) for p in ("direct", "gateway")]
@@ -605,8 +694,18 @@ def test_only_rule_a_s_ttft_reads_the_new_connection_term() -> None:
     on = newconn_attempt(d, new=True)
     assert off["estimates"] == on["estimates"]
     for key in set(off["gates"]) | set(on["gates"]):
-        if key != "a":
+        if key not in ("a", "noise"):
             assert off["gates"][key] == on["gates"][key], key
+    # The noise rule's record (the operator's proposal until the owner's yes): only (a)'s
+    # TTFT term reads D', so only its record differs (beside each term, its rule's final
+    # state, `rule_state`, which (a)'s TTFT moves for (a)'s TPOT term too, is the rule's).
+    t_off, t_on = off["gates"]["noise"]["terms"], on["gates"]["noise"]["terms"]
+    assert set(t_off) == set(t_on)
+
+    def term(rec: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in rec.items() if k != "rule_state"}
+
+    assert [k for k in t_off if term(t_off[k]) != term(t_on[k])] == ["a.ttft_p95_ms"]
     ga_off, ga_on = off["gates"]["a"], on["gates"]["a"]
     for key in ("tpot_p95_ms", "output_tok_s", "against"):
         assert ga_off[key] == ga_on[key], key
@@ -629,18 +728,20 @@ def test_the_new_connection_term_is_exempt_by_the_owners_decision_only() -> None
     of 2026-12-12T23:41:01Z (not "at least as strict"): a perfect product whose direct
     requests each had to open a connection (TTFT 300 ms + 2 x RTT + 5 ms) misses (a) with
     the term off and passes with it. It still misses when those requests' handshake took
-    2 x RTT + 30 ms (only the two round trips come off), and when an earlier connection was
+    2 x RTT + 45 ms (only the two round trips come off), and when an earlier connection was
     idle at their sends (each keeps its whole TTFT). (b)'s value is D as measured in all."""
     d = NC_ENGINE + 2 * NC_RTT + 5
     off = newconn_attempt(d, new=False)
     assert off["rules"]["a"] == "miss" and off["verdict"] == "miss", off["misses"]
     on = newconn_attempt(d, new=True)
     assert on["rules"]["a"] == "pass" and on["verdict"] == "pass", on["misses"]
-    slow = NC_ENGINE + 2 * NC_RTT + 30
-    slow_hs = newconn_attempt(slow, g_ttft=slow + 5, new=True, wire=2 * NC_RTT + 30)
+    # 45 ms of the handshake left in: D' 345.001 > (a)'s bound 331 (290 + 20 + 21; 30 ms
+    # missed under 10 ms, but not under the owner's 20 ms of decision A).
+    slow = NC_ENGINE + 2 * NC_RTT + 45
+    slow_hs = newconn_attempt(slow, g_ttft=slow + 5, new=True, wire=2 * NC_RTT + 45)
     assert slow_hs["rules"]["a"] == "miss", slow_hs["gates"]["a"]
     assert slow_hs["gates"]["a"]["ttft_p95_ms"]["value"] == pytest.approx(
-        NC_ENGINE + 30 + judge.BARE_ROW_ROUNDING_MS, abs=1e-3
+        NC_ENGINE + 45 + judge.BARE_ROW_ROUNDING_MS, abs=1e-3
     )
     idle = newconn_attempt(d, new=True, idle=True)
     assert idle["rules"]["a"] == "miss", idle["gates"]["a"]
@@ -729,10 +830,10 @@ def test_c_rtt_term_is_never_inside_a_bucket() -> None:
     term, rec = load.c_rtt_term(h, [[45.0] * 10])  # raw above: the interpolated stays
     assert term == pytest.approx(39.474, abs=1e-3)
     assert load.c_rtt_term(load.Hist(), [])[0] == 0.0
-    # A gateway TTFT between the two bounds against B (290 + 10 + R_c + 10): it passes
-    # with the interpolated term (349.474), (c) misses with the raw one (341).
-    a = attempt(345.0, 340.0, r_hist=39.474)
-    b = attempt(345.0, 340.0, r_hist=31.0)
+    # A gateway TTFT between the two bounds against B (290 + 20 + R_c + 10): it passes
+    # with the interpolated term (359.474), (c) misses with the raw one (351).
+    a = attempt(355.0, 350.0, r_hist=39.474)
+    b = attempt(355.0, 350.0, r_hist=31.0)
     assert a["rules"]["c"] == "pass" and b["rules"]["c"] == "miss"
 
 
@@ -744,12 +845,13 @@ def test_a_pass_on_both_paths() -> None:
 
 
 def test_a_misses_while_b_and_c_pass() -> None:
-    """The direct path, without the gateway, 325 ms against B (290) + the TTFT allowance +
-    its raw RTT (321): (a) misses although the gateway path is within (b) and (c)."""
-    a = attempt(330.0, 325.0, r_hist=40.0)
+    """The direct path, without the gateway, 335 ms against B (290) + the TTFT allowance
+    (20 ms, the owner's decision A) + its raw RTT (331): (a) misses although the gateway
+    path is within (b) and (c)."""
+    a = attempt(340.0, 335.0, r_hist=40.0)
     assert a["verdict"] == "miss"
     assert a["gates"]["c"]["ttft_p95_ms"]["pass"] and a["gates"]["b"]["pass"]
-    assert a["misses"] == ["(a) direct TTFT p95 325.0 > 321.000"]
+    assert a["misses"] == ["(a) direct TTFT p95 335.0 > 331.000"]
     assert any("(a): the direct path, without the gateway, is 4.0 ms over its bound against"
                " the bare arm" in o for o in a["observations"])  # fmt: skip
 
@@ -777,12 +879,12 @@ def test_a_gates_the_direct_paths_tpot_and_tok_s_against_the_bare_arm() -> None:
 
 
 def test_c_is_kept_when_the_raw_rtt_is_above_the_histograms() -> None:
-    """(a) and (b) alone allow G <= B + 10 + R_raw + 10 ms, looser than (c) when R_raw >
-    R_c; (c) keeps its own term: G 345 > 290 + 10 + 0 + 10 misses."""
-    a = attempt(345.0, 338.0, r_hist=0.0, r_raw=40.0)
+    """(a) and (b) alone allow G <= B + 20 + R_raw + 10 ms, looser than (c) when R_raw >
+    R_c; (c) keeps its own term: G 355 > 290 + 20 + 0 + 10 misses."""
+    a = attempt(355.0, 348.0, r_hist=0.0, r_raw=40.0)
     assert a["gates"]["a"]["ttft_p95_ms"]["pass"] and a["gates"]["b"]["pass"]
     assert a["verdict"] == "miss"
-    assert a["misses"] == ["TTFT p95 345.0 > 310.000"]
+    assert a["misses"] == ["TTFT p95 355.0 > 320.000"]
 
 
 def test_the_raw_rtt_term_is_exact_and_the_smaller_of_its_two_figures() -> None:
@@ -797,7 +899,7 @@ def test_the_raw_rtt_term_is_exact_and_the_smaller_of_its_two_figures() -> None:
 
 def test_no_raw_rtt_adds_nothing_to_a_and_says_so() -> None:
     a = attempt(300.0, 365.0, r_raw=None)
-    assert a["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 10.0)
+    assert a["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 20.0)
     assert a["verdict"] == "miss"
     assert "no raw RTT sample" in a["notes"][0]
 
@@ -1174,12 +1276,23 @@ def test_c2_misses_when_the_gateway_adds_over_ten_ms_outside_the_pod() -> None:
 def test_c2_combines_the_repetitions_as_b_does() -> None:
     """Each repetition's exact p95, combined over the 3 repetitions by the bench's
     geometric mean (`log_mean_ci`), as (b) combines TTFT p95s: one bad repetition
-    (25 ms) with two good ones (8 ms) is 11.70 ms, under 3 + 10."""
+    (25 ms) with two good ones (8 ms) is 11.70 ms, under 3 + 10. One worse (40 ms): 13.68
+    ms, a miss of 0.68 ms inside its own noise (10.67 ms) and under c2's 10 ms, so
+    inconclusive under the noise rule (the operator's proposal, made the rule by the owner's
+    yes; a miss under "A miss is a fail" before it). Two at 40 ms: 23.39 ms, a miss of
+    10.39 ms, not under c2's 10 ms: a miss."""
     a = attempt(300.0, 295.0, reps=_c2_reps([25.0, 8.0, 8.0], [3.0] * 3))
     assert a["gates"]["c2"]["value"] == pytest.approx((25 * 8 * 8) ** (1 / 3), abs=1e-3)
     assert a["rules"]["c2"] == "pass"
     b = attempt(300.0, 295.0, reps=_c2_reps([40.0, 8.0, 8.0], [3.0] * 3))
-    assert b["rules"]["c2"] == "miss" and b["verdict"] == "miss"
+    assert b["gates"]["c2"]["value"] == pytest.approx((40 * 8 * 8) ** (1 / 3), abs=1e-3)
+    assert b["rules"]["c2"] == judge.INCONCLUSIVE and b["verdict"] == judge.INCONCLUSIVE
+    term = b["gates"]["noise"]["terms"]["c2.out_of_pod_p95_ms"]
+    assert term["d_ms"] == [37.0, 5.0, 5.0] and term["noise_ms"] == pytest.approx(10.667, abs=1e-3)
+    c = attempt(300.0, 295.0, reps=_c2_reps([40.0, 40.0, 8.0], [3.0] * 3))
+    assert c["gates"]["c2"]["value"] == pytest.approx((40 * 40 * 8) ** (1 / 3), abs=1e-3)
+    assert c["rules"]["c2"] == "miss" and c["verdict"] == "miss"
+    assert c["gates"]["noise"]["terms"]["c2.out_of_pod_p95_ms"]["inconclusive"] is False
 
 
 @pytest.mark.parametrize("path", ["gateway", "direct"])
@@ -1453,9 +1566,9 @@ def _c10_verdict(
     ("gw", "dr", "missed"),
     [
         ({}, {}, []),
-        # (a) alone misses: 325 > B 290 + 10 + 21 (the kit's RTT p95); (b) and (c) hold
-        # (320 <= 290 + 10 + 10 + 10).
-        ({"ttft": 0.320}, {"ttft": 0.325}, ["a"]),
+        # (a) alone misses: 335 > B 290 + 20 + 21 (the kit's RTT p95; 20 ms the owner's
+        # decision A); (b) and (c) hold (325 <= 290 + 20 + 10 + 10).
+        ({"ttft": 0.325}, {"ttft": 0.335}, ["a"]),
         # c2 alone misses: 20 ms outside the pod on the gateway path against 3.5 + 10.
         ({"oop_ms": 20.0}, {}, ["c2"]),
     ],
@@ -1472,7 +1585,7 @@ def test_c10s_verdict_is_the_same_with_or_without_the_rows_min_rtt(
     assert base["status"] == ("FAIL" if missed else "PASS")
     (attempt,) = base["attempts"]
     assert sorted(k for k, v in attempt["rules"].items() if v != "pass") == missed
-    assert attempt["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 10.0 + 21.0)
+    assert attempt["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 20.0 + 21.0)
     assert stored and all(f[-1] == "min_rtt_ms" for f in stored)  # in the records file
     for i, rows in enumerate(
         ({"row_min_rtt_ms": 1e6}, {"row_min_rtt_ms": 0.0}, {"row_min_rtt_ms": None},
