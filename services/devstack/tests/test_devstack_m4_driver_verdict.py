@@ -176,6 +176,43 @@ def test_an_inconclusive_c10_exits_6_when_nothing_failed(tmp_path: Path) -> None
     assert code == 1 and doc["inconclusive"], doc
 
 
+def test_a_70b_report_with_c10_inconclusive_alone_exits_6(tmp_path: Path) -> None:
+    doc, code = verdict(box(tmp_path, **{"70b": report("70b", c10="INCONCLUSIVE")}))
+    assert code == m4.EXIT_INCONCLUSIVE and not doc["passed"], doc
+    assert doc["failures"] == [] and doc["inconclusive"] == ["m4-70b.json: c10 INCONCLUSIVE"]
+
+
+def test_a_d_stopped_report_s_inconclusive_item_is_not_counted(tmp_path: Path) -> None:
+    """A session stopped by D right after the wake is NOT RUN whatever its items hold
+    (reading 1): an INCONCLUSIVE item in it does not make the verdict exit 6."""
+    stopped = report("8b", c10="INCONCLUSIVE")
+    stopped["stop"] = {"reason": "no_cgroup_counter", "detail": "no counter"}
+    doc, code = verdict(box(tmp_path, **{"8b": stopped}))
+    assert doc["inconclusive"] == [] and code != m4.EXIT_INCONCLUSIVE, doc
+    assert not doc["passed"]
+
+
+def test_a_stored_pass_beside_an_inconclusive_c10_does_not_pass(tmp_path: Path) -> None:
+    """The verdict recomputes from the items, never the stored `passed`."""
+    doc8 = report("8b", c10="INCONCLUSIVE")
+    doc8["passed"] = True
+    problems = m4.check_session_report(doc8, "8b", RELEASE)
+    assert any("c10 INCONCLUSIVE" in p for p in problems), problems
+    doc, code = verdict(box(tmp_path, **{"8b": doc8}))
+    assert code == m4.EXIT_INCONCLUSIVE and doc["passed"] is False, doc
+
+
+def test_an_inconclusive_c10_beside_a_fail_asks_for_no_rerun_on_the_same_release() -> None:
+    """The approved bullet (6): a session with any FAIL follows "Re-runs after a FAIL", so
+    the report check does not say "rerun the session" for it."""
+    problems = m4.check_session_report(report("8b", c10="INCONCLUSIVE", c11="FAIL"), "8b", RELEASE)
+    assert any("c11 FAIL" in p for p in problems), problems
+    assert any("Re-runs after a FAIL" in p for p in problems), problems
+    assert not any("rerun the session" in p for p in problems), problems
+    alone = m4.check_session_report(report("8b", c10="INCONCLUSIVE"), "8b", RELEASE)
+    assert any("rerun the session" in p for p in alone), alone
+
+
 def test_cmd_verdict_says_not_passed_for_an_inconclusive_c10(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

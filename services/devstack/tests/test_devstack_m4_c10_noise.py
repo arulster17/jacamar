@@ -113,6 +113,43 @@ def test_a_term_is_inconclusive_only_under_both_its_noise_and_its_allowance(
     assert judge.term_inconclusive(miss, noise, cap) is inconclusive
 
 
+@pytest.mark.parametrize(
+    ("rule", "d", "value", "bound"),
+    [
+        # The review's call: (b) missing by exactly its 10 ms cap in 3-decimal figures;
+        # binary floats give 515.478 - 505.478 = 9.999999999999943 (noise 11.0 ms).
+        ("b", [2.0, 40.0, 18.0], 515.478, 495.478 + judge.GATEWAY_BUDGET_MS),
+        # (a)'s TTFT missing by exactly its 20 ms cap: 19.999999999999943 in floats (noise
+        # 30 ms).
+        ("a", [0.0, 0.0, 90.0], 515.478, 495.478),
+    ],
+)
+def test_a_miss_equal_to_its_cap_in_3_decimal_figures_is_not_smaller(
+    rule: str, d: list[float], value: float, bound: float
+) -> None:
+    """The approved text: equal is not smaller. A 3-decimal miss exactly at the cap must not
+    come out smaller through binary rounding."""
+    rec = judge.noise_term(rule, "ttft_p95_ms", d, value, bound, missed=True)
+    assert rec["miss_ms"] < rec["cap_ms"]  # the binary trap is real
+    assert round(rec["miss_ms"], 3) == rec["cap_ms"] and rec["noise_ms"] > rec["cap_ms"]
+    assert rec["under_noise_and_cap"] is False and rec["inconclusive"] is False
+
+
+@pytest.mark.parametrize("rule", ["b", "a"])
+def test_a_miss_equal_to_its_noise_in_3_decimal_figures_is_not_smaller(rule: str) -> None:
+    """d = (0, 0, 6) gives a noise of exactly 2.0 ms; 512.007 - 510.007 is
+    1.9999999999999432 in binary floats, a 3-decimal miss of exactly 2.000 ms: equal to the
+    noise, so not smaller."""
+    d = [0.0, 0.0, 6.0]
+    assert judge.noise_ms(d) == 2.0
+    rec = judge.noise_term(rule, "ttft_p95_ms", d, 512.007, 510.007, missed=True)
+    assert rec["miss_ms"] < 2.0 and round(rec["miss_ms"], 3) == 2.0  # the binary trap
+    assert rec["under_noise_and_cap"] is False and rec["inconclusive"] is False
+    # A miss a step of 0.001 ms below the noise is smaller.
+    below = judge.noise_term(rule, "ttft_p95_ms", d, 512.006, 510.007, missed=True)
+    assert below["inconclusive"] is True
+
+
 def test_the_terms_and_their_caps_are_the_rules_own_allowances() -> None:
     caps = {(r, k): judge.noise_cap(r, k) for r, k in judge.NOISE_TERMS}
     assert caps == {
@@ -135,6 +172,8 @@ def test_a_rule_is_inconclusive_only_when_each_of_its_misses_is() -> None:
     assert judge.noise_state("miss", ["error rate 0.02 > 0.01"], []) == "miss"
     assert judge.noise_state("invalid", ["t"], ["t"]) == "invalid"  # a miss on invalid inputs
     assert judge.noise_state("pass", [], []) == "pass"
+    # Any flagged input of the rule keeps the miss a miss (the stricter reading).
+    assert judge.noise_state("miss", ["t"], ["t"], ["rep 1: an easier input"]) == "miss"
 
 
 @pytest.mark.parametrize(
@@ -194,21 +233,28 @@ def judged(
     *, d_prime: tuple[float, ...] = tuple(x + SHIFT for x in F6_D_PRIME), g_over_d: float = 3.0,
     d_tpot_s: float = 0.030, bare: judge.BareArm | None = None, gw_invalid: bool = False,
     direct_summaries: int = 3, with_a_ttft: bool = True, r_hist: float = 50.0,
+    g_over_d_reps: tuple[float, ...] | None = None,
+    direct_invalid: dict[int, list[str]] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
-    """One paid attempt judged against B (by default f6ed82b's three B figures)."""
+    """One paid attempt judged against B (by default f6ed82b's three B figures).
+    `g_over_d_reps`: G_i - D_i per repetition (in place of `g_over_d`); `direct_invalid`:
+    a direct repetition's own invalid reasons."""
     d = [x + 1.0 for x in d_prime]
     reps: list[dict[str, Any]] = []
     for n in range(3):
         over: dict[str, Any] = {"a_ttft": {"p95_ms": d_prime[n]}} if with_a_ttft else {}
+        if direct_invalid and n in direct_invalid:
+            over["invalid"] = list(direct_invalid[n])
         reps.append(path_rep("direct", n, **over))
         inv = ["client_saturated_count 1 > 0"] if gw_invalid else []
         reps.append(path_rep("gateway", n, invalid=inv))
     if bare is None:
         bare = cases.arm(results={n: {"ttft_s": F6_BARE[n] / 1000} for n in range(3)})
+    offsets = g_over_d_reps if g_over_d_reps is not None else (g_over_d,) * 3
     a: dict[str, Any] = {"reps": reps}
     judge.judge_attempt(
         a,
-        [summary(x + g_over_d) for x in d],
+        [summary(x + off) for x, off in zip(d, offsets, strict=True)],
         [summary(x, tpot_s=d_tpot_s) for x in d][:direct_summaries],
         rtt_hist_p95_ms=r_hist,
         raw_rtt=judge.rtt_raw([F6_RTT] * 5, []),
@@ -279,7 +325,11 @@ def test_an_inconclusive_miss_beside_a_miss_that_is_not_is_a_fail() -> None:
     assert a["verdict"] == "miss" and any(m.startswith("(b) gateway TTFT p95") for m in a["misses"])
     one_rule = judged(d_tpot_s=0.0315)
     assert one_rule["rules"]["a"] == "miss" and one_rule["verdict"] == "miss"
-    assert one_rule["gates"]["noise"]["terms"]["a.ttft_p95_ms"]["inconclusive"] is True
+    # The TTFT miss alone is under its noise and its allowance, but its rule ended a miss:
+    # the term records both, and "inconclusive" only when the rule ended INCONCLUSIVE.
+    ttft = one_rule["gates"]["noise"]["terms"]["a.ttft_p95_ms"]
+    assert ttft["under_noise_and_cap"] is True and ttft["rule_state"] == "miss"
+    assert ttft["inconclusive"] is False
     assert one_rule["gates"]["noise"]["terms"]["a.tpot_p95_ms"]["inconclusive"] is False
     assert any("TPOT p95 31.5 > 31.000" in m for m in one_rule["misses"])
     assert one_rule["inconclusive"] == []
@@ -304,31 +354,102 @@ def test_without_d_prime_records_a_s_ttft_term_reads_d_as_measured() -> None:
     assert term["d_ms"] == pytest.approx(want)
 
 
-def test_with_b_incomplete_the_noise_reads_the_b_figure_the_miss_stands_on() -> None:
-    """B with one failed measured request in every repetition: its bounded figures (each
-    failed request counted as never answered, the larger bound) are the ones the miss
-    stands on, so d_i = D'_i - B_i(bounded)."""
+def _bounded_b(*, direct_fails_too: bool) -> tuple[judge.BareArm, tuple[float, ...], list[float]]:
+    """B with one failed measured request (r4) in every repetition, and a D' around a small
+    miss of (a)'s TTFT against B's bounded figure. `direct_fails_too`: the paired direct rows
+    fail r4 as well, so B's rows hold the same load (no same-load reason beside B's own
+    "failed or missing" one)."""
     base = (0.290, 0.280, 0.300)
-    b = cases.arm(results={n: {"ttft_s": base[n], "fail": 5, "spread_s": 0.001}
-                           for n in range(3)})  # fmt: skip
-    _, per = judge.bare_figures(b)
+    b = cases.arm(
+        results={n: {"ttft_s": base[n], "fail": 5, "spread_s": 0.001} for n in range(3)},
+        direct_results={n: {"fail": 5} for n in range(3)} if direct_fails_too else None,
+    )
+    fig, per = judge.bare_figures(b)
     bounded = [float(p["ttft_p95_ms"]) for p in per]
-    fig, _ = judge.bare_figures(b)
     assert fig["source"] == "bounded" and fig["ttft_p95_ms"] > fig["as_read"]["ttft_p95_ms"]
     # D' about the bound + (-10, +12, 0) ms around a small miss.
     target = fig["ttft_p95_ms"] + 20 + F6_RTT
     d_prime = tuple(x - fig["ttft_p95_ms"] + target + off + 0.7
                     for x, off in zip(bounded, (-10.0, 12.0, 0.0), strict=True))  # fmt: skip
+    return b, d_prime, bounded
+
+
+def test_with_b_incomplete_the_noise_reads_the_b_figure_the_miss_stands_on() -> None:
+    """B with one failed measured request in every repetition: its bounded figures (each
+    failed request counted as never answered, the larger bound) are the ones the miss
+    stands on, so d_i = D'_i - B_i(bounded). B incomplete is not by itself a flagged input:
+    the approved wording's "With B incomplete, B_i are the per-repetition figures of the B
+    figure the miss stands on" applies the rule to it."""
+    b, d_prime, bounded = _bounded_b(direct_fails_too=True)
+    fig, _ = judge.bare_figures(b)
+    target = fig["ttft_p95_ms"] + 20 + F6_RTT
     a = judged(d_prime=d_prime, bare=b, r_hist=80.0)
     term = a["gates"]["noise"]["terms"]["a.ttft_p95_ms"]
     assert term["b_figure"] == "bounded"
     assert term["d_ms"] == pytest.approx([x - y for x, y in zip(d_prime, bounded, strict=True)])
     assert term["bound"] == pytest.approx(target, abs=1e-6)
     assert 0 < term["miss_ms"] < min(term["noise_ms"], 20.0) and term["inconclusive"] is True
-    # B's own reasons (failed requests: class (2)) never turn the miss into anything else,
-    # and the inconclusive miss decides before "not run".
-    assert a["gates"]["bare"]["not_measured"]
+    # B's only reasons are its failed requests (class (2)): they never turn the miss into
+    # anything else, and the inconclusive miss decides before "not run".
+    not_measured = a["gates"]["bare"]["not_measured"]
+    assert not_measured and all("measured requests failed or missing" in x for x in not_measured)
+    assert term["flagged_inputs"] == []
     assert a["rules"]["a"] == judge.INCONCLUSIVE and a["verdict"] == judge.INCONCLUSIVE
+
+
+def test_with_b_incomplete_and_another_class_2_reason_the_miss_stays_a_fail() -> None:
+    """The same miss with B's failed rows not holding the paired direct rows' tokens (the
+    same-load check, another class (2) reason beside B incomplete): a flagged input of (a),
+    so the miss is never inconclusive (the stricter reading, the operator's): a FAIL, as
+    before the noise rule."""
+    b, d_prime, _ = _bounded_b(direct_fails_too=False)
+    a = judged(d_prime=d_prime, bare=b, r_hist=80.0)
+    term = a["gates"]["noise"]["terms"]["a.ttft_p95_ms"]
+    assert term["under_noise_and_cap"] is True and term["inconclusive"] is False
+    assert any("differ from the paired direct rows" in x for x in term["flagged_inputs"])
+    assert a["rules"]["a"] == "miss" and a["verdict"] == "miss" and a["inconclusive"] == []
+
+
+def test_a_b_miss_with_an_input_that_makes_it_easier_stays_a_fail() -> None:
+    """The review's scenario 1: D' = f6ed82b's figures, G = D + (2, 20, 12) ms, and direct
+    repetition 1 with its generator at its CPU limit (an input that only makes (b) easier:
+    before the noise rule such a miss stood as a FAIL, "the miss is then more certain, not
+    less"). (b) misses by 1.216 ms against a noise of 5.207 ms; a rule whose inputs carry a
+    flagged reason is never inconclusive, so it stays a FAIL."""
+    a = judged(
+        d_prime=F6_D_PRIME,
+        g_over_d_reps=(2.0, 20.0, 12.0),
+        direct_invalid={1: [f"rep 1: {judge.GEN_CPU_LIMIT_REASON}"]},
+    )
+    term = a["gates"]["noise"]["terms"]["b.ttft_p95_ms"]
+    assert term["miss_ms"] == pytest.approx(1.216, abs=2e-3)
+    assert term["noise_ms"] == pytest.approx(5.207, abs=5e-4)
+    assert term["under_noise_and_cap"] is True and term["inconclusive"] is False
+    assert term["flagged_inputs"] == [f"rep 1: {judge.GEN_CPU_LIMIT_REASON}"]
+    assert a["rules"]["b"] == "miss" and term["rule_state"] == "miss"
+    assert a["verdict"] == "miss" and any(m.startswith("(b) gateway TTFT p95") for m in a["misses"])
+    assert a["inconclusive"] == []
+
+
+def test_an_a_miss_with_b_s_test_client_fault_stays_a_fail() -> None:
+    """The review's scenario 2: the inconclusive-sized (a) TTFT miss (0.133 ms, noise
+    6.615 ms) with B's repetition 1 at "send lag p99 80.0 ms > 50 ms" (a class (1) reason:
+    before the noise rule a miss stood beside it). B's test client is a flagged input of (a)
+    and (c), so the miss is never inconclusive: a FAIL."""
+    fault = "send lag p99 80.0 ms > 50 ms"
+    bare = cases.arm(
+        results={n: {"ttft_s": F6_BARE[n] / 1000} for n in range(3)},
+        docs={1: {"faults": [fault]}},
+    )
+    a = judged(bare=bare)
+    term = a["gates"]["noise"]["terms"]["a.ttft_p95_ms"]
+    assert term["miss_ms"] == pytest.approx(0.133, abs=2e-3)
+    assert term["noise_ms"] == pytest.approx(6.615, abs=5e-4)
+    assert term["under_noise_and_cap"] is True and term["inconclusive"] is False
+    assert f"rep 1 (bare): {fault}" in term["flagged_inputs"]
+    assert a["rules"]["a"] == "miss" and a["verdict"] == "miss" and a["inconclusive"] == []
+    # Without the fault the same figures are INCONCLUSIVE (the rule is unchanged there).
+    assert judged()["verdict"] == judge.INCONCLUSIVE
 
 
 def test_never_for_an_error_limit_tok_s_or_a_product_event() -> None:
@@ -387,6 +508,9 @@ def test_an_inconclusive_c10_is_its_own_status_with_no_re_run(
     assert res.status == INCONCLUSIVE and len(res.numbers["attempts"]) == 1, res.notes
     assert res.numbers["verdict"] == judge.INCONCLUSIVE
     assert any(n.startswith("C10 INCONCLUSIVE:") for n in res.notes)
+    # Measured again only when no other item of the session FAILs (the approved bullet (6)).
+    (note,) = [n for n in res.notes if n.startswith("C10 INCONCLUSIVE:")]
+    assert "on the same release if no other item of the session FAILs" in note
     ctx, _, _, _ = setup(tmp_path / "rerun", monkeypatch)
     verdicts[:] = ["invalid", judge.INCONCLUSIVE, "pass"]
     res = run_c10(ctx)
@@ -446,6 +570,102 @@ def test_exit_code_6_was_free_in_the_driver_and_the_verdict_script() -> None:
 def test_report_items_problems_reads_inconclusive_as_neither_pass_nor_fail() -> None:
     fails, incomplete = m4_acceptance.report_items_problems(_session(c10=INCONCLUSIVE), "8b")
     assert fails == [] and any(x.startswith("c10 INCONCLUSIVE") for x in incomplete)
+    (line,) = [x for x in incomplete if x.startswith("c10 INCONCLUSIVE")]
+    assert "may be measured again in a new session on the same release" in line
+
+
+def test_an_inconclusive_c10_beside_a_failed_item_follows_re_runs_after_a_fail() -> None:
+    """The approved bullet (6): measured again in a new session on the same release only
+    when no other item of that session is FAIL; a session with any FAIL follows "Re-runs
+    after a FAIL". The INCONCLUSIVE line says so, never "measured again"."""
+    fails, incomplete = m4_acceptance.report_items_problems(
+        _session(c10=INCONCLUSIVE, c11="FAIL"), "8b"
+    )
+    assert fails == ["c11 FAIL"]
+    (line,) = [x for x in incomplete if x.startswith("c10 INCONCLUSIVE")]
+    assert "Re-runs after a FAIL" in line and "measured again" not in line
+    assert "not a pass and not a FAIL for C10" in line
+
+
+def test_withhold_verdicts_takes_out_inconclusive() -> None:
+    """The probe gives no item verdict: INCONCLUSIVE is withheld like PASS or FAIL."""
+    from loom_devstack import m4_probe
+
+    doc = {"c10_like": {"item": "c10", "status": INCONCLUSIVE}, "note": INCONCLUSIVE,
+           "text": "C10 INCONCLUSIVE: kept inside a longer text", INCONCLUSIVE: 1}  # fmt: skip
+    out, found = m4_probe.withhold_verdicts(doc)
+    assert sorted(found) == sorted(["$.c10_like.status", "$.note", f"$.{INCONCLUSIVE}"])
+    assert out["c10_like"] == {"item": "c10", "status": m4_probe.WITHHELD}
+    assert out["note"] == m4_probe.WITHHELD
+    assert out["text"] == doc["text"]  # a word inside a longer text stays
+    assert INCONCLUSIVE not in out
+    assert m4_probe.withhold_verdicts(out)[1] == []
+
+
+def test_the_summary_says_c10_inconclusive_with_what_is_still_owed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exit 6 with C18 still PENDING: the summary's line names the owed look, as exit 4's
+    line does (not run, pending, missing)."""
+    from types import SimpleNamespace
+
+    r = M4Report.judged(_session(c10=INCONCLUSIVE, c18=PENDING))
+    assert r.exit_code == EXIT_INCONCLUSIVE
+    m4_acceptance.summary(SimpleNamespace(report=r))  # type: ignore[arg-type]
+    out = capsys.readouterr().out
+    (line,) = [x for x in out.splitlines() if x.startswith("C10 INCONCLUSIVE (exit 6)")]
+    assert "pending ['c18']" in line and "not run -" in line and "missing -" in line
+
+
+def test_the_c18_look_exits_6_for_a_session_whose_c10_is_inconclusive(tmp_path: Path) -> None:
+    """`c18-look` exits with the rewritten report's code: C18 PASS after the look, C10
+    INCONCLUSIVE and nothing failed: 6, never 0. (`_c18_look`, the command without its
+    one-driver lock, which is Linux's fcntl.)"""
+    import datetime as dt
+    import json
+
+    from devstack_m4_driver_kit import T0, FakeClock, box_args
+
+    def at(s: float) -> dt.datetime:
+        return T0 + dt.timedelta(seconds=s)
+
+    doc = _session(c10=INCONCLUSIVE, c18=PENDING)
+    doc["driver"] = "loom-m4-acceptance"
+    doc["passed"] = False
+    for i in doc["items"]:
+        if i["item"] == "c18":
+            i["numbers"] = {
+                "checked_at": at(3600).isoformat(),
+                "look_needed": {
+                    "from": at(0).isoformat(), "to": at(3600).isoformat(),
+                    "not_before": at(4000).isoformat(), "hours": {at(0).isoformat(): "1.1702"},
+                },
+            }  # fmt: skip
+    look = {
+        "looked_by": "the operator, in the user's Chrome",
+        "looked_at": at(20000).isoformat(),
+        "hour_rows": {at(0).isoformat(): "1.170"},
+        "data_transfer_line": False,
+        "note": "test",
+    }
+    args = box_args(tmp_path, command="c18-look", phase="8b", kind="look")
+    acc = Path(args.acceptance_dir)
+    acc.mkdir(parents=True)
+    (acc / "m4-8b.json").write_text(json.dumps(doc))
+    clock = FakeClock(start=at(50000))
+    path = acc / "manual" / "8b-c18-look.json"
+
+    def operator(t: float) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(look))
+        clock.on_sleep.remove(operator)
+
+    clock.on_sleep.append(operator)
+    assert m4_acceptance._c18_look(args, clock) == EXIT_INCONCLUSIVE
+    after = json.loads((acc / "m4-8b.json").read_text())
+    status = {i["item"]: i["status"] for i in after["items"]}
+    assert status["c18"] == "PASS" and status["c10"] == INCONCLUSIVE
+    assert after["passed"] is not True
 
 
 # ---------------------------------------------------------------------------- the owner's yes

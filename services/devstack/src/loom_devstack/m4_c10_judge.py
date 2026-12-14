@@ -34,7 +34,12 @@ per-repetition figures; a missing repetition figure gives no noise figure (the m
 miss). A term's miss (its combined left figure, as recorded, minus its bound) is
 inconclusive only when it is smaller than the noise and smaller than the term's own fixed
 allowance (`noise_cap`); equal is not smaller. Never an error limit, (r), tok/s or a
-product event.
+product event. A term whose rule has any flagged input is never inconclusive: the stricter
+reading, the operator's, of the approved "never ... anything NOT RUN or invalid"
+(`noise_state`; for (b) and c2 an invalid input or one that only makes them easier, for (a)
+and (c) an invalid input of the path, B's test-client causes or B's other reasons but those
+that only say B is incomplete, and for every rule an attempt-level invalid reason); such a
+miss stays what it was before the noise rule.
 
 An attempt is 3 repetitions on each of three arms, on the same pod, interleaved so that
 each repetition's arms send the same requests at the same times (`m4_items_load.C10_ORDER`):
@@ -131,11 +136,11 @@ inputs:
    changed or was missing (on any arm), gateway 5xx answers over 1%, a stall or compile
    sign in a bare window.
 2. A rule whose inputs are valid and that missed is a miss, whatever is invalid elsewhere,
-   unless every one of its misses is an inconclusive term miss; no bare-arm reason turns
-   a miss into anything else.
-2b. Otherwise, a rule whose every miss is an inconclusive term miss on valid inputs makes
-   the attempt "inconclusive" (C10 INCONCLUSIVE: never a pass, never a FAIL, never re-run
-   in the session), whatever is invalid or not run elsewhere.
+   unless every one of its misses is an inconclusive term miss and none of its inputs is
+   flagged (the noise rule above); no bare-arm reason turns a miss into anything else.
+2b. Otherwise, a rule whose every miss is an inconclusive term miss on valid inputs, none
+   of them flagged, makes the attempt "inconclusive" (C10 INCONCLUSIVE: never a pass,
+   never a FAIL, never re-run in the session), whatever is invalid or not run elsewhere.
 3. Otherwise, any invalid input of any rule makes the attempt invalid (the only kind that
    is re-run, once): the test client fell behind (client_saturated_count, send lag), the
    `acceptance` container at its CPU limit, a missing measurement (a docker-stats sample,
@@ -499,20 +504,46 @@ def noise_ms(d: Sequence[float | None]) -> float | None:
     return math.sqrt(var) / math.sqrt(len(vals))
 
 
+# "Smaller" in `term_inconclusive` is decided on the difference rounded to 9 decimals and
+# strictly above 0. Why 9: the miss and the cap are figures at a 0.001 ms step, but the miss
+# is computed in binary floats (515.478 - 505.478 = 9.999999999999943), so a 3-decimal miss
+# equal to its cap, or to its noise, can come out a few 1e-14 ms smaller; 9 decimals is far
+# below the figures' 0.001 ms step and far above double rounding error at these magnitudes
+# (about 1e-13 ms at 500 ms). It is not a pass rule's number of its own: it makes the
+# approved "equal is not smaller" true in binary arithmetic, and it can only turn a
+# would-be inconclusive miss into a miss (the strict direction), never the other way. The
+# noise itself stays unrounded, as approved.
+_SMALLER_DECIMALS = 9
+
+
 def term_inconclusive(miss: float | None, noise: float | None, cap: float) -> bool:
     """A term's miss (its combined left figure minus its bound; > 0 is a miss) is
     inconclusive only when it is smaller than the noise and smaller than the term's own
-    fixed allowance `cap`; equal is not smaller, and no noise figure is never inconclusive."""
+    fixed allowance `cap`; equal is not smaller (each difference rounded to
+    `_SMALLER_DECIMALS` and strictly above 0), and no noise figure is never inconclusive."""
     if miss is None or noise is None or not miss > 0:
         return False
-    return miss < noise and miss < cap
+    return round(noise - miss, _SMALLER_DECIMALS) > 0 and round(cap - miss, _SMALLER_DECIMALS) > 0
 
 
-def noise_state(state: str, missed: Sequence[str], inconclusive: Sequence[str]) -> str:
+def noise_state(
+    state: str,
+    missed: Sequence[str],
+    inconclusive: Sequence[str],
+    flagged: Sequence[str] = (),
+) -> str:
     """A rule's state with the noise rule: a "miss" whose every miss text (`missed`) is an
-    inconclusive term miss (`inconclusive`) is INCONCLUSIVE; any other miss in it (another
-    term on valid inputs, an error limit, tok/s, (r)) keeps it a miss; every other state is
-    unchanged (a miss on invalid inputs is "invalid", never inconclusive)."""
+    inconclusive term miss (`inconclusive`) is INCONCLUSIVE, but only when none of the
+    rule's inputs carries a flagged reason (`flagged`: an invalid input of the rule, an
+    input that only makes it easier, B's test-client causes or B's other reasons for (a)
+    and (c), an attempt-level invalid reason; B incomplete alone is not one). Any other
+    miss in it (another term on valid inputs, an error limit, tok/s, (r)), or any flagged
+    input, keeps it a miss; every other state is unchanged (a miss on invalid inputs is
+    "invalid", never inconclusive). The flagged-input condition is the stricter reading,
+    the operator's, of the approved "never ... anything NOT RUN or invalid": a miss with
+    such an input stays what it was before the noise rule."""
+    if flagged:
+        return state
     if state == "miss" and missed and all(m in inconclusive for m in missed):
         return INCONCLUSIVE
     return state
@@ -531,11 +562,14 @@ def noise_term(
     """One term's record for the report (`gates.noise.terms`): its per-repetition
     differences, its noise, its combined value and bound, the miss (value - bound: a
     positive figure is a miss, a negative one the margin), its cap, and whether the miss is
-    inconclusive (`missed`: the rule counted the miss; a term not gated, as (b) and c2 in the
-    rehearsal, is never inconclusive)."""
+    under its noise and its cap (`under_noise_and_cap`; `missed`: the rule counted the miss;
+    a term not gated, as (b) and c2 in the rehearsal, never is). `inconclusive` here is the
+    term alone; `judge_attempt` sets it again from the rule's final state (`rule_state`):
+    true only when the rule ended INCONCLUSIVE."""
     noise = noise_ms(d)
     miss = None if value is None or bound is None else float(value) - float(bound)
     cap = noise_cap(rule, key)
+    under = bool(missed) and term_inconclusive(miss, noise, cap)
     rec: dict[str, Any] = {
         "d_ms": [None if x is None else float(x) for x in d],
         "noise_ms": noise,
@@ -543,7 +577,8 @@ def noise_term(
         "bound": bound,
         "miss_ms": miss,
         "cap_ms": cap,
-        "inconclusive": bool(missed) and term_inconclusive(miss, noise, cap),
+        "under_noise_and_cap": under,
+        "inconclusive": under,
     }
     if noise is None:
         rec["no_noise"] = why or (
@@ -765,7 +800,8 @@ RULES = {
     " compile sign in a bare window) = miss; a rule missed on valid inputs = miss (a miss"
     " of (a) or (c): on B's figures as read and, with B incomplete, with B's lost requests"
     " counted as never answered), unless its every miss is an inconclusive term miss (the"
-    " noise rule); else such an inconclusive miss = inconclusive, never re-run, C10"
+    " noise rule) and no input of the rule is flagged; else such an inconclusive miss ="
+    " inconclusive, never re-run, C10"
     " INCONCLUSIVE (never a pass); any invalid input (test client: fell behind, send lag,"
     " acceptance at its CPU limit; missing measurement: stats sample, send lag, generator"
     " CPU slices, direct figures; direct-path like-for-like; B's test-client causes) ="
@@ -783,7 +819,10 @@ RULES = {
     f" allowance ((a) TTFT {BARE_TTFT_ALLOWANCE_MS:g} ms, (c) TTFT"
     f" {BARE_TTFT_ALLOWANCE_MS + GATEWAY_BUDGET_MS:g} ms, TPOT {BARE_TPOT_ALLOWANCE_MS:g} ms,"
     f" (b) and c2 {GATEWAY_BUDGET_MS:g} ms); equal is not smaller; never an error limit,"
-    " (r), tok/s or a product event" + _NOISE_LABEL,
+    " (r), tok/s or a product event; a term whose rule has any flagged input (an invalid"
+    " input, an input that only makes it easier, B's test-client causes, B's other reasons"
+    " but B incomplete, an attempt-level invalid reason) is never inconclusive (the"
+    " stricter reading, the operator's)" + _NOISE_LABEL,
 }
 
 
@@ -1733,13 +1772,19 @@ def bare_validity(
     """B's validity, in the package's three classes (approved 2026-12-13), and B's
     figures for the bounds (`bare_figures`). Returns {"client": class (1) reasons (an
     invalid input), "other": class (2) reasons ((a) and (c) not measured where they would
-    pass), "product": class (3) and the pod missing (product events), "figures", "reps"}.
+    pass), "incomplete": those of "other" that only say a repetition's measured requests
+    failed or are missing (B incomplete), "product": class (3) and the pod missing (product
+    events), "figures", "reps"}.
     `directs` are the direct path's repetition records by repetition (the pairs);
     `path_reps` the gateway path's repetition numbers. A repetition of either path with no
     B repetition planned is one B did not run (class (1)), so B's mean never stands on
     fewer repetitions than G's and D's (`m4_items_load.bare_inputs` plans them all)."""
     client: list[str] = []
     other: list[str] = []
+    # The class (2) reasons that only say B is incomplete (failed or missing measured
+    # requests), also in `other`: the noise rule's one B reason that is not a flagged input,
+    # since its approved wording defines B_i "With B incomplete".
+    incomplete: list[str] = []
     product: list[str] = []
     figures, per = bare_figures(bare)
     records = []
@@ -1777,10 +1822,12 @@ def bare_validity(
             records.append({"rep": rep_no, "bound": bound})
             continue
         if bound["incomplete"]:
-            other.append(
+            why_incomplete = (
                 f"{tag}: {bound['incomplete']} of {bound['planned']} measured requests failed"
                 " or missing"
             )
+            other.append(why_incomplete)
+            incomplete.append(why_incomplete)
         if bound["short"]:
             other.append(
                 f"{tag}: {bound['short']} of {bound['planned']} measured requests short of"
@@ -1884,6 +1931,7 @@ def bare_validity(
     return {
         "client": client,
         "other": other,
+        "incomplete": incomplete,
         "product": product,
         "figures": figures,
         "reps": records,
@@ -2238,23 +2286,47 @@ def judge_attempt(
         ("b", "ttft_p95_ms"): b_misses[0] if b_misses else None,
         ("c2", "out_of_pod_p95_ms"): c2_misses[0] if c2_misses else None,
     }
+    # A rule's flagged inputs: a term of it is never inconclusive while any is there (the
+    # stricter reading, the operator's, of the approved "never ... anything NOT RUN or
+    # invalid"; `noise_state`): its own invalid inputs (which already make a miss invalid),
+    # the inputs that only make (b) and c2 easier (before the noise rule such a miss stood:
+    # "the miss is then more certain, not less"), for (a) and (c) B's test-client causes and
+    # B's other reasons but those that only say B is incomplete (the approved wording
+    # defines B_i "With B incomplete"), and an attempt-level invalid reason. Such a miss stays
+    # what it was before the noise rule: a miss, or invalid.
+    attempt_invalid = [str(x) for x in attempt.get("invalid_attempt") or []]
+    b_incomplete = set(bv["incomplete"]) if bv is not None else set()
+    b_flagged = b_client + [x for x in b_other if x not in b_incomplete]
+    b_inputs = b_invalid + c_invalid + d_unknown_b + b_easier + d_easier_b
+    flagged = {
+        "c": c_invalid + b_flagged + attempt_invalid,
+        "a": d_invalid + b_flagged + attempt_invalid,
+        "b": b_inputs + attempt_invalid,
+        "c2": b_inputs + attempt_invalid,
+    }
     inconclusive_texts: dict[str, list[str]] = {}
     inconclusive_lines: list[str] = []
     for (rule, key), rec in terms.items():
         text = texts[(rule, key)]
-        if rec["inconclusive"] and text is not None:
+        if rec["under_noise_and_cap"] and text is not None:
             inconclusive_texts.setdefault(rule, []).append(text)
     for key, found in (("c", c_misses), ("a", a_misses), ("b", b_misses), ("c2", c2_misses)):
-        rules[key] = noise_state(rules[key], found, inconclusive_texts.get(key, []))
+        rules[key] = noise_state(rules[key], found, inconclusive_texts.get(key, []), flagged[key])
         if rules[key] == INCONCLUSIVE:
             for (rule, k), rec in terms.items():
                 text = texts[(rule, k)]
-                if rule == key and rec["inconclusive"] and text is not None:
+                if rule == key and rec["under_noise_and_cap"] and text is not None:
                     inconclusive_lines.append(
                         f"{text}: inconclusive (miss {rec['miss_ms']:.3f} ms < noise"
                         f" {rec['noise_ms']:.3f} ms and < its allowance {rec['cap_ms']:g} ms;"
                         " never a pass)"
                     )
+    # Each term's record: its rule's final state (before the report's labels) and its
+    # flagged inputs; "inconclusive" only when the rule ended INCONCLUSIVE.
+    for (rule, _k), rec in terms.items():
+        rec["rule_state"] = rules[rule]
+        rec["flagged_inputs"] = sorted(set(flagged[rule]))
+        rec["inconclusive"] = bool(rec["under_noise_and_cap"]) and rules[rule] == INCONCLUSIVE
     gates["noise"] = {
         "rule": "the operator's proposal" if not noise_rule_approved() else "the owner's rule",
         "approved_on": NOISE_RULE_APPROVED_ON,
@@ -2269,7 +2341,8 @@ def judge_attempt(
             misses += found
     invalid = c_invalid + d_invalid + r_invalid + b_invalid
     # Inputs that only make (b) or (r) easier are invalid reasons only where the rule did
-    # not miss: a miss with them stands, and so does an inconclusive one (the same miss).
+    # not miss: a miss with them stands (an inconclusive (b) never has one: such an input is
+    # a flagged input of (b), which keeps its miss a miss).
     invalid += [x for key, xs in (("r", r_easier), ("b", b_easier))
                 if rules[key] not in ("miss", INCONCLUSIVE) for x in xs]  # fmt: skip
     invalid += b_client  # B's test client: a would-be pass (or not run) is invalid

@@ -697,10 +697,15 @@ def test_only_rule_a_s_ttft_reads_the_new_connection_term() -> None:
         if key not in ("a", "noise"):
             assert off["gates"][key] == on["gates"][key], key
     # The noise rule's record (the operator's proposal until the owner's yes): only (a)'s
-    # TTFT term reads D', so only its record differs.
+    # TTFT term reads D', so only its record differs (beside each term, its rule's final
+    # state, `rule_state`, which (a)'s TTFT moves for (a)'s TPOT term too, is the rule's).
     t_off, t_on = off["gates"]["noise"]["terms"], on["gates"]["noise"]["terms"]
     assert set(t_off) == set(t_on)
-    assert [k for k in t_off if t_off[k] != t_on[k]] == ["a.ttft_p95_ms"]
+
+    def term(rec: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in rec.items() if k != "rule_state"}
+
+    assert [k for k in t_off if term(t_off[k]) != term(t_on[k])] == ["a.ttft_p95_ms"]
     ga_off, ga_on = off["gates"]["a"], on["gates"]["a"]
     for key in ("tpot_p95_ms", "output_tok_s", "against"):
         assert ga_off[key] == ga_on[key], key

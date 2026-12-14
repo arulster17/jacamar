@@ -49,7 +49,8 @@ report) or is missing (an `--only` run), or the session was stopped right after 
 by D (`no_cgroup_counter`: no cgroup counter found, or, by the owner's answer of
 2026-12-13T14:39:32.669Z, the pod sampler wrote no line within 60 s after the wake; NOT
 RUN, not a pass and not a FAIL; §3 stop rules): that never passes (§9 Q11, the user's
-rule of 2026-12-05).
+rule of 2026-12-05); 6 (`EXIT_INCONCLUSIVE`) C10 INCONCLUSIVE (the noise rule, §9 item 30),
+no item failed and no stop fired, decided before 4: never a pass (`verdict` exits 6 too).
 The teardown is two runs (§9 Q17, D9): `teardown-money` while the box is still in an M4
 mode (the money step; refused by `loom-deploy` in mode m3), then `teardown` after the switch
 (`teardown` in mode m4 exits 1 by design: C18 checks the mode m3). M4 passes only when
@@ -1148,7 +1149,10 @@ def public_gateway(domain: str | None) -> str:
 def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], list[str]]:
     """A report's items recomputed from its `items` (never its stored `passed`): (failures,
     incomplete). Failures: an item FAIL or of an unknown status, a stop. Incomplete: an item
-    of the phase missing, NOT RUN, or N/A where the plan does not skip it (`PLANNED_NA`).
+    of the phase missing, NOT RUN, or N/A where the plan does not skip it (`PLANNED_NA`),
+    PENDING, or INCONCLUSIVE (C10's noise rule; its line says whether C10 may be measured
+    again on the same release or, with a FAIL in the session, "Re-runs after a FAIL"
+    applies).
     A session stopped by D right after the wake (`not_run_stop`) is incomplete whatever its
     items hold, never a pass and never a FAIL (reading 1), with its cleanup problems named
     (`M4Report.d_stop_problems`, recomputed from the report)."""
@@ -1167,6 +1171,12 @@ def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], l
     incomplete: list[str] = []
     items = [i for i in doc.get("items") or [] if isinstance(i, dict)]
     status = {str(i.get("item")): i.get("status") for i in items}
+    # C10's noise rule, the approved bullet (6): C10 INCONCLUSIVE may be measured again in a
+    # new session on the same release only when no other item of that session is FAIL; a
+    # session with any FAIL (an item FAIL or of an unknown status, or a stop) follows
+    # "Re-runs after a FAIL".
+    ok_statuses = ("PASS", "N/A", "NOT RUN", PENDING, INCONCLUSIVE)
+    has_fail = bool(doc.get("stop")) or any(i.get("status") not in ok_statuses for i in items)
     for i in items:
         name, st = str(i.get("item")), i.get("status")
         if st == "PASS" or (st == "N/A" and name in PLANNED_NA.get(phase, {})):
@@ -1178,6 +1188,12 @@ def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], l
             incomplete.append(
                 f"{name} {st} (its verdict waits for the console look: `loom-m4-acceptance"
                 f" c18-look --phase {phase}`{late})"
+            )
+        elif st == INCONCLUSIVE and has_fail:  # another item FAILed: "Re-runs after a FAIL"
+            incomplete.append(
+                f"{name} {st} (a miss smaller than the run's own noise: not a pass and not a"
+                ' FAIL for C10; another item of the session FAILed, so "Re-runs after a'
+                ' FAIL" applies to the next session, not a new session on the same release)'
             )
         elif st == INCONCLUSIVE:  # C10's noise rule: never a pass, never a FAIL
             incomplete.append(
@@ -1228,7 +1244,11 @@ def check_session_report(
     if fails:
         out.append(f"{label}: the session did not pass: {'; '.join(fails)}")
     if incomplete:
-        rerun = any(PENDING not in i for i in incomplete)
+        # A C10 INCONCLUSIVE beside a FAIL follows "Re-runs after a FAIL" (the approved
+        # bullet (6)): it asks for no rerun of the session on the same release.
+        rerun = any(
+            PENDING not in i and not (fails and f" {INCONCLUSIVE} (" in i) for i in incomplete
+        )
         out.append(
             f"{label}: the session is incomplete: {'; '.join(incomplete)}"
             + (": rerun the session" if rerun else "")
@@ -2451,7 +2471,8 @@ def summary(ctx: SessionCtx) -> None:
             f"C10 INCONCLUSIVE (exit {EXIT_INCONCLUSIVE}): {', '.join(r.inconclusive)}: a miss"
             " smaller than the run's own noise; not a pass and not a FAIL; nothing failed;"
             " C10 may be measured again in a new session on the same release (the kit"
-            " counts such sessions in a row)"
+            f" counts such sessions in a row); not run {r.not_run or '-'}, pending"
+            f" {r.pending or '-'}, missing {r.missing or '-'}"
         )
     elif not r.passed and not r.failed:
         say(
@@ -2945,8 +2966,10 @@ def cmd_c18_look(args: argparse.Namespace, clock: Any = None) -> int:
     "refused": an incomplete answer; look again later). `--kind late` (the teardown only):
     M4's late re-read, `manual/teardown-c18-late.json`, judged by `m4_c18.judge_late`; the
     teardown's C18 passes only when a look and the late re-read both passed. Every look is
-    kept in C18's `looks` or `late_reads`. Exits with the report's code (0 passed, 1
-    failed, 4 incomplete); 2 when the report cannot take the look. One driver at a time."""
+    kept in C18's `looks` or `late_reads`. Exits with the rewritten report's code (0
+    passed, 1 failed, 4 incomplete, 6 C10 INCONCLUSIVE and nothing failed); 4 when no answer
+    came, whatever the report's code; 2 when the report cannot take the look. One driver at
+    a time."""
     from loom_devstack.m4_session import SystemClock
 
     try:

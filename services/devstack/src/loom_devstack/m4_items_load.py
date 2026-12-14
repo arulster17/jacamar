@@ -3716,8 +3716,9 @@ def _c10_measure(
         raise Inconclusive(
             "C10 INCONCLUSIVE: every miss is smaller than the run's own noise and than its"
             f" term's allowance ({'; '.join(final.get('inconclusive') or [])}); not a pass and"
-            " not a FAIL; C10 may be measured again in a new session on the same release"
-            f" ({noise})"
+            " not a FAIL; C10 may be measured again in a new session on the same release if"
+            ' no other item of the session FAILs (with a FAIL, "Re-runs after a FAIL"'
+            f" applies) ({noise})"
         )
     if final["verdict"] == judge.NOT_RUN:
         why = judge.not_run_reasons(final)
