@@ -386,6 +386,17 @@ scanned. A release without the scan is "not scanned", never "checked".
 - When: after every full apply of a release sha not yet scanned on this box, in serving
   mode m3 (mock pods, free), before any acceptance session or other use of that release;
   and after every M4 session, over that session's window.
+- During M4, a release that changes only test, driver or doc code needs no release scan
+  (the user, 2026-12-14T00:44:10.460Z, exact: "4. A release that changes only test,
+  driver or doc code needs no scan key and no trial pod. Rehearsal still runs."; the
+  operator's reading, made the rule by the user's yes of 2026-12-14T04:28:36.556Z: `CLAUDE.md`,
+  section M4 process rules, M4 spec §9 item 30). Test, driver or doc code is docs,
+  `CLAUDE.md`, tests, the M4 driver with its judges
+  (`services/devstack/src/loom_devstack/m4_*.py`) and the operator's kit, judged on the
+  source diff from the last release on the box that passed its release scan. Anything
+  else that ships in the images, runs as one of the box's services or runs on the pod is
+  product, and its release keeps the scan. Record the diff's file list where that
+  release's results are recorded. The M4 session scan below stays.
 - The release scan is B26's m3-i half, with the operator's read-only credentials and plain
   `aws`:
   1. Get a test org's API key for the scan (the user makes it in the web app, as for B26).
@@ -401,6 +412,14 @@ scanned. A release without the scan is "not scanned", never "checked".
      is invalid (logs not delivered yet): wait and repeat. Zero hits with no control is
      never a pass.
   4. Revoke the key.
+- A second scan attempt, during M4 (the user, 2026-12-14T00:44:10.460Z, exact: "6. A
+  second scan attempt counts when the first only lacked a searchable word. Do not ask.";
+  the operator's reading, made the rule by the user's yes of 2026-12-14T04:28:36.556Z): the second
+  attempt counts as the release scan when the first found nothing in everything it could
+  search (every string of step 2 at 0 events in both groups, its control found) and
+  lacked only a searchable word in the mock answer (no completion fragment the search can
+  use). The first stays recorded as NOT PASS (no fragment). A hit in either attempt fails
+  the release. A third attempt is not covered: ask the user.
 - The M4 session scan, over the session's window (start to teardown): the same search for
   fragments of the session's prompts (the sets in `/var/lib/loom/acceptance/requests/`),
   completion fragments in the session's report and the session's API keys. Positive
