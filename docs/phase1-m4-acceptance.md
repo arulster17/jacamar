@@ -1550,25 +1550,22 @@ $39.7921).
 
 ### Why the C10 pod-hop allowance moved from 10 ms to 20 ms
 
-In C10 rules (a) and (c), the pod-hop TTFT allowance (direct D' minus bare minus the RTT
-term) moved from 10 to 20 ms for the 8B and the 70B: the user's decision A (2026-12-14,
-`user.txt` line 415; PR #160, release ac675c6). Why, in the user's words: "10 was copied
-from the gateway budget and never derived for a pod hop". The user's test: "15 ms if the
-pod-hop figure ... is at most 12 ms in each of today's three repetitions, otherwise 20 ms."
-The failed f6ed82b 8B's repetition 2 was 20.704 ms, so 20 was chosen from the failed run's
-repetitions; both outcomes, 15 or 20, loosened the bar. The f6ed82b FAIL stands. The
-ac675c6 8B measured 11.640 ms: PASS at 20 ms; at 10 ms it would have missed by 1.640 ms.
-20 ms is 5.04% of its D' TTFT p95 and 5.66% of the 70B's. Computed after 20 was chosen
-(three of the six repetitions came after it), recomputed by a checker from the two 8B
-reports: over the six repetitions of those two 8Bs (two pods) the mean is 10.886 ms, the
-standard error of a 3-repetition mean 5.726 ms; the user: "20 ms is the measured hop plus a
-one-sided 95% guard band (10.9 + 1.6 x 5.7)." Estimates: a healthy product fails about 1
-run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18 at 20. The 70B's three (table) are all over
-20 ms. The user's
-decision (21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and will not be raised
-again. It changes only downward, and only from an independent measurement of the pod hop."
-Evidence, the reports and `pod_hop.py.txt`: [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/);
-full detail: [phase1-m4-spec.md](phase1-m4-spec.md) §9 item 30.
+In C10 rules (a) and (c), the pod-hop TTFT allowance moved from 10 to 20 ms: the user's
+decision A (2026-12-14, line 415; PR #160, release ac675c6). Why (the user): "10 was
+copied from the gateway budget, never derived". The user's test: "15 ms if the pod-hop
+figure ... is at most 12 ms in each of today's three repetitions, otherwise 20 ms." 20 was
+chosen from the failed f6ed82b 8B's three repetitions, and both outcomes loosened the bar.
+The f6ed82b FAIL stands. The ac675c6 8B measured 11.640 ms: PASS at 20 ms; it would have
+missed 10 ms by 1.640 ms. 20 ms is 5.04% of its D' TTFT p95 and 5.66% of the 70B's.
+Derivation (after 20 was chosen; three of the six repetitions after it), recomputed by a
+checker from the two 8B reports: the six repetitions of those two 8Bs (two pods) average
+10.886 ms, and the standard error of a 3-repetition mean is 5.726 ms; the user: "20 ms is
+the measured hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7)." Estimates: a healthy
+product fails about 1 run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18 at 20. The 70B's
+three are all over 20 ms. The user's decision (21:10:46.220Z): "20 ms is fixed for the 8B
+and the 70B and will not be raised again. It changes only downward, and only from an
+independent measurement of the pod hop." Reports and `pod_hop.py.txt`:
+[evidence](evidence/m4-c10-allowance/); full detail: [spec](phase1-m4-spec.md) §9 item 30.
 
 Pod hop per repetition, ms (D' minus bare minus the run's RTT term, from each report):
 
