@@ -4,20 +4,24 @@
 ac675c6 (2026-12-15) FAILED C10. The 70B's C10 is a FAIL until a session measures a pass.
 The 8B on ac675c6 (2026-12-14) has every driver item PASS; partly: C19's proxy half (read
 over C19's own window, not over the runbook's whole window) and the session log scan (the
-user's "(a)"). The five 8B sessions before it FAILED, and those FAILs stand: 9cf1e8d
-(2026-12-05) C10 and C11, measured cause a new TCP and TLS connection per stream (PR #72, in
-24324b4, changed it; section "Stages on release 24324b4"; its pass rules were found loose,
-so no PASS of it carries over; section "Earlier attempts, kept"); 24324b4 (2026-12-09) C10
+user's "(a)"). Seven 8B attempts came before it. Two, on release 076e3db (2026-12-05),
+stopped early, before C10: the first at C7 with $0 spent (the serving manager's key got 401
+on GraphQL), the second when its pod failed its bootstrap (section "Earlier attempts,
+kept"). The other five ran C10 and FAILED, and those FAILs stand: 9cf1e8d (2026-12-05) C10
+and C11; this record keeps no diagnosis of it: its C10 data had shown a new TCP and TLS
+connection per stream (PR #72, in 24324b4, changed that), and the engine's own TTFT p95 was
+about 430 ms, above the Lab's 360.9 ms high; its pass rules were found loose, so no PASS of
+it carries over (section "Earlier attempts, kept"); 24324b4 (2026-12-09) C10
 rules (b) and (c), with two engine pauses inside gateway windows and 11.1 to 12.2 ms more
 gateway-path time than direct outside the pod round trip, by its diagnosis (why the engine
 paused: not measured), and C18's money (|1.1908 - 1.2434| = 0.0526 > 0.05, the balance
 read 93 s after the last pod was gone); a0f7154 (2026-12-10) C10 rules (a),
 (b) and (c), with five engine stops in C10 (sampler kernels compiled mid-traffic, by its
-diagnosis) and rule (a) 16.9 ms over its bound with no stop in any direct repetition (cause
-not known); e231259 (2026-12-12) C10 rules (a), (b) and (c), the engine slower in prompt
-work on that pod, cause not known; f6ed82b (2026-12-13/14) C10 rule (a) only, by 0.132 ms at
-the 10 ms pod-hop allowance then in force, cause not measured. Only that last one bears on
-the allowance.
+diagnosis) and rule (a) 16.9 ms over its bound with no stop in any direct repetition (the
+diagnosis names no measured product fix for this part); e231259 (2026-12-12) C10 rules (a),
+(b) and (c), the engine slower in prompt work on that pod, why: not known; f6ed82b
+(2026-12-13/14) C10 rule (a) only, by 0.132 ms at the 10 ms pod-hop allowance then in force,
+no measured cause (no diagnosis was made). Only that last one bears on the allowance.
 
 The user's decision of 2026-12-15, in their message at 08:51:36.731Z (a pasted block; `user.txt` line 567, in the
 folder `m4ops/m4-2bf3a65/evidence/decisions/`): "1. D, stop M4's 70B here. My decision: no
@@ -32,8 +36,9 @@ terminate) once no closing step needs it, if that is safe; otherwise leave it ru
 tell me. No bench/budget.yaml change now." "Every item PASS but C10" is the user's
 wording; by the driver, attempt 2 has 19 items PASS, C10 FAIL, C15 N/A (the spec plans C15
 for the 8B only) and C18 PENDING (its billing-page look stopped at the user; section "The
-70B, attempt 2"). The closing's last steps had not run when this was written (section
-"Closing M4 (2026-12-15 on)").
+70B, attempt 2"). The closing's steps had not all run when this was written: L70 was read
+(helper job 054, 2026-12-15T10:45:26Z) and stopped at the operator's hand rule, waiting for
+the user; no step had finished (section "Closing M4 (2026-12-15 on)").
 
 PENDING-CLOSING: V, the verdict (`loom-m4-acceptance verdict`): its printed last line and exit code, with `m4-verdict.json`'s sha256.
 
@@ -165,8 +170,10 @@ diagnoses are in `m4ops/m4-70b-notes/` (`diag-70b-1/DIAGNOSIS.txt`,
 `diag-70b-2/DIAGNOSIS.txt`); the closing's conflicts and kit change in
 `m4ops/m4-70b-notes/close-m4/`. The two 8B reports named above, the 70B attempt 2's
 report and `pod_hop.py` are copied, byte for byte, into
-[evidence/m4-c10-allowance/](evidence/m4-c10-allowance/) (the user's note, line 526, item
-4); no other evidence file is copied into the repo.
+[evidence/m4-c10-allowance/](evidence/m4-c10-allowance/). The user's note, line 526, item
+4, names the two 8B reports and `pod_hop.py`; the 70B attempt 2's report is the operator's
+addition, for item 5's "add the 70B's three when they exist" (line 527). No other evidence
+file is copied into the repo.
 "Not measured" means nobody saw it.
 
 ## Stages on release 24324b4
@@ -174,8 +181,9 @@ report and `pod_hop.py` are copied, byte for byte, into
 Release `main` 24324b4 (`images` run 47749585308), on the box from the B20 deploy of
 2026-12-07 (23:23:47Z to 23:26:06Z, exit 0) until a0f7154's deploy of 2026-12-10 (11:52:17Z
 to 11:54:37Z); M4's stages on 24324b4 used that one deploy and no other. Over
-9cf1e8d it adds PR #72 (the gateway reuses pod connections: the product change for C10's
-and C11's measured cause on 9cf1e8d, a new TCP and TLS connection per stream), PR #73 (the
+9cf1e8d it adds PR #72 (the gateway reuses pod connections: the product change made after
+9cf1e8d's C10 and C11 FAILs, whose C10 data had shown a new TCP and TLS connection per
+stream), PR #73 (the
 driver tightened: NOT RUN fails a session, no re-run after a miss, C3 needs the other-IP
 host's report; C5b, C12, C15, C18 and C19 tightened; the bench client keeps its connection
 to the gateway, spec §9 Q10 (1)), PR #79 (bench quality gate), PR #82 (C19 option A,
@@ -1552,9 +1560,11 @@ repetitions; both outcomes, 15 or 20, loosened the bar. The f6ed82b FAIL stands.
 ac675c6 8B measured 11.640 ms: PASS at 20 ms; at 10 ms it would have missed by 1.640 ms.
 20 ms is 5.04% of its D' TTFT p95 and 5.66% of the 70B's. Computed after 20 was chosen
 (three of the six repetitions came after it), recomputed by a checker from the two 8B
-reports: mean 10.886 ms, standard error of a 3-repetition mean 5.726 ms, 10.9 + 1.6 x 5.7
-= 20 (one-sided 95%). Estimates: a healthy product fails about 1 run in 2 at 10 ms, 1 in 4
-at 15, 1 in 12 to 18 at 20. The 70B's three (table) are all over 20 ms. The user's
+reports: over the six repetitions of those two 8Bs (two pods) the mean is 10.886 ms, the
+standard error of a 3-repetition mean 5.726 ms; the user: "20 ms is the measured hop plus a
+one-sided 95% guard band (10.9 + 1.6 x 5.7)." Estimates: a healthy product fails about 1
+run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18 at 20. The 70B's three (table) are all over
+20 ms. The user's
 decision (21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and will not be raised
 again. It changes only downward, and only from an independent measurement of the pod hop."
 Evidence, the reports and `pod_hop.py.txt`: [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/);
@@ -1694,7 +1704,7 @@ FAIL" and "the session is incomplete: c18 PENDING".
 | C16 | PASS | pass | `/metrics` 200; 6 required metrics; 2x H100 80GB HBM3, driver 595.112.07, CUDA 13.2 | 1.3 |
 | C17 | PASS | pass | SIGHUP mid-stream: 2,000 tokens, 1 reload, pid 4883 before and after, serial changed, the request after got 200 | 34.3 |
 | C11 | PASS | pass | overhead p50 **4.199 ms** (direct 70.97, gateway 75.169); 400 pairs, 20 epochs | 83.0 |
-| C10 | FAIL | FAIL | one valid attempt: three TTFT p95 misses, rules (c), (a) and (b). "C10 in detail (70B attempt 2)" below | 2,192.7 |
+| C10 | FAIL | FAIL | one attempt (`reason` first), verdict "miss": three TTFT p95 misses, rules (c), (a) and (b); the bare arm's two loop-lag lines in its `invalid_reasons` are flagged inputs, and "No bare-arm reason turns a miss into anything else" (spec §4 C10). "C10 in detail (70B attempt 2)" below | 2,192.7 |
 | C3 | PASS | pass | from 54.205.174.42 with a valid client certificate: 0 bytes back, no handshake; 1 `refused` line at 04:40:43.216Z | 30.8 |
 | C8 | PASS | recorded, not gated (no pass rule) | during C10: gateway histogram p50 35.0 ms, p95 39.5 ms; direct raw per-connection p95 37.857 ms | 2,193.3 |
 | C9 | PASS | pass | 180 samples under load per GPU, util mean 100% on both, memory peak 78,791 of 81,559 MiB, power mean 648.32 and 655.29 W, 0 errors | 2,197.1 |
@@ -1729,7 +1739,10 @@ direct 2, gateway 2. Allowances: TTFT 20.0 ms, TPOT 1.0 ms, tok/s 0.99. One atte
 | c2 out-of-pod p95 | 82.978 ms | 88.827 (direct 78.827 + 10) | held |
 | (r), errors, gateway 5xx | errors 0.0 on both paths; 5xx rate 0.0 | 0.01 | held |
 
-Per repetition, TTFT p95 (ms; D' is B plus the noise rule's difference for (a)):
+Per repetition, TTFT p95 (ms). D' is rule (a)'s figure only: by spec §4 C10, "D' is D with,
+in each direct repetition, every measured request that had to open its own connection
+counted at its TTFT less min(2 × its `min_rtt_ms`, its `wire_ms` − `sent_ms`)"; the report
+stores it per repetition as `a_ttft.p95_ms`.
 
 | Repetition | Gateway G | Direct D | Direct D' | Bare B | (a) pod hop D' - B - 37.857 | (c) G - B - 37.887 - 10 | (b) G - D |
 |---|---|---|---|---|---|---|---|
@@ -1742,9 +1755,12 @@ Every repetition is over on (a) and (c); (b) is over in repetitions 1 and 2. Req
 repetition: 302, 296 and 297 ok on every arm; 0 errors, 0 timeouts.
 
 Why FAIL, and not INCONCLUSIVE, invalid or NOT RUN. The noise rule (the user's decision B,
-item 1) makes a miss INCONCLUSIVE only when it is smaller than the run's own noise and its
-rule has no flagged input. Each miss is larger than its noise: (a) 3.164 against 2.010, (c)
-18.441 against 2.866, (b) 5.091 against 3.490 ms. Rules (a) and (c) also have a flagged
+item 1, with the operator's two stricter additions, CLAUDE.md "M4 C10 noise") makes a miss
+INCONCLUSIVE only when all three hold: it is smaller than the run's own noise, it is smaller
+than the term's own fixed allowance ((a) TTFT 20 ms, (c) TTFT 30 ms, (b) 10 ms), and its
+rule has no flagged input. Each miss is smaller than its allowance but larger than its
+noise: (a) 3.164 against 2.010, (c) 18.441 against 2.866, (b) 5.091 against 3.490 ms. Rules
+(a) and (c) also have a flagged
 input (the driver counts repetitions from 0; these are repetitions 1 and 3 in the tables):
 "rep 0 (bare): B's loop lag p99 2.977 ms > the direct generator's 1.747 ms + 1 ms"
 and "rep 2 (bare): B's loop lag p99 3.127 ms > the direct generator's 1.837 ms + 1 ms". The
@@ -1769,10 +1785,12 @@ stands. No single cause is measured: "NOT KNOWN as one cause."
   362.871 ms, and (c) would still miss, by 2.844 ms. Rule (c) keeps the gateway's new
   connections on purpose: "the customer pays them". The approved C10 package flagged this
   risk for the 70B's (c) before any 70B ran.
-- The pod hop (rule (a)), measured: mean 16.5, 20.4 and 17.8 ms per repetition against the
-  8B's 5.4, 7.0 and 8.5; vLLM's own TTFT mean higher in the proxied windows than the bare
-  ones in 6 of 6 comparisons (+1.1 to +6.9 ms); the only request difference the engine
-  sees: the gateway and direct arms ask for usage in every chunk, the bare arm once at the
+- The pod hop (rule (a)) at the mean, measured: 16.5, 20.4 and 17.8 ms per repetition
+  against the 8B's 5.4, 7.0 and 8.5 (a mean; not the p95-based pod hop, D' p95 - B p95 -
+  the RTT term, of the tables above and of the allowance section: 21.152, 27.247 and 21.286
+  ms, the 8B's 0.338, 13.251 and 21.400); vLLM's own TTFT mean higher in the proxied
+  windows than the bare ones in 6 of 6 comparisons (+1.1 to +6.9 ms); the only request
+  difference the engine sees: the gateway and direct arms ask for usage in every chunk, the bare arm once at the
   end. No engine queueing and no CPU throttling. Estimate: the pod container outside the
   engine used 46.3 to 47.2% of one CPU in proxied windows (17.5 to 18.6% in bare ones).
 - Rule (b), computed: in repetition 1 one request whose client spent 18.84 ms connecting to
@@ -1858,8 +1876,10 @@ for its teardown and verdict. The kit change had three rounds of fresh checks, t
 with no blocking finding. The operator added one stricter reading of its own, not the
 user's words: the final teardown waits for C18 PASS from L70.
 
-The closing's steps, in order, with what each must show. None of them had run when this was
-written; each line below is filled in when its step is made.
+The closing's steps, in order, with what each must show. None of them had finished when this
+was written: L70 was read (helper job 054, 10:45:26Z) and stopped at the operator's hand
+rule, waiting for the user (above); TD, LT, LL and V had not started. Each line below is
+filled in when its step is made.
 
 1. L70, attempt 2's look: above.
 2. TD, the final teardown (`loom-m4-acceptance teardown`, mode m3, release ac675c6): it
@@ -1890,15 +1910,17 @@ PENDING-CLOSING: the operator EC2 `i-0afd71bb126207128`: stopped (not terminated
 
 PENDING-CLOSING: M4's final money: M4 to date after V, the serving balance at LL, and the manager's month-to-date.
 
-After V, by the user's words: the record PR may merge when green and freshly reviewed with
-no finding open (line 576; that its merge waits until after V is the operator's reading of
-line 567's order, not the user's words), and the "only M4-path PRs" freeze ends (line
-577). The operator EC2 is not deleted (line 575): it is stopped, not terminated, once no
+After V: the user's words (line 576), "3. Merge the record PR when it is green and freshly
+reviewed with no finding open." (that its merge waits until after V is the operator's
+reading of line 567's order, not the user's words), and (line 577) "4. The "only M4-path
+PRs" freeze ends at the verdict." The operator EC2 is not deleted (line 575): it is stopped, not terminated, once no
 closing step needs it and if that is safe; it read `running` at 2026-12-15T10:14:03Z
 (`m4ops/m4-70b-notes/close-m4/EC2-STOP-CHECK.md` line 116, output not kept). No
 `bench/budget.yaml` change now (line 575), and no top-up (line 568). Before V, by the
-operator's order (its message of 09:35:05.906Z, `user.txt` line 590; not the user's words):
-no deploy, `images` build, rehearsal, acceptance run or pod-waking request on the box.
+operator's order (its message of 09:35:05.906Z, `user.txt` line 590; not the user's words),
+exact: "No deploy, `images` build, rehearsal or mock-pod wake on the box until the verdict is
+done". The operator's wider reading also keeps out any acceptance run or playground request
+that would wake a pod before TD (`close-m4/CONFLICTS.txt` T3).
 
 ## Money
 
@@ -1937,8 +1959,11 @@ guard's $32.50 (`probe-1/status-end.txt` line 30, "$4.72 of the $32.50 cap (15%)
 attempt 2: open cap $52.50 - $21.1999 - 1 x $1.25 (the one smoke run left) = $30.0501
 (`70b-2/plan-after.txt` line 19); the serving balance $29.2778498836; its drop since the
 $50 baseline, $20.7221501164, equals RunPod's per-pod bill since the baseline,
-$20.7221500567, within $0.0000001; the driver counted $20.8376 of serving spend, $0.1154628836
-more than the balance drop, within the over-count limit $0.41675226; the guard "$20.84 of the
+$20.7221500567, within $0.0000001; the driver counted $20.8376 of serving spend (its
+`session_spend_usd`, 4 places, `70b-2/tm-2/m4-teardown-money.json`), and the money record's
+over-count is $0.1154628836 (`over_count_usd`, `70b-2/tm-2/check-tm.txt` line 5; it fits an
+unrounded count of $20.837613, inferred, not printed), within the over-count limit
+$0.41675226; the guard "$20.84 of the
 $29.50 cap (71%)". Hand money (refused or misplaced smoke pods): none. Not in M4's total:
 the bench's other runs (the L40S create-answer smoke of 2026-12-11, $0.212891, and the
 Lab-terms runs), and AWS (the box and the operator EC2).
@@ -2000,8 +2025,11 @@ no end-to-end smoke pass yet.
   22 items PASS by the 9cf1e8d driver, whose pass rules the 2026-12-05 gate-loosening
   audit found loose (NOT RUN counted as a pass, C19's client failures never failing it, a
   failed C5b rehearsal switching C5b off, among others). C10 failed (TTFT p95 653.5 ms,
-  then 627.5 ms on its re-run, against 410 ms) and C11 failed (p50 added overhead 12.2 ms
-  against < 10 ms); both FAILs stand for 9cf1e8d. No PASS from that session carries over:
+  then 627.5 ms on its re-run, against 410 ms; the engine's own TTFT p95 was about 430 ms,
+  above the Lab's 360.9 ms high) and C11 failed (p50 added overhead 12.2 ms against less
+  than 10 ms); both FAILs stand for 9cf1e8d. Its C10 data had shown a new TCP and TLS
+  connection per stream (PR #72, in 24324b4, changed that); no diagnosis of the session is
+  kept in this record. No PASS from that session carries over:
   it ran with P1 unmet in hindsight, and its C19 answers came from the operator's helper
   `c19.py`, whose gate read only `loom-poolmgr status`, the manager log and the gateway
   reload line, and not every check the runbook's Gate sentences name: not the gateway

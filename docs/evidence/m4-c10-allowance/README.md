@@ -2,7 +2,9 @@
 
 Byte-exact copies of files from the operator's folder, put here by the user's note of
 2026-12-14T21:10:46.220Z, item 4: "Put the evidence in the repo: the f6ed82b and ac675c6
-8B reports and pod_hop.py, so the figures can be reproduced." The section they back:
+8B reports and pod_hop.py, so the figures can be reproduced." Item 4 names only those three
+files. The 70B attempt 2's report was added by the operator, for item 5's "add the 70B's
+three when they exist" (the same note, `user.txt` line 527). The section they back:
 [phase1-m4-acceptance.md](../../phase1-m4-acceptance.md), "Why the C10 pod-hop allowance
 moved from 10 ms to 20 ms"; full detail in [phase1-m4-spec.md](../../phase1-m4-spec.md)
 §9 item 30.
