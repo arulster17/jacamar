@@ -1,5 +1,26 @@
 # Phase 1 M4: serving smoke on RunPod (spec)
 
+Results up to 2026-12-15 (record of every release in
+[phase1-m4-acceptance.md](phase1-m4-acceptance.md)): M4 has not passed, and it is being
+closed as not passed, with the 70B recorded as failed (the user's decision of 2026-12-15,
+§9 item 31; the closing's last steps had not all run when this was written). After
+a0f7154: a paid probe pod on release 2bf3a65 (2026-12-11; not a gate session); the paid
+8B on e231259 (2026-12-12) FAILED C10; a paid trial pod on 8b8a19c (2026-12-13) could not
+read the engine cgroup's `nr_throttled` (§9 item 29); the paid 8B on f6ed82b
+(2026-12-13/14) FAILED C10 on rule (a) only, at the 10 ms pod-hop allowance then in force
+(§9 item 30); on release ac675c6 the paid 8B (2026-12-14) has every driver item PASS, C18
+after its look; partly: C19's proxy half and the session log scan; FP8 smoke run 1
+(2026-12-14, bench account, run `ae83710e`) printed "COUNTED PASS on ac675c6"; 70B attempt
+1 (2026-12-15) stopped at the wake, a slow-download bootstrap failure by the user's class;
+70B attempt 2 (2026-12-15) FAILED C10 on three TTFT p95 rules ((c) gateway 378.468 >
+360.027 ms, (a) direct D' 353.161 > 349.997 ms, (b) gateway 378.468 > direct 363.377 + 10
+ms), by the driver 19 items PASS, C10 FAIL, C15 N/A and C18 `PENDING`. The FAIL stands for
+ac675c6, and the 70B's C10 is a FAIL until a session measures a pass. M4 to date after
+attempt 2: $21.1999 by the driver of the $52.50 cap. No new 70B, no limit change and no
+fix release inside M4 (§9 item 31).
+
+PENDING-CLOSING: M4's closing steps (attempt 2's billing-page look L70, the final teardown TD, its look LT, the late money re-read LL, the verdict V): each one's result and the verdict's printed last line and exit code, as [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4 (2026-12-15 on)", records them.
+
 Results (2026-12-09, and release a0f7154 on 2026-12-10): M4 had not
 passed; record of
 releases 24324b4 and a0f7154 in [phase1-m4-acceptance.md](phase1-m4-acceptance.md). Releases run:
@@ -11,8 +32,8 @@ failed C10 and C11, and no PASS of it carries over) and 24324b4 (rehearsal passe
 FAIL, C19 PASS by the driver and partly in the record; the teardown's C18 PASS by the
 driver and partly in the record (the lease prefix not read at the teardown), and NOT RUN
 under C18's rule merged since with PR #109 (§9 Q17);
-`loom-m4-acceptance verdict` exited 1, "M4 FAILED"). No FP8 smoke and no 70B session has
-run. M4 to date after the 24324b4 session $2.4662 by the driver ($2.4413 settled by RunPod) of $48 (the driver's cap
+`loom-m4-acceptance verdict` exited 1, "M4 FAILED"). No FP8 smoke and no 70B session had
+run then (both ran on 2026-12-14 and 2026-12-15: above). M4 to date after the 24324b4 session $2.4662 by the driver ($2.4413 settled by RunPod) of $48 (the driver's cap
 $35). The FAIL stands for 24324b4; the 8B session after it needed a new release that changes the
 product for the measured cause, named before the run (the user's decisions of 2026-12-09:
 [PLAN.md](PLAN.md), Decisions, "After the failed 8B on 24324b4 (2026-12-09)"), and a new
@@ -2762,6 +2783,49 @@ answer recorded in 19 (2026-12-10: the probe pod).
 
     - History: `docs/m4-c10-bare-arm-package.md` is not changed. Where it differs, this item overrides it: its line 208, `A miss is a fail, and noise is no reason to re-run` (a miss inside the noise can now be INCONCLUSIVE), and its 10 ms TTFT allowance (F1, F2 and line 274; now 20 ms). The sha256 the judge quotes for the approved package, d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf, is of the approved kit text `m4ops/m4-2bf3a65/evidence/decisions/bare-arm-rule/PACKAGE-FULL-TEXTS.md`, not of the repository copy (the judge's docstring says so since this change).
     - Items 3, 11, 27 and 28 stand as history; where they say a C10 miss always fails, that the allowance is 10 ms or never moved, that no counting 8B runs after a second rule (a) miss with no measured cause (item 27's used-once hold), or that a second trial pod needs a new yes, this item adds its exception for every C10 judged on a release that carries it. The FAILs of 2026-12-09, 2026-12-10, 2026-12-12 and 2026-12-14 (f6ed82b) stand.
+    The user's notes for the M4 record PR, typed later on 2026-12-14 (user.txt lines 518-532, the session transcript's times; notes, not answers to a question), exact and in full. At 2026-12-14T20:26:43.419Z (line 519):
+    "Note for the owed M4 record PR, no action now: an outside reader saw the C10 pod-hop allowance move from 10 to 20 ms in PR #160 and could not find the reason. In the acceptance record, next to the ac675c6 8B result, add a short plain section: what changed, why (10 was copied from the gateway budget, never derived), the three per-repetition figures, my test for 15 vs 20, that the f6ed82b FAIL stands, and that the ac675c6 pass measured 11.64 ms so it would have missed the old 10 ms by 1.64 ms. Link it to spec §9 item 30."
+    At 2026-12-14T21:10:46.220Z (lines 522-529):
+    "Addition to my record-PR note of 20:26Z, no action now, save it with that note. In the plain section on the 10 to 20 ms allowance, also:
+    1. Say openly that 20 was chosen from the failed run's three repetitions, and that both outcomes of my 15-or-20 test loosened the bar.
+    2. Show the ac675c6 8B under both numbers: PASS at 20 ms, would have missed 10 ms by 1.64 ms.
+    3. Say what 20 ms is as a share of the measured TTFT.
+    4. Put the evidence in the repo: the f6ed82b and ac675c6 8B reports and pod_hop.py, so the figures can be reproduced.
+    5. Add the derivation, recomputed by a checker from the two reports first: over the six repetitions of those two 8Bs (two pods) the pod-hop figure averages about 10.9 ms, and a 3-repetition average has a standard error of about 5.7 ms. 20 ms is the measured hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7). At 10 ms a healthy product fails about 1 run in 2, at 15 about 1 in 4, at 20 about 1 in 12 to 18 (estimates). Say it was computed after 20 was chosen, that three of the six repetitions come after the choice, and add the 70B's three when they exist.
+    6. My decision: 20 ms is fixed for the 8B and the 70B and will not be raised again. It changes only downward, and only from an independent measurement of the pod hop.
+    Also add the "copied from the gateway budget, never derived" sentence to PR #160's description."
+    At 2026-12-14T21:14:17.217Z (line 532):
+    "For that allowance section: keep it to about 15 lines and one small table. The full detail stays in spec §9 item 30."
+    Item 6 is the user's decision by name: the allowance of 20 ms (`m4_c10_judge.BARE_TTFT_ALLOWANCE_MS`) is not raised again, for the 8B and the 70B, and moves only down, and only from an independent measurement of the pod hop. It changes no pass rule today. The short section is in [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Why the C10 pod-hop allowance moved from 10 ms to 20 ms". The full detail, as the note of 21:14:17Z asks (the reports, item `c10`, `numbers.attempts[-1]`: `m4ops/m4-f6ed82b/evidence/8b-1/m4-8b.json` sha256 5cf9076d...b56512d8, `m4ops/m4-ac675c6/evidence/8b-1/m4-8b.json` f8834579...a5379dfc and `m4ops/m4-ac675c6-70b/evidence/70b-2/m4-70b.json` 10718f79...ee4ed116; `m4ops/m4-next-notes-ab/pod_hop.py`, sha256 4d5b0379...40e61d32, gives the same per-repetition figures, and its "miss" line uses 10 ms; the repo copies of item 4 are owed):
+    - The pod-hop figure per repetition, D' TTFT p95 minus B TTFT p95 minus the run's one RTT term (inputs MEASURED, figures COMPUTED). The f6ed82b 8B (RTT term 32.124 ms; judged at 10 ms; C10 FAIL): −2.049, 20.704 and 11.674 ms; on the geometric means 456.018 − 413.762 − 32.124 = 10.132 ms. The ac675c6 8B (RTT term 31.188 ms; judged at 20 ms; C10 PASS): 0.338, 13.251 and 21.400 ms; on the geometric means 396.609 − 353.781 − 31.188 = 11.640 ms. 70B attempt 2 (RTT term 37.857 ms; judged at 20 ms; C10 FAIL): 21.152, 27.247 and 21.286 ms; on the geometric means 353.161 − 292.140 − 37.857 = 23.164 ms. Each session's three repetitions ran on one pod (qmc81y9gu1e75w, r3gaavp1t1e7lm, 308qywf9jk19ud). The rule judges the geometric means, not each repetition.
+    - The ac675c6 8B under both numbers: rule (a)'s bound at 20 ms 353.781 + 20 + 31.188 = 404.969 ms, D' 396.609 ms, PASS; at 10 ms the bound would have been 394.969 ms, a miss by 1.640 ms (information only; at 10 ms its rule (c) would have held, 401.125 ≤ 404.877 ms).
+    - Share of the measured TTFT: 20 ms is 5.04% of the ac675c6 8B's D' TTFT p95 (20 / 396.609) and 5.66% of the 70B attempt 2's (20 / 353.161).
+    - The derivation, computed after 20 was chosen (the ac675c6 8B's three repetitions, half of the six, came after the choice; recomputed from the two 8B reports): the six repetitions sum to 65.318 ms, a mean of 10.886 ms; their sample standard deviation is 9.917 ms, so a 3-repetition mean has a standard error of 9.917 / √3 = 5.726 ms; 10.886 + 1.6 × 5.726 = 20.047 ms (the user's "10.9 + 1.6 x 5.7"). The chance that a healthy product's 3-repetition mean is over the allowance (estimates, from mean 10.886 and standard error 5.726): with a normal curve 0.5615 at 10 ms, 0.2362 at 15 ms and 0.0557 at 20 ms (1 in 1.8, 4.2 and 17.9); with Student's t at 5 degrees of freedom 0.5585, 0.2523 and 0.0862 (1 in 1.8, 4.0 and 11.6). That the user's "1 in 12 to 18" spans these two 20 ms figures is the operator's reading.
+    - With the 70B's three added (information only; two models on two GPU setups): nine repetitions, sum 135.002 ms, mean 15.000 ms, standard error of a 3-repetition mean 5.847 ms. By the user's decision 6 they change no limit.
+31. **Decided 2026-12-15, the user: stop M4's 70B, and close M4 with the 70B recorded as failed.** 70B attempt 2 on release ac675c6 (2026-12-15) FAILED C10 on three TTFT p95 rules, each miss larger than the run's own noise ([phase1-m4-acceptance.md](phase1-m4-acceptance.md), "The 70B, attempt 2 (2026-12-15, paid)"); its free read-only diagnosis (`m4ops/m4-70b-notes/diag-70b-2/DIAGNOSIS.txt`, not a verdict) put its questions to the user in its part 7. The user's message at 2026-12-15T08:51:36.731Z (user.txt lines 565-570, the session transcript's time; one pasted block after the typed line "ultracode as needed"), exact and in full:
+    "Read .claude/m4-8b-handoff-25.md and DIAGNOSIS.txt part 7 in m4-70b-notes/diag-70b-2; my answers are:
+    1. D, stop M4's 70B here. My decision: no new 70B, no limit change, no fix release inside M4. Record attempt 2 as it is: every item PASS but C10; C10 FAIL with the measured figures and what the diagnosis found. Then close M4 with the 70B recorded as failed: the final teardown and its look, the late money re-read, the verdict script, the record PR, deleting the operator EC2. The README, the resume note and the other presentability work may go ahead with the 70B's C10 open, the same way I let M4 run before B7. Coming back to the 70B (the fixes the diagnosis points at, then one paid 70B to re-measure) is the next step after M4's closing and presentability; it is written in .claude/post-m4-efficiency-handoff.md, section 7 and "Suggested order".
+    2. No top-up and no top-up change now: no next 70B is planned inside M4.
+    3. Yes, make this session's billing-page look in the next window.
+    Questions 4, 5, 7 and 8 of part 7 need no answer now. If closing M4 this way conflicts with a rule or the run sheet, tell me which line before doing anything."
+    The operator's message of 2026-12-15T09:35:05.906Z (user.txt lines 578-604; the operator's words, not the user's) named the lines that conflict (the operator's run sheet's order R11, its "then STOP / no merge" lines after a failed 70B, its line on deleting the operator EC2, the merge rule for a PR that sets a record's verdict, and the "only M4-path PRs" rule; details `m4ops/m4-70b-notes/close-m4/CONFLICTS.txt`) and asked four questions. The user's answer at 2026-12-15T10:03:11.333Z (user.txt lines 572-577), exact and in full:
+    "Yes: record my words in user.txt and make the billing-page look now.
+    1. Yes. My message replaces R11 and the "then STOP / no merge" lines for attempt 2, and the kit's teardown script may be changed to match, with a fresh check before use.
+    2. Not now. Do not delete the operator EC2: the 70B comes back right after M4's closing and presentability and needs it. Stop the instance (not terminate) once no closing step needs it, if that is safe; otherwise leave it running and tell me. No bench/budget.yaml change now.
+    3. Merge the record PR when it is green and freshly reviewed with no finding open. Keep the allowance section to my notes of 12-14.
+    4. The "only M4-path PRs" freeze ends at the verdict."
+    What changes in this spec: nothing in §1-§8. No pass rule, limit or verdict logic changes ("no limit change"); the 70B's C10 is a FAIL until a session measures a pass, and M4 does not pass. The closing's steps are those §3 step 5 and §7 already name (the final teardown and its look, the late money re-read, the verdict).
+    The operator's readings (the operator's, not the user's words):
+    - R11 ("TD starts only after the 70B's look made every driver item PASS") and "then STOP / no merge" are lines of the operator's run sheet, an order and not a pass rule; line 574 replaces them for attempt 2 only. The kit change (`m4ops/m4-70b-notes/close-m4/KIT-CHANGE.md`, with three rounds of fresh checks) changed or removed no pass rule, limit or need of the final steps. The release's driver never needed a passed 70B for its teardown and verdict; that the verdict script will print "M4 FAILED (exit 1)" is read from its code, not measured.
+    - Line 575 replaces line 567's "deleting the operator EC2": the operator EC2 is not deleted inside M4.
+    - The record PR merges only after the verdict: a reading of line 567's order ("the verdict script, the record PR").
+    - Stricter: the final teardown waits for C18 PASS from attempt 2's billing-page look; a C18 FAIL, or a look that cannot be made, stops the closing and goes to the user.
+    - "Every item PASS but C10" is the user's wording. By the driver attempt 2 has 19 items PASS, C10 FAIL, C15 N/A (planned: the 8B only) and C18 `PENDING`; the record gives the driver's tally.
+    - Item 26's calendar: "a retry included" no longer applies, since no new 70B runs inside M4; the final teardown is still due by 2027-01-03.
+    - M4 ends no earlier than its late money re-read, which needs the serving account untouched until then (line 568: no top-up).
+    Owed after M4, by the user's earlier words (user.txt): line 62, "4. The 70B's customer price: I decide after M4. Record that the row is under my 20% rule until then; change nothing now."; line 133, "6. More draws: not now. Engine or config work: not now. The two free reads: after M4."; line 537, "The fix for a slow RunPod start waits until after M4: open an issue then, no work on it now."
+
+PENDING-CLOSING: item 31's closing steps: the result of attempt 2's billing-page look (L70), of the final teardown (TD) and its look (LT), of M4's late money re-read (LL, not before 2026-12-16T08:00Z), and the verdict's printed last line and exit code (V), as [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4 (2026-12-15 on)", records them; and the operator EC2's state after the closing (line 575).
 
 The questions as first asked:
 
