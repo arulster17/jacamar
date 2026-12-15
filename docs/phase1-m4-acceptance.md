@@ -5,13 +5,16 @@ ac675c6 (2026-12-15) FAILED C10. The 70B's C10 is a FAIL until a session measure
 The 8B on ac675c6 (2026-12-14) has every driver item PASS; partly: C19's proxy half (read
 over C19's own window, not over the runbook's whole window) and the session log scan (the
 user's "(a)"). The five 8B sessions before it FAILED, and those FAILs stand: 9cf1e8d
-(2026-12-05) C10 and C11 (section "Earlier attempts, kept"); 24324b4 (2026-12-09) C10
+(2026-12-05) C10 and C11, measured cause a new TCP and TLS connection per stream (PR #72, in
+24324b4, changed it; section "Stages on release 24324b4"; its pass rules were found loose,
+so no PASS of it carries over; section "Earlier attempts, kept"); 24324b4 (2026-12-09) C10
 rules (b) and (c), with two engine pauses inside gateway windows and 11.1 to 12.2 ms more
 gateway-path time than direct outside the pod round trip, by its diagnosis (why the engine
 paused: not measured), and C18's money (|1.1908 - 1.2434| = 0.0526 > 0.05, the balance
 read 93 s after the last pod was gone); a0f7154 (2026-12-10) C10 rules (a),
 (b) and (c), with five engine stops in C10 (sampler kernels compiled mid-traffic, by its
-diagnosis); e231259 (2026-12-12) C10 rules (a), (b) and (c), the engine slower in prompt
+diagnosis) and rule (a) 16.9 ms over its bound with no stop in any direct repetition (cause
+not known); e231259 (2026-12-12) C10 rules (a), (b) and (c), the engine slower in prompt
 work on that pod, cause not known; f6ed82b (2026-12-13/14) C10 rule (a) only, by 0.132 ms at
 the 10 ms pod-hop allowance then in force, cause not measured. Only that last one bears on
 the allowance.
@@ -22,7 +25,8 @@ new 70B, no limit change, no fix release inside M4. Record attempt 2 as it is: e
 PASS but C10; C10 FAIL with the measured figures and what the diagnosis found. Then close M4
 with the 70B recorded as failed: the final teardown and its look, the late money re-read,
 the verdict script, the record PR, deleting the operator EC2." At 10:03:11.333Z the user
-changed the last part (line 575): "2. Not now. Do not delete the operator EC2: the 70B comes
+wrote (line 575; that it replaces line 567's "deleting the operator EC2" is the operator's
+reading): "2. Not now. Do not delete the operator EC2: the 70B comes
 back right after M4's closing and presentability and needs it. Stop the instance (not
 terminate) once no closing step needs it, if that is safe; otherwise leave it running and
 tell me. No bench/budget.yaml change now." "Every item PASS but C10" is the user's
@@ -1085,8 +1089,9 @@ the tool prints no GPU name. Report `started_at` 20:31:31.611717Z, `ended_at`
   compile guard's last record ... is 8.3 s before the end of (c) ... rule G (the owner's,
   active) not met: G3 ... the sweep (b) got 15502 200s for 15505 requests ... report it to
   the owner as it stands; never SHOWN". After ready every count was 0 (new compile files,
-  compiler seconds, flat seconds, guard signs) over the 889 s from ready to the end of (b);
-  the plugin registered 4 kernels and 120 keys in 76.8 s. The OPEN stays OPEN in the
+  compiler seconds, flat seconds, guard signs; `probe-check.txt` line 46, the latest reading
+  of the whole time after ready), and the sampler's 1-second lines covered all 889 s from
+  ready to the end of (b) (line 59); the plugin registered 4 kernels and 120 keys in 76.8 s. The OPEN stays OPEN in the
   record, never read as shown.
 - The sweep's three 502s (kinds `frequency_penalty` 1, `logprobs` 2): the pod proxy logged
   "engine unreachable: ReadError:" and answered 502 in 13.5, 14.8 and 8.6 ms; the engine
@@ -1404,8 +1409,10 @@ are. B7: agreed, not in this release."): decision A moved the pod-hop TTFT allow
 rules (a) and (c) from 10 ms to 20 ms ("Why the C10 pod-hop allowance moved from 10 ms to 20
 ms" below); decision B made the noise rule ("1. A C10 miss smaller than the run's own
 measured noise is INCONCLUSIVE, not FAIL, and may be measured again on the same release. A
-pass still needs a run under the limit.") and the M4 process rules B2 to B8 (CLAUDE.md, "M4
-process rules"; spec §9 item 30). Neither is applied backwards: the f6ed82b FAIL stands.
+pass still needs a run under the limit.") and the M4 process rules B2 to B6 (its item 7 was
+a question, not a rule: "B7: agreed, not in this release."); B8 came with the yes of
+04:28:36.556Z (line 431: "One addition, B8: ...") (CLAUDE.md, "M4 process rules"; spec §9
+item 30). Neither is applied backwards: the f6ed82b FAIL stands.
 
 ## Release ac675c6: the 8B session (2026-12-14, paid)
 
@@ -1415,8 +1422,8 @@ after the C18 look `8b-1/look-1/m4-8b-after-look-1.json`, its check
 
 **The release.** `main` ac675c6318944b28c0e09efc88ddef2021696bd7, the merge commit of PR
 #160 (2026-12-14T05:31:56Z), the only PR it carries: decision A (the C10 TTFT allowance of
-rules (a) and (c) from 10 to 20 ms), the noise rule (INCONCLUSIVE) and the M4 process rules
-B1 to B6 and B8. `images` run 49220159284, 05:32:21Z to 05:37:05Z, success. It was
+rules (a) and (c) from 10 to 20 ms), the noise rule (INCONCLUSIVE, B1) and the M4 process
+rules B2 to B6 and B8. `images` run 49220159284, 05:32:21Z to 05:37:05Z, success. It was
 dispatched right after the merge, before the kit's pre-dispatch checks, which ran after it
 (05:45:20Z on) and held before the deploy (a recorded slip). Its diff from f6ed82b: 17
 paths, docs, CLAUDE.md, tests and five M4 driver files, "B4 HOLDS: only test, driver or doc
@@ -1536,25 +1543,22 @@ $39.7921).
 ### Why the C10 pod-hop allowance moved from 10 ms to 20 ms
 
 In C10 rules (a) and (c), the pod-hop TTFT allowance (direct D' minus bare minus the RTT
-term) moved from 10 ms to 20 ms for the 8B and the 70B: the user's decision A, by name
-(2026-12-14T00:44:10.460Z, `user.txt` line 415; PR #160, release ac675c6). The reason, in
-the user's words: "10 was copied from the gateway budget and never derived for a pod hop".
-The user's test: "15 ms if the pod-hop figure ... is at most 12 ms in each of today's three
-repetitions, otherwise 20 ms." The failed f6ed82b 8B's repetition 2 was 20.704 ms, so 20
-was chosen from the failed run's three repetitions; both outcomes, 15 or 20, loosened the
-bar. The f6ed82b FAIL stands (456.018 > 455.886 ms at 10 ms). The ac675c6 8B measured
-11.640 ms: PASS at 20 ms; at 10 ms it would have missed by 1.640 ms. 20 ms is 5.04% of its
-D' TTFT p95 (396.609 ms) and 5.66% of the 70B's (353.161 ms). The derivation was computed
-after 20 was chosen (three of its six repetitions came after the choice) and recomputed by
-a checker from the two 8B reports: the six average 10.886 ms; a 3-repetition mean has a
-standard error of 5.726 ms; 10.9 + 1.6 x 5.7 = 20, a one-sided 95% guard band. Estimates:
-at 10 ms a healthy product fails about 1 run in 2, at 15 about 1 in 4, at 20 about 1 in 12
-to 18. The 70B's three (table) are all over 20 ms. The user's decision
-(2026-12-14T21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and will not be raised
+term) moved from 10 to 20 ms for the 8B and the 70B: the user's decision A (2026-12-14,
+`user.txt` line 415; PR #160, release ac675c6). Why, in the user's words: "10 was copied
+from the gateway budget and never derived for a pod hop". The user's test: "15 ms if the
+pod-hop figure ... is at most 12 ms in each of today's three repetitions, otherwise 20 ms."
+The failed f6ed82b 8B's repetition 2 was 20.704 ms, so 20 was chosen from the failed run's
+repetitions; both outcomes, 15 or 20, loosened the bar. The f6ed82b FAIL stands. The
+ac675c6 8B measured 11.640 ms: PASS at 20 ms; at 10 ms it would have missed by 1.640 ms.
+20 ms is 5.04% of its D' TTFT p95 and 5.66% of the 70B's. Computed after 20 was chosen
+(three of the six repetitions came after it), recomputed by a checker from the two 8B
+reports: mean 10.886 ms, standard error of a 3-repetition mean 5.726 ms, 10.9 + 1.6 x 5.7
+= 20 (one-sided 95%). Estimates: a healthy product fails about 1 run in 2 at 10 ms, 1 in 4
+at 15, 1 in 12 to 18 at 20. The 70B's three (table) are all over 20 ms. The user's
+decision (21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and will not be raised
 again. It changes only downward, and only from an independent measurement of the pod hop."
-Evidence, in the repo: [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/) (the three
-reports and `pod_hop.py.txt`, which prints the table's figures; its "miss" line uses 10
-ms). Full detail: [phase1-m4-spec.md](phase1-m4-spec.md) §9 item 30.
+Evidence, the reports and `pod_hop.py.txt`: [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/);
+full detail: [phase1-m4-spec.md](phase1-m4-spec.md) §9 item 30.
 
 Pod hop per repetition, ms (D' minus bare minus the run's RTT term, from each report):
 
@@ -1607,14 +1611,16 @@ inconclusive or does not count: write the handoff, run the free read-only diagno
 Opus workers as before, report, and start nothing paid." GO written at 00:26:34Z (every line
 G1 to G31 yes, checked by two workflows of fresh agents). The switch to m4-70b: 00:27:14Z to
 00:27:51Z, apply exit 0. Driver started 00:28:24Z. Pod `9l0l24h9who3pl`, US-MO-1, 2x NVIDIA
-H100 80GB HBM3, $8.78/h on RunPod's list. Trust bundle: `Loom pod CA 2026-12-14` (a83fd245);
+H100 80GB HBM3, $8.7964/h by the manager's row (cost_micros 8796439, `row-stages.txt` line
+7; RunPod's pod list showed it rounded, "cost 8.78", `pod-watch-1.txt` line 13, read at
+2026-12-15T00:38:11.926Z). Trust bundle: `Loom pod CA 2026-12-14` (a83fd245);
 the new CA made for it (`Loom pod CA 2026-12-15`, f2c73fb7) was never used and was deleted.
 
 | Item | Driver | Result | Numbers (`m4-70b.json`, `row-stages.txt`) | Seconds |
 |---|---|---|---|---|
 | C0 | PASS | pass | balance $39.8545334503; M4 to date $10.5702; the FP8 smoke run ae83710e listed as passed | 34.0 |
 | C7 | FAIL | FAIL by the driver ("weight download too slow"); the user's class for the session: a slow-download bootstrap failure (below) | RunPod showed the pod running 697.216 s after the row's creation; the proxy's first line at 710.653 s; the driver's stop at 00:45:04.268Z; the report's C7 numbers are empty | 961.4 |
-| C18 | PENDING | partly: `PENDING` by the driver for good: its look can never be recorded by the driver; its billed hour is read in the final teardown's look | settled 01:45:53.586Z, 3,648.2 s after the last pod; drop 2.3480998556 against RunPod's bill 2.3480998169; over-count 0.0036021444 (limit 0.05); volumes 0 | 3,648.0 |
+| C18 | PENDING | partly: `PENDING` by the driver for good: its look can never be recorded by the driver; its billed hour is to be read in the final teardown's look (LT, not made yet) | settled 01:45:53.586Z, 3,648.2 s after the last pod; drop 2.3480998556 against RunPod's bill 2.3480998169; over-count 0.0036021444 (limit 0.05); volumes 0 | 3,648.0 |
 | C1, C2, C3, C4, C5a, C5b, C6, C8, C9, C10, C11, C12, C13, C14, C14 (renewal), C16, C17, C19 | (in `missing`) | not run: the session stopped at C7 | | |
 
 The driver's stop text: "bootstrap: EngineStartFailed: serve_engine exited 1: weight
@@ -1629,7 +1635,10 @@ plainly: RunPod took 697 s to show the pod running; Loom's own steps took 13 s."
 figures: RunPod answered the create 2.441 s after the pod row was made and showed the pod
 RUNNING at 697.216 s (`row-stages.txt` line 9); the pod proxy's first line came at 710.653
 s, so Loom's own steps after RUNNING took 710.653 - 697.216 = 13.437 s (computed here). The
-download could start only after the proxy, with about 240 s of the 1200 s left. Why RunPod
+download could start only after the proxy (at about +711 to +716 s), and the driver's
+too-slow check cut it about 240 s later (`diag-70b-1/DIAGNOSIS.txt` lines 30-31: "had only
+about 240 s before the rule cut it"; the start's deadline was about +1080 s, 1200 s less a
+120 s margin, line 147). Why RunPod
 took 697 s (image pull, container start, RunPod's own status or the host) is not known, and
 so is whether it would happen again; the true download rate is not known either (the
 printed 321 MB/s is not the repository's rate). On the user's words (line 537): "The fix
@@ -1648,8 +1657,8 @@ session log scan (A6): "RESULT INVALID: no hit, but control report request ids F
 report has no C12 item and 0 gateway ids ...)"; 444 of 444 searches with 0 events; not
 valid, never a pass. Before attempt 2 the operator told the user that starting it would
 move this report aside, so its look could never be recorded by the driver; attempt 1's C18
-stays `PENDING` for good, never a pass, and its billed hour, 2026-12-15T00:00Z, is read in
-the final teardown's look (`70b-2/l70-told.txt`, the operator's words; no reply from the
+stays `PENDING` for good, never a pass, and its billed hour, 2026-12-15T00:00Z, is to be
+read in the final teardown's look (LT, not made yet) (`70b-2/l70-told.txt`, the operator's words; no reply from the
 user). Money: the driver's count $2.3517; RunPod's bill $2.3480998169 (billed 961.066 s);
 M4 to date $12.9219 by the driver.
 
@@ -1736,7 +1745,8 @@ Why FAIL, and not INCONCLUSIVE, invalid or NOT RUN. The noise rule (the user's d
 item 1) makes a miss INCONCLUSIVE only when it is smaller than the run's own noise and its
 rule has no flagged input. Each miss is larger than its noise: (a) 3.164 against 2.010, (c)
 18.441 against 2.866, (b) 5.091 against 3.490 ms. Rules (a) and (c) also have a flagged
-input: "rep 0 (bare): B's loop lag p99 2.977 ms > the direct generator's 1.747 ms + 1 ms"
+input (the driver counts repetitions from 0; these are repetitions 1 and 3 in the tables):
+"rep 0 (bare): B's loop lag p99 2.977 ms > the direct generator's 1.747 ms + 1 ms"
 and "rep 2 (bare): B's loop lag p99 3.127 ms > the direct generator's 1.837 ms + 1 ms". The
 spec: "No bare-arm reason turns a miss into anything else." A late bare client stamps its
 first token late, which reads B higher and loosens the (a) and (c) bounds; it also changes
@@ -1839,9 +1849,10 @@ otherwise leave it running and tell me. No bench/budget.yaml change now." "3. Me
 record PR when it is green and freshly reviewed with no finding open. Keep the allowance
 section to my notes of 12-14." "4. The "only M4-path PRs" freeze ends at the verdict."
 
-What gave way: only the run sheet's order R11 ("TD starts only after the 70B's look made
-every driver item PASS ... An order, not a pass rule (B3).") and the failed-70B branch's
-"then STOP / no merge", both for attempt 2 only. No pass rule, limit or need of the final
+What gave way: the run sheet's order R11 ("TD starts only after the 70B's look made every
+driver item PASS ... An order, not a pass rule (B3).") and the failed-70B branch's "then
+STOP / no merge", both for attempt 2 only, with the kit's teardown script changed to match
+(line 574). No pass rule, limit or need of the final
 steps was changed (`close-m4/KIT-CHANGE.md`); the release's driver never needed a passed 70B
 for its teardown and verdict. The kit change had three rounds of fresh checks, the last
 with no blocking finding. The operator added one stricter reading of its own, not the
@@ -1883,9 +1894,11 @@ After V, by the user's words: the record PR may merge when green and freshly rev
 no finding open (line 576; that its merge waits until after V is the operator's reading of
 line 567's order, not the user's words), and the "only M4-path PRs" freeze ends (line
 577). The operator EC2 is not deleted (line 575): it is stopped, not terminated, once no
-closing step needs it and if that is safe; when this was written it was running. No
-`bench/budget.yaml` change now (line 575), and no top-up (line 568). Before V: no deploy,
-`images` build, rehearsal, acceptance run or pod-waking request on the box.
+closing step needs it and if that is safe; it read `running` at 2026-12-15T10:14:03Z
+(`m4ops/m4-70b-notes/close-m4/EC2-STOP-CHECK.md` line 116, output not kept). No
+`bench/budget.yaml` change now (line 575), and no top-up (line 568). Before V, by the
+operator's order (its message of 09:35:05.906Z, `user.txt` line 590; not the user's words):
+no deploy, `images` build, rehearsal, acceptance run or pod-waking request on the box.
 
 ## Money
 
@@ -1909,7 +1922,7 @@ closing step needs it and if that is safe; when this was written it was running.
 | 70B attempt 1 (2026-12-15) | $2.3517 | $2.3481 |
 | 70B attempt 2 (2026-12-15) | $8.2780 | $8.2286 |
 | Deploys, scans, rehearsals, teardown-money runs, every read | $0 | none |
-| **M4 to date** | **$21.1999** (the driver's figure after attempt 2, `70b-2/plan-after.txt` line 18; the rows above, from $0.0071 down, add to $21.1999) | **$20.7222** on the serving account (the second `teardown-money`'s bill since the $50 baseline), plus the smoke's $0.3621 on the bench account |
+| **M4 to date** | **$21.1999** (the driver's figure after attempt 2, `70b-2/plan-after.txt` line 18; the stage rows above, from $0.0071 down and leaving out the subtotal row "M4 to date after the a0f7154 8B", add to $21.1999) | **$20.7222** on the serving account (the second `teardown-money`'s bill since the $50 baseline), plus the smoke's $0.3621 on the bench account |
 
 The user chose "$52.50 (Recommended)" in the question form (read at about
 2026-12-11T07:46Z, `user.txt` line 20; the question: "M4's driver cap and your M4 total
