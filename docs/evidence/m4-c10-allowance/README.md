@@ -1,0 +1,19 @@
+# Evidence for the C10 pod-hop allowance (10 ms to 20 ms)
+
+Byte-exact copies of files from the operator's folder, put here by the user's note of
+2026-12-14T21:10:46.220Z, item 4: "Put the evidence in the repo: the f6ed82b and ac675c6
+8B reports and pod_hop.py, so the figures can be reproduced." The section they back:
+[phase1-m4-acceptance.md](../../phase1-m4-acceptance.md), "Why the C10 pod-hop allowance
+moved from 10 ms to 20 ms"; full detail in [phase1-m4-spec.md](../../phase1-m4-spec.md)
+§9 item 30.
+
+| File here | Copied from (operator folder `m4ops/`) |
+|---|---|
+| `f6ed82b-8b-1-m4-8b.json` | `m4-f6ed82b/evidence/8b-1/m4-8b.json` (the f6ed82b 8B, 2026-12-13/14, C10 FAIL) |
+| `ac675c6-8b-1-m4-8b.json` | `m4-ac675c6/evidence/8b-1/m4-8b.json` (the ac675c6 8B, 2026-12-14, before its C18 look) |
+| `ac675c6-70b-2-m4-70b.json` | `m4-ac675c6-70b/evidence/70b-2/m4-70b.json` (the 70B attempt 2, 2026-12-15, C10 FAIL) |
+| `pod_hop.py.txt` | `m4-next-notes-ab/pod_hop.py` (stored as `.txt` so the repo's linters skip it) |
+
+The sha256 of each is in `SHA256SUMS` (`sha256sum -c SHA256SUMS`). `.gitattributes` turns
+off line-ending conversion here, so a checkout keeps the bytes. To print a report's figures:
+`python pod_hop.py.txt <report>.json` (read-only; its "miss" line uses 10 ms).

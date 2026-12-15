@@ -4,15 +4,19 @@
 ac675c6 (2026-12-15) FAILED C10. The 70B's C10 is a FAIL until a session measures a pass.
 The 8B on ac675c6 (2026-12-14) has every driver item PASS; partly: C19's proxy half (read
 over C19's own window, not over the runbook's whole window) and the session log scan (the
-user's "(a)"). The four 8B sessions before it FAILED, and those FAILs stand: 24324b4
-(2026-12-09) C10 rules (b) and (c), and C18's money; a0f7154 (2026-12-10) C10 rules (a),
+user's "(a)"). The five 8B sessions before it FAILED, and those FAILs stand: 9cf1e8d
+(2026-12-05) C10 and C11 (section "Earlier attempts, kept"); 24324b4 (2026-12-09) C10
+rules (b) and (c), with two engine pauses inside gateway windows and 11.1 to 12.2 ms more
+gateway-path time than direct outside the pod round trip, by its diagnosis (why the engine
+paused: not measured), and C18's money (|1.1908 - 1.2434| = 0.0526 > 0.05, the balance
+read 93 s after the last pod was gone); a0f7154 (2026-12-10) C10 rules (a),
 (b) and (c), with five engine stops in C10 (sampler kernels compiled mid-traffic, by its
 diagnosis); e231259 (2026-12-12) C10 rules (a), (b) and (c), the engine slower in prompt
-work on that pod, cause not known; f6ed82b (2026-12-14) C10 rule (a) only, by 0.132 ms at
+work on that pod, cause not known; f6ed82b (2026-12-13/14) C10 rule (a) only, by 0.132 ms at
 the 10 ms pod-hop allowance then in force, cause not measured. Only that last one bears on
 the allowance.
 
-The user's decision of 2026-12-15, typed at 08:51:36.731Z (`user.txt` line 567, in the
+The user's decision of 2026-12-15, in their message at 08:51:36.731Z (a pasted block; `user.txt` line 567, in the
 folder `m4ops/m4-2bf3a65/evidence/decisions/`): "1. D, stop M4's 70B here. My decision: no
 new 70B, no limit change, no fix release inside M4. Record attempt 2 as it is: every item
 PASS but C10; C10 FAIL with the measured figures and what the diagnosis found. Then close M4
@@ -27,7 +31,7 @@ for the 8B only) and C18 PENDING (its billing-page look stopped at the user; sec
 70B, attempt 2"). The closing's last steps had not run when this was written (section
 "Closing M4 (2026-12-15 on)").
 
-PENDING-CLOSING: the verdict's last printed line and exit code from `loom-m4-acceptance verdict` (expected "M4 FAILED (exit 1)", not yet measured), with `m4-verdict.json`'s sha256.
+PENDING-CLOSING: V, the verdict (`loom-m4-acceptance verdict`): its printed last line and exit code, with `m4-verdict.json`'s sha256.
 
 On release 24324b4 the paid
 8B session of 2026-12-09 (00:13:37Z to 01:23:42Z) failed C10 and C18: the driver exited 1
@@ -155,7 +159,10 @@ look f8834579...a5379dfc, `look-1/m4-8b-after-look-1.json` after it 727fdf62...e
 66f67dc4...46b60289 for attempt 1 and 10718f79...ee4ed116 for attempt 2). The 70B
 diagnoses are in `m4ops/m4-70b-notes/` (`diag-70b-1/DIAGNOSIS.txt`,
 `diag-70b-2/DIAGNOSIS.txt`); the closing's conflicts and kit change in
-`m4ops/m4-70b-notes/close-m4/`. No evidence file is copied into the repo by this record.
+`m4ops/m4-70b-notes/close-m4/`. The two 8B reports named above, the 70B attempt 2's
+report and `pod_hop.py` are copied, byte for byte, into
+[evidence/m4-c10-allowance/](evidence/m4-c10-allowance/) (the user's note, line 526, item
+4); no other evidence file is copied into the repo.
 "Not measured" means nobody saw it.
 
 ## Stages on release 24324b4
@@ -1067,7 +1074,7 @@ your own when the kit is clean, cap $2.50, 100-minute box, back to m3 when it en
 RunPod has no capacity, try again through the night at $0. If anything is unexpected, do
 not start; leave the box in m3 and wait for me." Before the start (20:28:35Z to
 20:29:04Z): release 2bf3a65, mode m3, 0 live pods, 1 CA b6c44cb8; M4 to date 3.6251, open
-cap 28.8749; balance 46.4086456406, "RESULT consistent". The switch to m4-8b: poolmgr
+cap 28.8749 (of the driver's $35 then; section "Money"); balance 46.4086456406, "RESULT consistent". The switch to m4-8b: poolmgr
 started 20:30:59.238Z. Pod `ta27y2xbmrnjqn`, US-MO-1, created 20:32:11.676873Z, ready
 20:37:03.496820Z (create to routable 291.8 s); host CPU "AMD EPYC 9554 64-Core Processor";
 the tool prints no GPU name. Report `started_at` 20:31:31.611717Z, `ended_at`
@@ -1121,7 +1128,7 @@ and #153 (`deploy-1/prs-carried.txt`).
 
 | Stage | When (UTC) | Result | Cost |
 |---|---|---|---|
-| Deploy (mode m3) | 2026-12-12 04:19:25.939Z to 04:21:37.610Z | done: apply exit 0, 12 migrations | $0 |
+| Deploy (mode m3) | 2026-12-12 04:19:25.939Z to 04:21:37.610Z | done: apply exit 0 (the manifest lists 12 migrations) | $0 |
 | Release log scan | 2026-12-12, before 05:07Z | pass on attempt 2 ("SCAN pass: 0 hits, control found"), which the user let count; attempt 1 is NOT PASS (below) | $0 |
 | Rehearsal (mode m3, mock pod) | 2026-12-12 05:20:31Z (report) to driver exit 05:32:07Z | pass by the driver (exit 0); its (b) form 4.811 ms and c2 form 7.131 ms, both at or under 10 ms | $0 |
 | 8B session (mode m4-8b) | 2026-12-12 05:46:08Z to driver exit 07:55:30Z | FAIL: C10 (driver exit 1); C18 PENDING at the exit, then PASS after its look (judged 10:02:00Z) | $1.2769 by the driver; $1.2680 settled by RunPod |
@@ -1528,16 +1535,26 @@ $39.7921).
 
 ### Why the C10 pod-hop allowance moved from 10 ms to 20 ms
 
-- What changed: in C10 rules (a) and (c), the TTFT allowance for the pod hop (direct D' minus bare minus the RTT term) moved from 10 ms to 20 ms, for the 8B and the 70B: the user's decision A, by name, 2026-12-14T00:44:10.460Z, in PR #160 (ac675c6).
-- Why, in the user's words: "10 was copied from the gateway budget and never derived for a pod hop".
-- The user's test, on the f6ed82b 8B's three repetitions: "15 ms if the pod-hop figure (direct D' minus bare minus the RTT term) is at most 12 ms in each of today's three repetitions, otherwise 20 ms." Repetition 2 was 20.704 ms, so 20 ms. So 20 was chosen from the failed run's three repetitions, and both outcomes of the test, 15 or 20, loosened the bar.
-- The f6ed82b FAIL stands under 10 ms: D' TTFT p95 456.018 > 455.886 ms.
-- The ac675c6 8B under both numbers: pod hop 11.640 ms; C10 PASS at 20 ms (396.609 ≤ 404.969 ms); at 10 ms it would have missed by 1.640 ms (bound 394.969 ms).
-- Share: 20 ms is 5.04% of the 8B's measured D' TTFT p95 (396.609 ms) and 5.66% of the 70B's (353.161 ms).
-- Derivation, computed after 20 was chosen and recomputed by a checker from the two 8B reports; three of its six repetitions (the ac675c6 8B's) come after the choice: over the six repetitions of the two 8Bs (two pods) the pod hop averages 10.886 ms, and a 3-repetition average has a standard error of 5.726 ms. 20 ms is that hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7). Estimates: at 10 ms a healthy product fails about 1 run in 2, at 15 about 1 in 4, at 20 about 1 in 12 to 18.
-- The 70B's three (table) are all over 20 ms; its C10 is a FAIL (section "The 70B, attempt 2").
-- The user's decision (2026-12-14T21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and will not be raised again. It changes only downward, and only from an independent measurement of the pod hop."
-- Evidence: the `m4-8b.json` reports of f6ed82b (sha256 5cf9076d...b56512d8) and ac675c6 (f8834579...a5379dfc), the 70B attempt 2's `m4-70b.json` (10718f79...ee4ed116) and `m4ops/m4-next-notes-ab/pod_hop.py` (4d5b0379...40e61d32), which reproduces each figure below (its "miss" line uses 10 ms); the repo copies the user asked for are owed. Full detail: [phase1-m4-spec.md](phase1-m4-spec.md) §9 item 30.
+In C10 rules (a) and (c), the pod-hop TTFT allowance (direct D' minus bare minus the RTT
+term) moved from 10 ms to 20 ms for the 8B and the 70B: the user's decision A, by name
+(2026-12-14T00:44:10.460Z, `user.txt` line 415; PR #160, release ac675c6). The reason, in
+the user's words: "10 was copied from the gateway budget and never derived for a pod hop".
+The user's test: "15 ms if the pod-hop figure ... is at most 12 ms in each of today's three
+repetitions, otherwise 20 ms." The failed f6ed82b 8B's repetition 2 was 20.704 ms, so 20
+was chosen from the failed run's three repetitions; both outcomes, 15 or 20, loosened the
+bar. The f6ed82b FAIL stands (456.018 > 455.886 ms at 10 ms). The ac675c6 8B measured
+11.640 ms: PASS at 20 ms; at 10 ms it would have missed by 1.640 ms. 20 ms is 5.04% of its
+D' TTFT p95 (396.609 ms) and 5.66% of the 70B's (353.161 ms). The derivation was computed
+after 20 was chosen (three of its six repetitions came after the choice) and recomputed by
+a checker from the two 8B reports: the six average 10.886 ms; a 3-repetition mean has a
+standard error of 5.726 ms; 10.9 + 1.6 x 5.7 = 20, a one-sided 95% guard band. Estimates:
+at 10 ms a healthy product fails about 1 run in 2, at 15 about 1 in 4, at 20 about 1 in 12
+to 18. The 70B's three (table) are all over 20 ms. The user's decision
+(2026-12-14T21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and will not be raised
+again. It changes only downward, and only from an independent measurement of the pod hop."
+Evidence, in the repo: [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/) (the three
+reports and `pod_hop.py.txt`, which prints the table's figures; its "miss" line uses 10
+ms). Full detail: [phase1-m4-spec.md](phase1-m4-spec.md) §9 item 30.
 
 Pod hop per repetition, ms (D' minus bare minus the run's RTT term, from each report):
 
@@ -1618,7 +1635,11 @@ so is whether it would happen again; the true download rate is not known either 
 printed 321 MB/s is not the repository's rate). On the user's words (line 537): "The fix
 for a slow RunPod start waits until after M4: open an issue then, no work on it now." No
 change to the 1200 s limit was offered. Nothing of this session counts for any item (the
-operator's decision, `70b-2/times.txt` line 20); it is not a pass.
+operator's decision, `70b-2/times.txt` line 20); it is not a pass. By the user's class it
+is a slow-download bootstrap failure; CLAUDE.md, "Re-runs after a FAIL": "An INVALID
+(test-client) re-run, a slow-download bootstrap re-run and a C10 INCONCLUSIVE session are
+not gate FAILs, and none of them is a pass." Attempt 2 was that re-run, on the same
+release (the user's go, line 536).
 
 After it: the money step `teardown-money` exited 0 at 01:47:50Z (its C18 PASS by the driver;
 not M4's final money step, since attempt 2 made a new pod row later); the box back in mode
@@ -1669,7 +1690,7 @@ FAIL" and "the session is incomplete: c18 PENDING".
 | C8 | PASS | recorded, not gated (no pass rule) | during C10: gateway histogram p50 35.0 ms, p95 39.5 ms; direct raw per-connection p95 37.857 ms | 2,193.3 |
 | C9 | PASS | pass | 180 samples under load per GPU, util mean 100% on both, memory peak 78,791 of 81,559 MiB, power mean 648.32 and 655.29 W, 0 errors | 2,197.1 |
 | C14 (renewal) | PASS | pass | the lease epoch moved by 312 s; 3 renewals ok, 0 errors | 169.0 |
-| C19 | PASS | partly: the proxy half was read over C19's own window (05:17:29Z to 05:22:34Z, the pod's C12 log copy: 0 handshake failures inside), not over the runbook's whole window: the pod's log after the copy, up to its terminate in C6, was never read | 3 steps, each with its manager-restart window; one 503 `model_unavailable` with `Retry-After` 15 in each, inside its window; adoption 2.3, 2.2, 2.2 s; trust failures 0 | 369.5 |
+| C19 | PASS | partly: the proxy half was read over C19's own window (05:17:29Z to 05:22:34Z, the pod's C12 log copy: 0 handshake failures inside), not over the runbook's whole window: the pod's log after the copy, up to its terminate in C6, was never read. The kit's A4 judge wrote 'Not "partly"' (`70b-2/c19-proxy-half.txt`), reading C19's own window; the record reads [runbook-pod-ca.md](runbook-pod-ca.md)'s window, which runs "to the end of the scan after step 3", so the proxy half is partly | 3 steps, each with its manager-restart window; one 503 `model_unavailable` with `Retry-After` 15 in each, inside its window; adoption 2.3, 2.2, 2.2 s; trust failures 0 | 369.5 |
 | C12 | PASS | pass | 257 patterns: 0 matches in the pod's files; 0 hits in 24,391 lines of 9 containers | 2.8 |
 | C6 | PASS | pass | pod terminated mid-stream: `upstream_lost`; billed 60 / 93 = the client's last usage; detected in 19.3 s (window 105 s) | 20.9 |
 | C15 | N/A | not run: N/A, the spec plans C15 for the 8B only | the report's note "§4 C15: the 8B only" | 0.0 |
@@ -1705,7 +1726,7 @@ Per repetition, TTFT p95 (ms; D' is B plus the noise rule's difference for (a)):
 |---|---|---|---|---|---|---|---|
 | Repetition 1 | 371.130 | 352.452 | 341.558 | 282.549 | 21.152 | 40.694 | 18.678 |
 | Repetition 2 | 399.680 | 381.037 | 374.954 | 309.850 | 27.247 | 41.943 | 18.643 |
-| Repetition 3 | 365.469 | 357.278 | 343.935 | 284.792 | 21.286 | 32.790 | 8.191 |
+| Repetition 3 | 365.469 | 357.278 | 343.936 | 284.792 | 21.286 | 32.790 | 8.191 |
 | Run (geometric mean) | 378.468 | 363.377 | 353.161 | 292.140 | 23.164 | 38.441 | 15.091 |
 
 Every repetition is over on (a) and (c); (b) is over in repetitions 1 and 2. Requests per
@@ -1843,7 +1864,8 @@ written; each line below is filled in when its step is made.
    the page must show the balance unchanged at $29.28, no data-transfer line and no Global
    Volumes amount in M4's window. Nothing may touch the serving account before it.
 5. V, the verdict (`loom-m4-acceptance verdict`), after LL. "M4 passes only on exit 0."
-   Only its printed output goes into this record.
+   (the verdict's docstring, `services/devstack/src/loom_devstack/m4_acceptance.py`). Only
+   its printed output goes into this record.
 
 PENDING-CLOSING: TD, the final teardown: its start and end, check-report teardown exit, its C18 `checked_at`, and its MANUAL half (volumes, reaper dry run, P1a and P1b).
 
@@ -1889,16 +1911,21 @@ closing step needs it and if that is safe; when this was written it was running.
 | Deploys, scans, rehearsals, teardown-money runs, every read | $0 | none |
 | **M4 to date** | **$21.1999** (the driver's figure after attempt 2, `70b-2/plan-after.txt` line 18; the rows above, from $0.0071 down, add to $21.1999) | **$20.7222** on the serving account (the second `teardown-money`'s bill since the $50 baseline), plus the smoke's $0.3621 on the bench account |
 
-Since 2026-12-11 the driver's cap and M4's total are one number, $52.50: the user chose
-"$52.50 (Recommended)" in the question form (read at about 2026-12-11T07:46Z, `user.txt`
-line 20; the question: "M4's driver cap and your M4 total (one number for both; today $35
-and $48). The 70B now plans $23.87 at RunPod's new price, so under $35 no 70B retry fits.
-Which number?"). The pool manager's monthly guard is $29.50 since then (32.5 before). After
+The user chose "$52.50 (Recommended)" in the question form (read at about
+2026-12-11T07:46Z, `user.txt` line 20; the question: "M4's driver cap and your M4 total
+(one number for both; today $35 and $48). The 70B now plans $23.87 at RunPod's new price,
+so under $35 no 70B retry fits. Which number?"): one number for the driver's cap and M4's
+total. The driver carries $52.50, and the pool manager's monthly guard $29.50 (32.5
+before), from release e231259 (2026-12-12; its report's C0 `cap_usd` "52.50";
+`m4-e231259/evidence/8b-1/status-end.txt` line 30, "$6.00 of the $29.50 cap (20%)"). The
+probe pod on 2bf3a65 (2026-12-11) still ran under the driver's $35 (its report's `cap_usd`
+"35"; open cap 28.8749 = 35 - 3.6251 - 2 x 1.25, `probe-1/m4-to-date.txt` line 19) and the
+guard's $32.50 (`probe-1/status-end.txt` line 30, "$4.72 of the $32.50 cap (15%)"). After
 attempt 2: open cap $52.50 - $21.1999 - 1 x $1.25 (the one smoke run left) = $30.0501
 (`70b-2/plan-after.txt` line 19); the serving balance $29.2778498836; its drop since the
 $50 baseline, $20.7221501164, equals RunPod's per-pod bill since the baseline,
 $20.7221500567, within $0.0000001; the driver counted $20.8376 of serving spend, $0.1154628836
-more than RunPod charged, within the over-count limit $0.41675226; the guard "$20.84 of the
+more than the balance drop, within the over-count limit $0.41675226; the guard "$20.84 of the
 $29.50 cap (71%)". Hand money (refused or misplaced smoke pods): none. Not in M4's total:
 the bench's other runs (the L40S create-answer smoke of 2026-12-11, $0.212891, and the
 Lab-terms runs), and AWS (the box and the operator EC2).
@@ -2106,10 +2133,12 @@ Owed after M4, by the user's earlier words:
   The two free reads: after M4."
 - The 70B's customer price (line 62): "4. The 70B's customer price: I decide after M4.
   Record that the row is under my 20% rule until then; change nothing now."
-- The sentence for PR #160's description (line 529): "Also add the "copied from the gateway
-  budget, never derived" sentence to PR #160's description."
-- The repo copies of the two 8B reports and `pod_hop.py` (line 526, item 4 of the
-  allowance notes).
+
+Owed by the user's notes for this record PR (2026-12-14), not tied to M4's end: the
+sentence for PR #160's description (line 529): "Also add the "copied from the gateway
+budget, never derived" sentence to PR #160's description." (an edit on GitHub, not a
+repository file). The repo copies of line 526, item 4, are in this record's PR
+([evidence/m4-c10-allowance/](evidence/m4-c10-allowance/)).
 
 Not closed by M4's closing: B7 of M3 stays partly ([phase1-m3-acceptance.md](phase1-m3-acceptance.md));
 RunPod REST v2 has no end-to-end smoke pass yet (section "The RunPod REST v2 status"); the

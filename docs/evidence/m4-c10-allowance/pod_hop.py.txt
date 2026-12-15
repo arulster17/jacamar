@@ -1,0 +1,38 @@
+"""Read-only: the per-repetition figures already in the f6ed82b 8B report's last C10 attempt
+(K/evidence/8b-1/m4-8b.json), and the pod-hop figure D'_n - B_n - R (decision A's test),
+plus candidate noise figures for B1. Prints only; writes nothing."""
+import json, math, sys, statistics as st
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+items = {i["item"]: i for i in d["items"]}
+c10 = items["c10"]
+a = c10["numbers"]["attempts"][-1]
+B = {r["rep"]: r["bound"]["ttft_p95_ms"] for r in a["gates"]["bare"]["reps"]}
+Dp = {r["rep"]: r["a_ttft"]["p95_ms"] for r in a["reps"] if r["path"] == "direct"}
+D = {}
+for r in a["reps"]:
+    if r["path"] == "direct":
+        s = r.get("summary") or {}
+        D[r["rep"]] = (s.get("ttft_ms") or {}).get("p95") if isinstance(s, dict) else None
+R = a["rtt"]["direct_raw"]["p95"] if "p95" in a["rtt"]["direct_raw"] else None
+rr = a["rtt"]["direct_raw"]
+R = min(x for x in (rr["per_request"]["p95"], (rr.get("per_connection") or {}).get("p95")) if x is not None)
+print("attempts", len(c10["numbers"]["attempts"]), "verdict", a["verdict"])
+print("R (direct raw min_rtt p95, smaller of per-request/per-connection):", R,
+      "per_request", rr["per_request"]["p95"], "per_connection", (rr.get("per_connection") or {}).get("p95"))
+print("bound a:", a["gates"]["a"]["ttft_p95_ms"])
+print("bare estimate:", json.dumps((a["gates"]["bare"].get("figures"))))
+hop = {}
+for n in sorted(Dp):
+    hop[n] = Dp[n] - B[n] - R
+    print(f"rep {n}: D' {Dp[n]:.3f}  D(as measured) {D.get(n)}  B {B[n]:.3f}  D'-B {Dp[n]-B[n]:.3f}  pod-hop D'-B-R {hop[n]:.3f}  <=12? {hop[n] <= 12}")
+print("decision A by the owner's test (each <= 12 -> 15 else 20):", 15 if all(v <= 12 for v in hop.values()) else 20)
+gm = lambda xs: math.exp(sum(math.log(x) for x in xs) / len(xs))
+gD, gB = gm(list(Dp.values())), gm(list(B.values()))
+print(f"geo-mean D' {gD:.3f}  B {gB:.3f}  D'-B-R {gD-gB-R:.3f}  miss {gD-(gB+10+R):.3f} ms")
+diffs = [Dp[n] - B[n] for n in sorted(Dp)]
+sd = st.stdev(diffs)
+print(f"candidate noise figures (all from figures in hand): sd of per-rep D'-B {sd:.3f}; sd/sqrt(3) {sd/math.sqrt(3):.3f};"
+      f" t(2,0.975)*sd/sqrt(3) {4.303*sd/math.sqrt(3):.3f}; range {max(diffs)-min(diffs):.3f}")
+e = a["gates"]["a"]["d_ttft_p95_ms"]["rule_a"]
+print("D' 95% CI (log_mean_ci in report):", e, "half-width hi-mean", round(e["hi"] - e["mean"], 3))
