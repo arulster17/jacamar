@@ -1864,22 +1864,23 @@ the look (`70b-2/look-1/m4-70b-after-look-1.json`, sha256
 FAIL, C15 N/A, C18 PASS, every other driver item PASS. So attempt 2 has every driver item
 PASS but C10 (FAIL), with C15 N/A; that is not a 70B pass. Partly, as above: C19's proxy
 half and the session log scan (the user's "(a)"); the console watch was not run.
-Recorded in `70b-2/times.txt`, each told as a deviation or a decision of the main session:
-the answer went out before the run sheet's list A CLOSING line (which writes the placed
-names down for LT and LL) had its fresh check and before that line's rule for the answer's
-note (the note it carries names the placed names and quotes line 607 in full) (that check
-ended at 17:30:31Z, below;
-recorded 17:26:37Z; the main session's reading: the answer rested on the user's words of
-line 607 and on unchanged, checked scripts); the page's "Start date (UTC)" is read as list
-A's "Start date" under its Daily label, the same column (17:26:37Z, the main session's
-decision); and the helper started at 10:41Z had no watcher left by 17:12Z, so no exit job
-was written for it (it could have taken none), and it was stopped by pid at 17:21:23Z
-(recorded 17:21:51Z, the main session's
-decision: a deviation from L2's exit-job line and from TD's precondition "L2's exit job
-taken"; TD went ahead without that exit job: its first line, 17:22:27Z, has helper-jobs at
-UNTAKEN_JOBS 0, newest 054, and its box call started at 17:23:37Z, `td-1/times.txt`). The
-two 17:26:37Z items are recorded there as to be told to the
-user in the next report; the operator's handoff (`.claude/m4-8b-handoff-26.md`, section 9)
+Three items are recorded in `70b-2/times.txt`, each told as a deviation or a decision of
+the main session. First, the answer went out at 17:14:35Z, before the run sheet's list A
+CLOSING line, which writes the placed names down for LT and LL, had its fresh check (the check
+ended at 17:30:31Z, below) and before that line's rule for the answer's note; the note the
+answer carries names the placed names and quotes line 607 in full. This was recorded at
+17:26:37Z with the main session's reading: the answer rested on the user's words of line
+607 and on unchanged, checked scripts. Second, the page's "Start date (UTC)" is read as
+list A's "Start date" under its Daily label, the same column: the main session's decision,
+made at 17:26:37Z, after L70's answer had gone out at 17:14:35Z, so for L70 it applies after
+the fact, and the hand rule's step 6 at LT and at LL rested on it too (`lt-1/times.txt`
+17:30:00Z, `ll-1/times.txt` 08:11:03Z). Third, the helper started at 10:41Z had no watcher
+left by 17:12Z, so no exit job was written for it (it could have taken none), and it was
+stopped by pid at 17:21:23Z: the main session's decision, recorded 17:21:51Z, and a
+deviation from L2's exit-job line and from TD's precondition "L2's exit job taken". TD went
+ahead without that exit job: its first line, 17:22:27Z, has helper-jobs at UNTAKEN_JOBS 0,
+newest 054, and its box call started at 17:23:37Z (`td-1/times.txt`). The two 17:26:37Z
+items are recorded there as to be told to the user in the next report; the operator's handoff (`.claude/m4-8b-handoff-26.md`, section 9)
 says both were told in its report of about 17:35Z. No answer from the user to either is
 recorded in `user.txt` (630 lines).
 
@@ -2029,7 +2030,15 @@ the cents the page shows; the Global Volumes tab (Daily) no rows, under it the p
 "Global volume usage is billed about a day after it happens, so the latest day may not
 appear yet."; no tab, column or row for data transfer, egress, bandwidth or network
 traffic; the same 23 hourly rows with the same Totals as LT, Network storage $0 in all. The
-answer (`late-1/late-answer-1.json`, built from that file by `late-1/build-late-answer.py`):
+operator's hand rule went through its steps in order and none stopped the read
+(`ll-1/times.txt` 08:11:03Z). Its step 6 rested on two things: the user's line 607, which
+placed the page's other names as not charge lines, and the main session's "Start date
+(UTC)" decision of 17:26:37Z, above. That line also said the switches Billed time and Billed
+volume and the Global Volumes tab's notes were all in LT's file; a correction at 09:03:34Z
+says the switches were, but the tab's two "?" notes (`console-late-1.txt` lines 164-169)
+were not and are new in this read. They are notes, not tabs or columns, and they name read
+and write requests (IOPS), not data transfer, so step 6 and step 3 still do not stop the
+read. The answer (`late-1/late-answer-1.json`, built from that file by `late-1/build-late-answer.py`):
 `looked_at` 2026-12-16T08:06:26Z, `data_transfer_line` false, `global_volumes_usd` "0",
 `balance_shown` "$29.28"; look-check exit 0 (judge_late pass, 08:10:45Z). Before the box call
 (`status-ll.txt`, 08:11:04Z, after the page read and before `c18-look --kind late`): mode
@@ -2045,6 +2054,36 @@ passed; the late re-read 25 h after the last pod)", looks
 [["2026-12-16T08:11:44.607497+00:00", "pass"]]. The helper was closed after the read (exit
 job 062 taken; its processes stopped by pid at 08:12:59Z).
 
+LL's deviations, recorded at 2026-12-16T09:03:34Z in `ll-1/times.txt` from a fresh read-only
+audit of LL and V (workflow run wf_f78c1ffc-05d, seven findings, none of which changes an
+outcome):
+- LL4's order differs from the run sheet's line. answer.py's dry run ran alone at 08:10:45Z
+  to 08:10:48Z (`late-1/answer-late-1-dry.txt`), before the fill and the box call. The
+  MANUAL prompt was read from the box start's output (`late-1/c18-late-1-start.txt`), not
+  from a `watch_log` call. One chain then ran a second dry run (its output not kept), wrote
+  the PC copy `manual/teardown-c18-late-1.json` and sent the answer
+  (`late-1/answer-late-1.txt`); its exit 0 at 08:11:45Z is by the PC clock, and the driver's
+  own exit line says 08:11:44Z. `watch_log` ran only after the answer
+  (`late-1/watch-late-2.txt`).
+- The run sheet asks for no compare of the late job's text, but one was made, and only after
+  job 061 was written at 08:06:25Z. A first compare, in the same call as the job line,
+  compared a wrong extract and printed "differ"; the job line ran all the same, because it
+  was not chained to the compare. A second compare, of the whole line, found the texts the
+  same, and the audit rebuilt the text and found it byte-identical to `late-1/late-job-1.txt`
+  and to the job file the helper took.
+- `late-1/helper-procs-2.txt` shows three bash processes with `watch.sh` in their command
+  lines (43772, 22208, 22128). They are one chain from one tool call, read as the step's
+  "one watch.sh bash", the same reading as at L70 (`70b-2/times.txt` 10:41:45Z).
+- At LL5 the process list read before the stop (claude.exe 54952 and its parent cmd.exe
+  49164) was printed in the session but not saved to a file, and `late-1/helper-procs-end.txt`
+  comes from a query that cannot show a cmd.exe. A wider read at 09:03:18Z
+  (`late-1/helper-procs-end-2.txt`) found no process with either pid, and none with the
+  helper's names in its command line.
+- No fresh agent checked the late answer before it was sent: the main session filled and
+  sent it with the kit's look-check (judge_late pass) and answer.py's dry run. The audit
+  checked it afterwards, applied the hand rule on its own, and reached the same outcome at
+  every step.
+
 V, the verdict (`loom-m4-acceptance verdict`; `evidence/verdict-1/`): started on the box at
 2026-12-16T08:13:09Z, after LL; it moved the 2026-12-09 report aside ("moved the earlier
 report m4-verdict.json to m4-verdict.20261209T093801Z.json"). `m4-verdict.json` (578 bytes,
@@ -2057,6 +2096,15 @@ FAIL"], `incomplete` [], `inconclusive` []. The driver's printed last line: "M4 
 "VERDICT FAILURES: m4-70b.json: the session did not pass: c10 FAIL" and "RESULT: M4 not
 passed (identity ok, exit_code 1)". M4 did not pass; the 70B's C10 FAIL stands. The "only
 M4-path PRs" freeze ended at the verdict (line 577), on 2026-12-16 at 08:13:12Z.
+
+V's deviations, recorded at 09:03:34Z in `verdict-1/times.txt` by the same audit: the two
+free reads after V (`verdict-1/status-after-v.txt` and `verdict-1/plan-after-v.txt`), made by
+the main session for this record's final money line, are not in the run sheet's V step,
+which says "Exit 6, 4 or 1: report; nothing more". The plan read ran the driver's container
+for a few seconds and rewrote the box's `m4-plan-70b.json`, as the plan read after attempt 2
+(`70b-2/plan-after.txt`) had done. The run sheet's closing report to the user (H-verdict),
+which names the operator EC2's state, was not sent yet at that line, because the stop waits
+for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)).
 
 PENDING-CLOSING: the operator EC2 `i-0afd71bb126207128`: stopped (not terminated) with the time, or left running with the reason told to the user (line 575).
 
@@ -2073,8 +2121,9 @@ on the serving account after attempt 2: LIVE_COUNT 0 and no new serving_pods row
 After V: the user's words (line 576), "3. Merge the record PR when it is green and freshly
 reviewed with no finding open." (that its merge waits until after V is the operator's
 reading of line 567's order, not the user's words), and (line 577) "4. The "only M4-path
-PRs" freeze ends at the verdict." The operator EC2 is not deleted (line 575): it is stopped, not terminated, once no
-closing step needs it and if that is safe; it read `running` at 2026-12-15T10:14:03Z
+PRs" freeze ends at the verdict." The operator EC2 is not deleted (line 575): it is to be
+stopped, not terminated, once no closing step needs it and if that is safe, and otherwise
+left running with the user told; it read `running` at 2026-12-15T10:14:03Z
 (`m4ops/m4-70b-notes/close-m4/EC2-STOP-CHECK.md` line 116, output not kept). No
 `bench/budget.yaml` change now (line 575), and no top-up (line 568). Before V, by the
 operator's order (its message of 09:35:05.906Z, `user.txt` line 590; not the user's words),

@@ -3,7 +3,9 @@
 Results up to 2026-12-16 (record of every release in
 [phase1-m4-acceptance.md](phase1-m4-acceptance.md)): M4 has not passed, and it was closed
 as not passed, with the 70B recorded as failed (the user's decision of 2026-12-15, §9 item
-31); its verdict printed "M4 FAILED (exit 1)" on 2026-12-16. After
+31); its verdict printed "M4 FAILED (exit 1)" on 2026-12-16, and the closing's steps were
+all made but the operator EC2's stop (`user.txt` line 575; the record's line for it is in
+"Closing M4 (2026-12-15 on)"). After
 a0f7154: a paid probe pod on release 2bf3a65 (2026-12-11; not a gate session); the paid
 8B on e231259 (2026-12-12) FAILED C10; a paid trial pod on 8b8a19c (2026-12-13) could not
 read the engine cgroup's `nr_throttled` (§9 item 29); the paid 8B on f6ed82b
