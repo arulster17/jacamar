@@ -2110,8 +2110,16 @@ V's deviations, recorded at 09:03:34Z in `verdict-1/times.txt` by the same audit
 free reads after V (`verdict-1/status-after-v.txt` and `verdict-1/plan-after-v.txt`), made by
 the main session for this record's final money line, are not in the run sheet's V step,
 which says "Exit 6, 4 or 1: report; nothing more". The plan read ran the driver's container
-for a few seconds and rewrote the box's `m4-plan-70b.json`, as the plan read after attempt 2
-(`70b-2/plan-after.txt`) had done. The run sheet's closing report to the user (H-verdict),
+for a few seconds. By deploy.py's code, every driver start, this one included, rewrites the
+copy of `release.json` in the box's acceptance folder before the driver runs; no box listing
+was made after this read to show it. The plan read after attempt 2
+(`70b-2/plan-after.txt`, started 06:30:54Z) did the same: the box listing of 10:40:56Z
+(`70b-2/look-1/status-pre-look.txt`) shows that file at 2026-12-15T06:30:55. The audit's line
+also says the plan read "rewrote the box's m4-plan-70b.json"; by this record's reading of the
+code and the listings, that is wrong. A plain `plan` writes no report file (`cmd_plan` in
+`m4_acceptance.py`; the header of `verdict-1/plan-after-v.sh`), and no box listing of the
+acceptance folder in this record (at the attempt-2 look, TD, LL and after V) shows any
+`m4-plan-*.json`. The run sheet's closing report to the user (H-verdict),
 which names the operator EC2's state, was not sent yet at that line, because the stop waits
 for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)).
 
