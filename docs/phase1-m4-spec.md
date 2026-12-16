@@ -2835,7 +2835,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
     - Line 575 replaces line 567's "deleting the operator EC2": the operator EC2 is not deleted inside M4.
     - The record PR merges only after the verdict: a reading of line 567's order ("the verdict script, the record PR").
     - Stricter: the final teardown waits for C18 PASS from attempt 2's billing-page look; a C18 FAIL, or a look that cannot be made, stops the closing and goes to the user. (It waited: C18 PASS at 2026-12-15T17:14:35Z, TD from 17:23:37Z.)
-    - "Every item PASS but C10" is the user's wording. By the driver attempt 2 had 19 items PASS, C10 FAIL, C15 N/A (planned: the 8B only) and C18 `PENDING` at its exit, and C18 PASS after its look (L70); the record gives the driver's tally.
+    - The user's wording is "every item PASS but C10" (line 567). By the driver attempt 2 had 19 items PASS, C10 FAIL, C15 N/A (planned: the 8B only) and C18 `PENDING` at its exit, and C18 PASS after its look (L70); the record gives the driver's tally.
     - Item 26's calendar: "a retry included" no longer applies, since no new 70B runs inside M4; the final teardown was due by 2027-01-03 (it ran 2026-12-15T17:23:37Z to 17:24:43Z).
     - M4 ends no earlier than its late money re-read, which needs the serving account untouched until then (line 568: no top-up).
     Owed after M4, by the user's earlier words (user.txt): line 62, "4. The 70B's customer price: I decide after M4. Record that the row is under my 20% rule until then; change nothing now."; line 133, "6. More draws: not now. Engine or config work: not now. The two free reads: after M4."; line 537, "The fix for a slow RunPod start waits until after M4: open an issue then, no work on it now."

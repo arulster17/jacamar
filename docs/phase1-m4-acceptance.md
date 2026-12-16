@@ -34,8 +34,8 @@ wrote (line 575; that it replaces line 567's "deleting the operator EC2" is the 
 reading): "2. Not now. Do not delete the operator EC2: the 70B comes
 back right after M4's closing and presentability and needs it. Stop the instance (not
 terminate) once no closing step needs it, if that is safe; otherwise leave it running and
-tell me. No bench/budget.yaml change now." "Every item PASS but C10" is the user's
-wording; by the driver, attempt 2 ended with 19 items PASS, C10 FAIL, C15 N/A (the spec
+tell me. No bench/budget.yaml change now." The user's wording is "every item PASS but C10"
+(line 567); by the driver, attempt 2 ended with 19 items PASS, C10 FAIL, C15 N/A (the spec
 plans C15 for the 8B only) and C18 PENDING; after its billing-page look (L70, the answer
 sent 2026-12-15T17:14:35Z) C18 is PASS, so every driver item is PASS but C10 (FAIL), with
 C15 N/A; in the record C19's proxy half and the session log scan (the user's "(a)") are
@@ -2118,10 +2118,11 @@ for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)).
 PENDING-CLOSING: the operator EC2 `i-0afd71bb126207128`: stopped (not terminated) with the time, or left running with the reason told to the user (line 575).
 
 M4's final money: after V, the driver's plan (`verdict-1/plan-after-v.txt`, 08:14:54Z, mode
-m3; a read, nothing started) printed "m4_to_date_usd": "21.1999", "open_cap_usd": "30.0501"
+m3) printed "m4_to_date_usd": "21.1999", "open_cap_usd": "30.0501"
 with "cap_usd": "52.50", and "fp8_smoke_runs_left": 1, the same as after attempt 2. It
 exited 3 with "ok": false: the plan refused the 70B, because its "estimate_usd": "34.9580"
-is above that open cap, as in `70b-2/plan-after.txt`. The serving balance: 29.2778498836
+is above that open cap, as in `70b-2/plan-after.txt`. That plan read started no pod and no
+paid step; it did run the driver's container for a few seconds, as told above. The serving balance: 29.2778498836
 settled (the second `teardown-money`, 2026-12-15T06:27:00.538599Z), and $29.28 on the billing page at LL
 (2026-12-16T08:06:26Z). The manager's month-to-date (`verdict-1/status-after-v.txt`,
 08:14:05Z, mode m3): "spend this month: $20.84 of the $100.00 cap (21%)". No paid pod ran
