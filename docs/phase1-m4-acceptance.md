@@ -2139,7 +2139,8 @@ shows that path. But `cmd_plan` in `m4_acceptance.py` never reads `--json` for a
 after the plan read of 06:30:54Z (at the attempt-2 look 10:40:56Z, at TD 17:23:20Z and at LL
 2026-12-16T08:11:04Z) show no `m4-plan-*.json`; the listing after V, at 08:14:05Z, was made
 before V's plan read at 08:14:54Z. The run sheet's closing report to the user (H-verdict),
-which names the operator EC2's state, was not sent yet at that line, because the stop then
+which names the operator EC2's state, was not sent yet at the 09:03:34Z line of
+`verdict-1/times.txt`, because the stop then
 waited for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)); the
 stop was made at 09:58:03Z (next paragraph). Neither H-verdict nor the one line to the user
 after the stop that the check's "Where to record" asks for has a send recorded in
