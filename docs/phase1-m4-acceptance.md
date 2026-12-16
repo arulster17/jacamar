@@ -1833,8 +1833,14 @@ stands. No single cause is measured: "NOT KNOWN as one cause."
 
 C18's look (L70). The hours the look must show: 04:00Z (RunPod's bill 4.733012326760217891)
 and 05:00Z (3.4955714200623333274), not before 06:21:14Z. The user (line 569): "3. Yes,
-make this session's billing-page look in the next window." The helper's job 054, taken
-10:45:26Z: the page showed 04:00Z Total $4.733 (GPU cloud $4.725 + storage $0.008) and
+make this session's billing-page look in the next window." A helper started at 10:41:45Z.
+Its first volumes job (051, taken 10:41:47Z) found the console signed out, so the run
+sheet's signed-out path ran: sign-in job 052 (taken 10:42:38Z) took two clicks ("Continue
+with Google", then the ops Google account), with nothing typed. The page then showed the
+balance $29.28 against the API's 29.2778498836, so it was the serving account, and volumes
+job 053 (taken 10:44:32Z) found the console signed in with 0 network volumes
+(`70b-2/times.txt` 10:42:38Z to 10:45:25Z). The helper's job 054, taken 10:45:26Z: the page
+showed 04:00Z Total $4.733 (GPU cloud $4.725 + storage $0.008) and
 05:00Z Total $3.496 ($3.49 + $0.006), the range "Dec 1 -> 15", no tab, column or row for
 data transfer, egress, bandwidth or network traffic, and the balance $29.28 (the API's
 29.2778498836); each Total is within $0.001 of the bill (computed here), told as read, not
@@ -1880,8 +1886,9 @@ stopped by pid at 17:21:23Z: the main session's decision, recorded 17:21:51Z, an
 deviation from L2's exit-job line and from TD's precondition "L2's exit job taken". TD went
 ahead without that exit job: its first line, 17:22:27Z, has helper-jobs at UNTAKEN_JOBS 0,
 newest 054, and its box call started at 17:23:37Z (`td-1/times.txt`). The two 17:26:37Z
-items are recorded there as to be told to the user in the next report; the operator's handoff (`.claude/m4-8b-handoff-26.md`, section 9)
-says both were told in its report of about 17:35Z. No answer from the user to either is
+items are recorded in `70b-2/times.txt` as to be told to the user in the next report; the
+operator's handoff (`.claude/m4-8b-handoff-26.md`, section 9) says both were told in its
+report of about 17:35Z. No answer from the user to either is
 recorded in `user.txt` (630 lines).
 
 The C18 MANUAL half: the console's network-volume page (helper job 049, from 05:23:59Z): 0
@@ -2033,9 +2040,9 @@ traffic; the same 23 hourly rows with the same Totals as LT, Network storage $0 
 operator's hand rule went through its steps in order and none stopped the read
 (`ll-1/times.txt` 08:11:03Z). Its step 6 rested on two things: the user's line 607, which
 placed the page's other names as not charge lines, and the main session's "Start date
-(UTC)" decision of 17:26:37Z, above. That line also said the switches Billed time and Billed
-volume and the Global Volumes tab's notes were all in LT's file; a correction at 09:03:34Z
-says the switches were, but the tab's two "?" notes (`console-late-1.txt` lines 164-169)
+(UTC)" decision of 17:26:37Z, above. The 08:11:03Z line also said the switches Billed time
+and Billed volume and the Global Volumes tab's notes were all in LT's file; a correction at
+09:03:34Z says the switches were, but the tab's two "?" notes (`console-late-1.txt` lines 164-169)
 were not and are new in this read. They are notes, not tabs or columns, and they name read
 and write requests (IOPS), not data transfer, so step 6 and step 3 still do not stop the
 read. The answer (`late-1/late-answer-1.json`, built from that file by `late-1/build-late-answer.py`):
@@ -2065,12 +2072,13 @@ outcome):
   (`late-1/answer-late-1.txt`); its exit 0 at 08:11:45Z is by the PC clock, and the driver's
   own exit line says 08:11:44Z. `watch_log` ran only after the answer
   (`late-1/watch-late-2.txt`).
-- The run sheet asks for no compare of the late job's text, but one was made, and only after
-  job 061 was written at 08:06:25Z. A first compare, in the same call as the job line,
-  compared a wrong extract and printed "differ"; the job line ran all the same, because it
-  was not chained to the compare. A second compare, of the whole line, found the texts the
-  same, and the audit rebuilt the text and found it byte-identical to `late-1/late-job-1.txt`
-  and to the job file the helper took.
+- The run sheet asks for no compare of the late job's text, but two were made. The first ran
+  just before the job line, in the same call: it compared a wrong extract and printed
+  "differ", and the job line ran all the same, because it was not chained to the compare. So
+  no valid compare was made before job 061 was written at 08:06:25Z. The second compare,
+  made after that, matched the whole line of the sheet's text and found the texts the same,
+  and the audit rebuilt the text and found it byte-identical to `late-1/late-job-1.txt` and
+  to the job file the helper took.
 - `late-1/helper-procs-2.txt` shows three bash processes with `watch.sh` in their command
   lines (43772, 22208, 22128). They are one chain from one tool call, read as the step's
   "one watch.sh bash", the same reading as at L70 (`70b-2/times.txt` 10:41:45Z).
@@ -2109,10 +2117,11 @@ for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)).
 PENDING-CLOSING: the operator EC2 `i-0afd71bb126207128`: stopped (not terminated) with the time, or left running with the reason told to the user (line 575).
 
 M4's final money: after V, the driver's plan (`verdict-1/plan-after-v.txt`, 08:14:54Z, mode
-m3, plan exit 3: the m3 plan, not a start) printed "m4_to_date_usd": "21.1999",
-"open_cap_usd": "30.0501" with "cap_usd": "52.50", and "fp8_smoke_runs_left": 1, the same
-as after attempt 2. The serving balance: 29.2778498836 settled (the second
-`teardown-money`, 2026-12-15T06:27:00.538599Z), and $29.28 on the billing page at LL
+m3; a read, nothing started) printed "m4_to_date_usd": "21.1999", "open_cap_usd": "30.0501"
+with "cap_usd": "52.50", and "fp8_smoke_runs_left": 1, the same as after attempt 2. It
+exited 3 with "ok": false: the plan refused the 70B, because its "estimate_usd": "34.9580"
+is above that open cap, as in `70b-2/plan-after.txt`. The serving balance: 29.2778498836
+settled (the second `teardown-money`, 2026-12-15T06:27:00.538599Z), and $29.28 on the billing page at LL
 (2026-12-16T08:06:26Z). The manager's month-to-date (`verdict-1/status-after-v.txt`,
 08:14:05Z, mode m3): "spend this month: $20.84 of the $100.00 cap (21%)". No paid pod ran
 on the serving account after attempt 2: LIVE_COUNT 0 and no new serving_pods row (70 rows, the newest created
