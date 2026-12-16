@@ -1841,10 +1841,12 @@ balance $29.28 against the API's 29.2778498836, so it was the serving account, a
 job 053 (taken 10:44:32Z) found the console signed in with 0 network volumes
 (`70b-2/times.txt` 10:42:38Z to 10:45:25Z). The helper's job 054, taken 10:45:26Z: the page
 showed 04:00Z Total $4.733 (GPU cloud $4.725 + storage $0.008) and
-05:00Z Total $3.496 ($3.49 + $0.006), the range "Dec 1 -> 15", no tab, column or row for
-data transfer, egress, bandwidth or network traffic, and the balance $29.28 (the API's
+05:00Z Total $3.496 ($3.49 + $0.006), the range "Dec 1 -> 15", no tab for data transfer,
+egress, bandwidth or network traffic on the page and no such column or row in the four tabs
+read (Summary, Cloud GPU, Storage, Global Volumes), and the balance $29.28 (the API's
 29.2778498836); each Total is within $0.001 of the bill (computed here), told as read, not
-judged. The operator's hand rule stopped at its step 6, because the page names tabs and a
+judged. The tabs Cloud CPU, Serverless, Runpod Endpoint, Cluster and Savings Plans were not
+opened, so their columns and rows were not read (`70b-2/look-1/console-look-1.txt`). The operator's hand rule stopped at its step 6, because the page names tabs and a
 column its list does not hold (among them the Cloud GPU column "H100 SXM", where the list
 says "the 70B's H100 type is NOT VERIFIED"): "fill nothing; H-read-stop to the owner; no
 answer sent, no box call made" (`70b-2/times.txt` line 97, recorded 2026-12-15T10:50:35Z);
