@@ -1,6 +1,7 @@
 # Phase 1 M4 acceptance
 
-**M4 has not passed, and it is being closed as not passed.** The 70B's attempt 2 on release
+**M4 has not passed, and it was closed as not passed: its verdict printed "M4 FAILED (exit
+1)" on 2026-12-16.** The 70B's attempt 2 on release
 ac675c6 (2026-12-15) FAILED C10. The 70B's C10 is a FAIL until a session measures a pass.
 The 8B on ac675c6 (2026-12-14) has every driver item PASS; partly: C19's proxy half (read
 over C19's own window, not over the runbook's whole window) and the session log scan (the
@@ -34,13 +35,22 @@ reading): "2. Not now. Do not delete the operator EC2: the 70B comes
 back right after M4's closing and presentability and needs it. Stop the instance (not
 terminate) once no closing step needs it, if that is safe; otherwise leave it running and
 tell me. No bench/budget.yaml change now." "Every item PASS but C10" is the user's
-wording; by the driver, attempt 2 has 19 items PASS, C10 FAIL, C15 N/A (the spec plans C15
-for the 8B only) and C18 PENDING (its billing-page look stopped at the user; section "The
-70B, attempt 2"). The closing's steps had not all run when this was written: L70 was read
-(helper job 054, 2026-12-15T10:45:26Z) and stopped at the operator's hand rule, waiting for
-the user; no step had finished (section "Closing M4 (2026-12-15 on)").
+wording; by the driver, attempt 2 ended with 19 items PASS, C10 FAIL, C15 N/A (the spec
+plans C15 for the 8B only) and C18 PENDING; after its billing-page look (L70, the answer
+sent 2026-12-15T17:14:35Z) C18 is PASS, so every driver item is PASS but C10 (FAIL), with
+C15 N/A (section "The 70B, attempt 2"). The closing's steps were all made but the
+operator EC2's stop: L70; the final teardown (TD, 2026-12-15T17:23:37Z to 17:24:43Z), its
+look over all 23 billed hours (LT, read 17:26:17Z) and M4's late money re-read (LL, read
+2026-12-16T08:06:26Z), after which the teardown's C18 is PASS; and the verdict (V)
+(section "Closing M4 (2026-12-15 on)").
 
-PENDING-CLOSING: V, the verdict (`loom-m4-acceptance verdict`): its printed last line and exit code, with `m4-verdict.json`'s sha256.
+V, the verdict (`loom-m4-acceptance verdict`, 2026-12-16T08:13:09Z to 08:13:12Z, release
+ac675c6): its printed last line "M4 FAILED (exit 1)", exit 1; `m4-verdict.json` (sha256
+3edbfabd99e8ab5227633f684b14b72dfc6b97eb0930cea8ebb8ae02e3d4450b, `checked_at`
+2026-12-16T08:13:11.898828Z): `passed` false, `exit_code` 1, failures exactly
+"m4-70b.json: the session did not pass: c10 FAIL", incomplete and inconclusive empty. The
+70B's C10 FAIL stands, and no limit was changed. M4 to date after it: $21.1999 by the
+driver of the $52.50 cap (open cap $30.0501), unchanged since attempt 2.
 
 On release 24324b4 the paid
 8B session of 2026-12-09 (00:13:37Z to 01:23:42Z) failed C10 and C18: the driver exited 1
@@ -119,12 +129,14 @@ measured cause plainly: RunPod took 697 s to show the pod running; Loom's own st
 s." **70B attempt 2 on ac675c6 FAILED C10** on three TTFT p95 rules: (c) gateway 378.468 >
 360.027 ms, (a) direct D' 353.161 > 349.997 ms, (b) gateway 378.468 > direct 363.377 + 10 =
 373.377 ms, each miss larger than the run's own noise. The FAIL stands for ac675c6. Its
-other items by the driver: 19 PASS, C15 N/A, C18 PENDING; in the record C19's proxy half
+other items by the driver: 19 PASS, C15 N/A and C18 PENDING at its exit, C18 PASS after
+its look (L70, 2026-12-15T17:14:35Z); in the record C19's proxy half
 and the session log scan are partly, and the console watch was not run.
 Sections "The 70B, attempt 1 (2026-12-15, paid)" and "The 70B, attempt 2 (2026-12-15,
 paid)".
 
-M4 to date after attempt 2: $21.1999 by the driver of the $52.50 cap (open cap $30.0501);
+M4 to date after attempt 2, and still after the verdict (2026-12-16): $21.1999 by the
+driver of the $52.50 cap (open cap $30.0501);
 the serving balance's drop since the $50 baseline, $20.7221501164, equals RunPod's per-pod
 bill, $20.7221500567, within $0.0000001; $0.3623 of M4 to date is the FP8 smoke, paid by
 the bench account (section "Money").
@@ -1627,7 +1639,7 @@ the new CA made for it (`Loom pod CA 2026-12-15`, f2c73fb7) was never used and w
 |---|---|---|---|---|
 | C0 | PASS | pass | balance $39.8545334503; M4 to date $10.5702; the FP8 smoke run ae83710e listed as passed | 34.0 |
 | C7 | FAIL | FAIL by the driver ("weight download too slow"); the user's class for the session: a slow-download bootstrap failure (below) | RunPod showed the pod running 697.216 s after the row's creation; the proxy's first line at 710.653 s; the driver's stop at 00:45:04.268Z; the report's C7 numbers are empty | 961.4 |
-| C18 | PENDING | partly: `PENDING` by the driver for good: its look can never be recorded by the driver; its billed hour is to be read in the final teardown's look (LT, not made yet) | settled 01:45:53.586Z, 3,648.2 s after the last pod; drop 2.3480998556 against RunPod's bill 2.3480998169; over-count 0.0036021444 (limit 0.05); volumes 0 | 3,648.0 |
+| C18 | PENDING | partly: `PENDING` by the driver for good: its look can never be recorded by the driver; its billed hour was read in the final teardown's look (LT, 2026-12-15T17:26:17Z: Total $2.348 against the bill 2.348099816939793546) | settled 01:45:53.586Z, 3,648.2 s after the last pod; drop 2.3480998556 against RunPod's bill 2.3480998169; over-count 0.0036021444 (limit 0.05); volumes 0 | 3,648.0 |
 | C1, C2, C3, C4, C5a, C5b, C6, C8, C9, C10, C11, C12, C13, C14, C14 (renewal), C16, C17, C19 | (in `missing`) | not run: the session stopped at C7 | | |
 
 The driver's stop text: "bootstrap: EngineStartFailed: serve_engine exited 1: weight
@@ -1664,9 +1676,10 @@ session log scan (A6): "RESULT INVALID: no hit, but control report request ids F
 report has no C12 item and 0 gateway ids ...)"; 444 of 444 searches with 0 events; not
 valid, never a pass. Before attempt 2 the operator told the user that starting it would
 move this report aside, so its look could never be recorded by the driver; attempt 1's C18
-stays `PENDING` for good, never a pass, and its billed hour, 2026-12-15T00:00Z, is to be
-read in the final teardown's look (LT, not made yet) (`70b-2/l70-told.txt`, the operator's words; no reply from the
-user). Money: the driver's count $2.3517; RunPod's bill $2.3480998169 (billed 961.066 s);
+stays `PENDING` for good, never a pass, and its billed hour, 2026-12-15T00:00Z, was to be
+read in the final teardown's look (`70b-2/l70-told.txt`, the operator's words; no reply from the
+user). LT read it: Total $2.348, within $0.001 of the bill (section "Closing M4 (2026-12-15
+on)"). Money: the driver's count $2.3517; RunPod's bill $2.3480998169 (billed 961.066 s);
 M4 to date $12.9219 by the driver.
 
 ## The 70B, attempt 2 (2026-12-15, paid)
@@ -1710,10 +1723,11 @@ FAIL" and "the session is incomplete: c18 PENDING".
 | C12 | PASS | pass | 257 patterns: 0 matches in the pod's files; 0 hits in 24,391 lines of 9 containers | 2.8 |
 | C6 | PASS | pass | pod terminated mid-stream: `upstream_lost`; billed 60 / 93 = the client's last usage; detected in 19.3 s (window 105 s) | 20.9 |
 | C15 | N/A | not run: N/A, the spec plans C15 for the 8B only | the report's note "§4 C15: the 8B only" | 0.0 |
-| C18 | PENDING | partly: `PENDING` by the driver; its billing-page look (L70) was read and then stopped at the user, with no answer recorded (below) | settled 06:21:14.035Z, 3,463.7 s after the last pod; drop 8.2285837111 against RunPod's bill 8.2285837468; over-count 0.0494632889 (limit 0.16556094); volumes 0 from the console page | 3,461.0 |
+| C18 | PENDING at the exit; PASS after its look | pass, after its look (L70, judged 2026-12-15T17:14:35Z; below) | settled 06:21:14.035Z, 3,463.7 s after the last pod; drop 8.2285837111 against RunPod's bill 8.2285837468; over-count 0.0494632889 (limit 0.16556094); volumes 0 from the console page; the look: 04:00Z $4.733 and 05:00Z $3.496, each within $0.001, no data-transfer line | 3,461.0 |
 
-By the driver: 19 items PASS, C10 FAIL, C15 N/A and C18 PENDING. The 19 PASS items do not
-carry to any later 70B session (CLAUDE.md, "Re-runs after a FAIL": "never items combined
+By the driver at its exit: 19 items PASS, C10 FAIL, C15 N/A and C18 PENDING; after the look
+(L70, below), C18 PASS, so every driver item PASS but C10 (FAIL), with C15 N/A. The PASS
+items do not carry to any later 70B session (CLAUDE.md, "Re-runs after a FAIL": "never items combined
 from several sessions of a model").
 
 ### C10 in detail (70B attempt 2)
@@ -1815,10 +1829,32 @@ data transfer, egress, bandwidth or network traffic, and the balance $29.28 (the
 judged. The operator's hand rule stopped at its step 6, because the page names tabs and a
 column its list does not hold (among them the Cloud GPU column "H100 SXM", where the list
 says "the 70B's H100 type is NOT VERIFIED"): "fill nothing; H-read-stop to the owner; no
-answer sent, no box call made" (`70b-2/times.txt` line 97). So C18 is `PENDING`, never a
-pass, when this was written.
+answer sent, no box call made" (`70b-2/times.txt` line 97). So C18 stayed `PENDING`, never
+a pass, until the user answered.
 
-PENDING-CLOSING: L70, the user's answer to the look's stop, and C18's status in `m4-70b.json` after `loom-m4-acceptance c18-look --phase 70b` (PASS, FAIL or still PENDING).
+The user's answer (typed 2026-12-15T17:12:02.092Z, line 607): "1. Yes: place those names
+as not charge lines for this look and the two later ones, and send the look answer from
+the read already made." The answer was filled from the 10:45:26Z read
+(`70b-2/look-1/look-answer-1.json`: `looked_at` 2026-12-15T10:45:26Z, 04:00Z "$4.733",
+05:00Z "$3.496", `data_transfer_line` false); look-check exit 0 (judge_look pass,
+17:13:54Z); `loom-m4-acceptance c18-look --phase 70b` started on the box at 17:14:06Z; the
+answer was sent at 17:14:35Z, and the driver printed "look: pass; m4-70b.json's C18 is now
+PASS" and exited 1 at 17:14:35Z (the report's code: the C10 FAIL stands). The report after
+the look (`70b-2/look-1/m4-70b-after-look-1.json`, sha256
+7bd5cf4ba0e561deb1c56d896088024a9cb97b7a564d92e425bed7d98c6412cd): `passed` false,
+`complete` true, `pending` []; check-report 70b exit 1 with one PROBLEM line,
+"m4-70b.json: the session did not pass: c10 FAIL" (`look-1/check-after-look-1.txt`): C10
+FAIL, C15 N/A, C18 PASS, every other driver item PASS. So attempt 2 has every driver item
+PASS but C10 (FAIL), with C15 N/A; that is not a 70B pass. Partly, as above: C19's proxy
+half and the session log scan (the user's "(a)"); the console watch was not run.
+Recorded in `70b-2/times.txt`, each told as a deviation or a decision of the main session:
+the answer went out before the run sheet's list A CLOSING line (which writes the placed
+names down for LT and LL) had its fresh check (17:26:37Z; the main session's reading: the
+answer rested on the user's words of line 607 and on unchanged, checked scripts); the page's
+"Start date (UTC)" is read as list A's "Start date" under its Daily label, the same column
+(17:26:37Z, the main session's decision); and the helper started at 10:41Z had no watcher
+left by 17:12Z, so it took no exit job and was stopped by pid at 17:21:23Z (recorded
+17:21:51Z, a deviation from the run sheet's exit-job line).
 
 The C18 MANUAL half: the console's network-volume page (helper job 049, from 05:23:59Z): 0
 volumes, page balance $29.86 against the API's 29.2778498836 at 05:24:34Z, $0.58 apart, not
@@ -1871,12 +1907,11 @@ STOP / no merge", both for attempt 2 only, with the kit's teardown script change
 steps was changed (`close-m4/KIT-CHANGE.md`); the release's driver never needed a passed 70B
 for its teardown and verdict. The kit change had three rounds of fresh checks, the last
 with no blocking finding. The operator added one stricter reading of its own, not the
-user's words: the final teardown waits for C18 PASS from L70.
+user's words: the final teardown waits for C18 PASS from L70 (it did: TD started at
+17:23:37Z, after L70's PASS at 17:14:35Z).
 
-The closing's steps, in order, with what each must show. None of them had finished when this
-was written: L70 was read (helper job 054, 10:45:26Z) and stopped at the operator's hand
-rule, waiting for the user (above); TD, LT, LL and V had not started. Each line below is
-filled in when its step is made.
+The closing's steps, in order, with what each had to show; each step's result follows the
+list.
 
 1. L70, attempt 2's look: above.
 2. TD, the final teardown (`loom-m4-acceptance teardown`, mode m3, release ac675c6): it
@@ -1895,17 +1930,108 @@ filled in when its step is made.
    (the verdict's docstring, `services/devstack/src/loom_devstack/m4_acceptance.py`). Only
    its printed output goes into this record.
 
-PENDING-CLOSING: TD, the final teardown: its start and end, check-report teardown exit, its C18 `checked_at`, and its MANUAL half (volumes, reaper dry run, P1a and P1b).
+TD, the final teardown (`m4ops/m4-ac675c6-70b/evidence/td-1/`). Before it: a new helper
+(started 17:22:27Z; its sign-in test, job 055 taken 17:22:29Z: signed in, Balance $29.28,
+0 network volumes); status-td (17:23Z): mode m3, LIVE_COUNT 0, serving_pods 70 rows, the
+newest created 2026-12-15 04:27:02.492770 (no new pod row); the user told one line first:
+"Starting the free teardown check now." The box call started at 17:23:37Z. The start
+printed "m4-teardown-money.json: release phase C18 = ac675c6318944b28c0e09efc88ddef2021696bd7
+teardown-money PASS", "m4-70b.json: release phase has-c18 items =
+ac675c6318944b28c0e09efc88ddef2021696bd7 70b True NOT:c10=FAIL" and the attempt-2 identity
+line (started_at, C10 records file sha256, items, entries, missing) "2026-12-15T04:26:30Z
+0abb8fcad27522c20ce748989115be362fb8e0c7f6c51cd77849c95811c4bb5f 22 22 []", and the driver
+moved the 2026-12-09 report aside: "moved the earlier report m4-teardown.json to
+m4-teardown.20261209T093651Z.json". The MANUAL half (prompt at 17:23:59Z; answer
+`td-1/manual/teardown-c18.json`, recorded as sent at 17:24:45Z): volumes 0 from the
+console's network-volume page (helper job 056, taken 17:24:09Z: signed in, Balance $29.28,
+the empty state); the serving reaper's dry run at 17:24:18Z (StatusCode 200; `reaped` [],
+`failed` [], 0 targets, no error); P1a and P1b OK (read 17:24:19Z); the RunPod API listed
+pods 0 and networkVolumes 0 (17:24:19Z). The driver: C18 `PENDING` (62.1 s) with
+`checked_at` 2026-12-15T17:23:41.173037Z (after the 70B's 05:23:33.127967Z), 70 rows, 0
+live, serving spend $20.8376 since M4's first paid C0, its money from the second
+`teardown-money` (settled 06:27:00.538599Z); "incomplete (exit 4)"; it exited 4 at
+17:24:43Z. `m4-teardown.json` sha256
+6670cd8b60c2182698eef3db76412eab4fc84cca6f84cab0624f5de8dfee47bb. check-report teardown
+exit 4 (`td-1/check-td.txt`): "RESULT: teardown C18 PENDING (the console look over M4's
+billed hours and/or M4's late re-read are still owed: c18-look --phase teardown [--kind
+late]). NOT a pass yet.", its late re-read not before 2026-12-16T06:23:30.337342Z against
+the balance 29.2778498836. Exit 4 is what the step needed at that point (the look and the
+late re-read come after it).
 
-PENDING-CLOSING: LT, the teardown's look: its time and outcome over all 23 billed hours, 2026-12-05T08:00Z to 2026-12-15T05:00Z, each Total against RunPod's bill, and whether a data-transfer line was seen.
+LT, the teardown's look (`evidence/lt-1/`): the same helper; its sign-in test (job 057,
+taken 17:25:43Z: signed in, Balance $29.28), then the look, job 058, taken
+2026-12-15T17:26:17Z (`lt-1/look-1/console-look-1.txt`). It read all 23 billed hours,
+2026-12-05T08:00Z to 2026-12-15T05:00Z, in one view under the range "Dec 1 -> 15", the same
+on the four tabs read (Summary, Cloud GPU, Storage, Global Volumes; 23 rows each, no
+pager). Each Total against RunPod's bill (`lt-1/look-needed.txt`): every hour listed, each
+within $0.001; the largest difference (computed here) is at 2026-12-09T01:00Z, Total $0.412
+against the bill 0.411232592072337889, $0.000767 over; the 23 Totals add to $20.725 against
+the bills' $20.7221500567. No tab, column or row for data transfer, egress, bandwidth or
+network traffic (`data_transfer_line` false); Network storage and High performance network
+storage $0 in all 23 rows; Global Volumes (Daily) no rows; every Total equals GPU cloud +
+Storage. The page's names outside list A were placed as not charge lines by the user's line
+607, under the run sheet's list A CLOSING line, and "Start date (UTC)" read as list A's
+"Start date" (the main session's decision, above). look-check exit 0 (judge_look pass,
+17:29:52Z). The answer was held until that list A line's fresh check ended with no finding
+open (17:30:31Z); `c18-look --phase teardown --kind look` started at 17:30:33Z, the answer
+is recorded as sent at 17:31:01Z, and the driver printed "look: pass; m4-teardown.json's
+C18 is now PENDING" and exited 4 at 17:31:00Z: the look passed and the late re-read was
+still owed. check-report teardown exit 4, looks [["2026-12-15T17:30:59.859182+00:00",
+"pass"]] (`lt-1/look-1/check-after-look-1.txt`). Among the 23 hours: the f6ed82b 8B's three
+and attempt 1's one (2026-12-15T00:00Z, Total $2.348 against the bill
+2.348099816939793546); those sessions' own C18 stay `PENDING`, never a pass. The helper was
+closed after this read (exit job 059 taken; its processes stopped by pid at 17:32Z).
 
-PENDING-CLOSING: LL, M4's late re-read (not before 2026-12-16T08:00Z): its time, the balance the page showed, the Global Volumes and data-transfer lines, and the teardown's C18 status after it.
+LL, M4's late re-read (`evidence/ll-1/`): `late_needed` not before
+2026-12-16T06:23:30.337342Z (25 h after the last pod, gone at 2026-12-15T05:23:30.337342Z),
+balance 29.2778498836, window from 2026-12-05T07:50:53.978778Z. Before it (`status-ll.txt`,
+08:11:04Z): mode m3, release ac675c6, LIVE_COUNT 0, serving_pods newest still created
+2026-12-15 04:27:02.492770. A new helper, started by 08:05:10Z (its sign-in test, job 060
+taken 08:05:11Z: signed in, balance $29.28, no network volume), took the late job 061 at
+2026-12-16T08:06:26Z (`ll-1/late-1/console-late-1.txt`): the range "Dec 1 -> 16" on the
+four tabs read; the balance shown $29.28, the money step's settled 29.2778498836 rounded to
+the cents the page shows; the Global Volumes tab (Daily) no rows, under it the page's note
+"Global volume usage is billed about a day after it happens, so the latest day may not
+appear yet."; no tab, column or row for data transfer, egress, bandwidth or network
+traffic; the same 23 hourly rows with the same Totals as LT, Network storage $0 in all. The
+answer (`late-1/late-answer-1.json`, built from that file by `late-1/build-late-answer.py`):
+`looked_at` 2026-12-16T08:06:26Z, `data_transfer_line` false, `global_volumes_usd` "0",
+`balance_shown` "$29.28"; look-check exit 0 (judge_late pass, 08:10:45Z). `c18-look --phase
+teardown --kind late` started at 08:11:21Z; the answer was sent (answer.py exit 0 at
+08:11:45Z); the driver printed "look: pass; m4-teardown.json's C18 is now PASS" and exited
+0 at 08:11:44Z. The teardown's report after it (`late-1/m4-teardown-after-late-1.json`,
+sha256 29b377b2de6e8fc1ec2da81de31197f892f3834440669f33a0dd54f284b36fec): `passed` true,
+`complete` true, `pending` [], C18 PASS. check-report teardown exit 0
+(`late-1/check-after-late-1.txt`): "RESULT: teardown C18 PASS (look and late re-read
+passed; the late re-read 25 h after the last pod)", looks
+[["2026-12-15T17:30:59.859182+00:00", "pass"]], late_reads
+[["2026-12-16T08:11:44.607497+00:00", "pass"]]. The helper was closed after the read (exit
+job 062 taken; its processes stopped by pid at 08:12:59Z).
 
-PENDING-CLOSING: V, the verdict: `m4-verdict.json` (release, failures, incomplete, inconclusive) with its sha256, the printed last line and the exit code.
+V, the verdict (`loom-m4-acceptance verdict`; `evidence/verdict-1/`): started on the box at
+2026-12-16T08:13:09Z, after LL; it moved the 2026-12-09 report aside ("moved the earlier
+report m4-verdict.json to m4-verdict.20261209T093801Z.json"). `m4-verdict.json` (578 bytes,
+sha256 3edbfabd99e8ab5227633f684b14b72dfc6b97eb0930cea8ebb8ae02e3d4450b, `checked_at`
+2026-12-16T08:13:11.898828Z): `release` and `current_release`
+ac675c6318944b28c0e09efc88ddef2021696bd7, `releases` rehearse, 8b and 70b each ac675c6,
+`passed` false, `exit_code` 1, `failures` ["m4-70b.json: the session did not pass: c10
+FAIL"], `incomplete` [], `inconclusive` []. The driver's printed last line: "M4 FAILED (exit
+1)"; it exited 1 at 08:13:12Z. check-report verdict exit 1 (`verdict-1/check-verdict.txt`):
+"VERDICT FAILURES: m4-70b.json: the session did not pass: c10 FAIL" and "RESULT: M4 not
+passed (identity ok, exit_code 1)". M4 did not pass; the 70B's C10 FAIL stands. The "only
+M4-path PRs" freeze ended at the verdict (line 577), on 2026-12-16 at 08:13:12Z.
 
 PENDING-CLOSING: the operator EC2 `i-0afd71bb126207128`: stopped (not terminated) with the time, or left running with the reason told to the user (line 575).
 
-PENDING-CLOSING: M4's final money: M4 to date after V, the serving balance at LL, and the manager's month-to-date.
+M4's final money: after V, the driver's plan (`verdict-1/plan-after-v.txt`, 08:14:54Z, mode
+m3, plan exit 3: the m3 plan, not a start) printed "m4_to_date_usd": "21.1999",
+"open_cap_usd": "30.0501" with "cap_usd": "52.50", and "fp8_smoke_runs_left": 1, the same
+as after attempt 2. The serving balance: 29.2778498836 settled (the second
+`teardown-money`, 2026-12-15T06:27:00.538599Z), and $29.28 on the billing page at LL
+(2026-12-16T08:06:26Z). The manager's month-to-date (`verdict-1/status-after-v.txt`,
+08:14:05Z, mode m3): "spend this month: $20.84 of the $100.00 cap (21%)". Nothing paid ran
+after attempt 2: LIVE_COUNT 0 and no new serving_pods row (70 rows, the newest created
+2026-12-15 04:27:02.492770, the same at TD, at LL and after V).
 
 After V: the user's words (line 576), "3. Merge the record PR when it is green and freshly
 reviewed with no finding open." (that its merge waits until after V is the operator's
@@ -1916,7 +2042,7 @@ closing step needs it and if that is safe; it read `running` at 2026-12-15T10:14
 `bench/budget.yaml` change now (line 575), and no top-up (line 568). Before V, by the
 operator's order (its message of 09:35:05.906Z, `user.txt` line 590; not the user's words),
 exact: "No deploy, `images` build, rehearsal or mock-pod wake on the box until the verdict is
-done". The operator's wider reading also keeps out any acceptance run or playground request
+done". The operator's wider reading also kept out any acceptance run or playground request
 that would wake a pod before TD (`close-m4/CONFLICTS.txt` T3).
 
 ## Money
@@ -1940,8 +2066,8 @@ that would wake a pod before TD (`close-m4/CONFLICTS.txt` T3).
 | FP8 smoke run 1, ae83710e (2026-12-14, bench account) | $0.3623 (the bench's recorded $0.362317) | $0.3621 on the bench account, not the serving account |
 | 70B attempt 1 (2026-12-15) | $2.3517 | $2.3481 |
 | 70B attempt 2 (2026-12-15) | $8.2780 | $8.2286 |
-| Deploys, scans, rehearsals, teardown-money runs, every read | $0 | none |
-| **M4 to date** | **$21.1999** (the driver's figure after attempt 2, `70b-2/plan-after.txt` line 18; the stage rows above, from $0.0071 down and leaving out the subtotal row "M4 to date after the a0f7154 8B", add to $21.1999) | **$20.7222** on the serving account (the second `teardown-money`'s bill since the $50 baseline), plus the smoke's $0.3621 on the bench account |
+| Deploys, scans, rehearsals, teardown-money runs, the teardowns, the verdicts, every read | $0 | none |
+| **M4 to date** | **$21.1999** (the driver's figure after attempt 2, `70b-2/plan-after.txt` line 18, and again after the verdict of 2026-12-16, `verdict-1/plan-after-v.txt` line 18; the stage rows above, from $0.0071 down and leaving out the subtotal row "M4 to date after the a0f7154 8B", add to $21.1999) | **$20.7222** on the serving account (the second `teardown-money`'s bill since the $50 baseline), plus the smoke's $0.3621 on the bench account |
 
 The user chose "$52.50 (Recommended)" in the question form (read at about
 2026-12-11T07:46Z, `user.txt` line 20; the question: "M4's driver cap and your M4 total

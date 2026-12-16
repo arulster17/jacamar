@@ -1,9 +1,9 @@
 # Phase 1 M4: serving smoke on RunPod (spec)
 
 Results up to 2026-12-15 (record of every release in
-[phase1-m4-acceptance.md](phase1-m4-acceptance.md)): M4 has not passed, and it is being
-closed as not passed, with the 70B recorded as failed (the user's decision of 2026-12-15,
-§9 item 31; the closing's last steps had not all run when this was written). After
+[phase1-m4-acceptance.md](phase1-m4-acceptance.md)): M4 has not passed, and it was closed
+as not passed, with the 70B recorded as failed (the user's decision of 2026-12-15, §9 item
+31); its verdict printed "M4 FAILED (exit 1)" on 2026-12-16. After
 a0f7154: a paid probe pod on release 2bf3a65 (2026-12-11; not a gate session); the paid
 8B on e231259 (2026-12-12) FAILED C10; a paid trial pod on 8b8a19c (2026-12-13) could not
 read the engine cgroup's `nr_throttled` (§9 item 29); the paid 8B on f6ed82b
@@ -14,12 +14,23 @@ after its look; partly: C19's proxy half and the session log scan; FP8 smoke run
 1 (2026-12-15) stopped at the wake, a slow-download bootstrap failure by the user's class;
 70B attempt 2 (2026-12-15) FAILED C10 on three TTFT p95 rules ((c) gateway 378.468 >
 360.027 ms, (a) direct D' 353.161 > 349.997 ms, (b) gateway 378.468 > direct 363.377 + 10
-ms), by the driver 19 items PASS, C10 FAIL, C15 N/A and C18 `PENDING`. The FAIL stands for
+ms), by the driver 19 items PASS, C10 FAIL, C15 N/A and C18 `PENDING` at its exit, C18
+PASS after its billing-page look. The FAIL stands for
 ac675c6, and the 70B's C10 is a FAIL until a session measures a pass. M4 to date after
 attempt 2: $21.1999 by the driver of the $52.50 cap. No new 70B, no limit change and no
 fix release inside M4 (§9 item 31).
 
-PENDING-CLOSING: M4's closing steps (attempt 2's billing-page look L70, the final teardown TD, its look LT, the late money re-read LL, the verdict V): each one's result and the verdict's printed last line and exit code, as [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4 (2026-12-15 on)", records them.
+M4's closing steps (record: [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4
+(2026-12-15 on)"): attempt 2's billing-page look L70 (answer sent 2026-12-15T17:14:35Z)
+made its C18 PASS, so attempt 2 has every driver item PASS but C10 (FAIL), with C15 N/A;
+the final teardown TD (2026-12-15T17:23:37Z to 17:24:43Z, mode m3) exited 4 with C18
+`PENDING`; its look LT (read taken 17:26:17Z) passed over all 23 billed hours, each Total
+within $0.001 of RunPod's bill, with no data-transfer line; the late money re-read LL
+(read taken 2026-12-16T08:06:26Z: balance $29.28, no Global Volumes rows, no data-transfer
+line) made the teardown's C18 PASS (check-report teardown exit 0); the verdict V
+(2026-12-16T08:13:09Z to 08:13:12Z) printed "M4 FAILED (exit 1)" and exited 1, failures
+exactly "m4-70b.json: the session did not pass: c10 FAIL", incomplete and inconclusive
+empty. M4 to date $21.1999 by the driver of the $52.50 cap, unchanged since attempt 2.
 
 Results (2026-12-09, and release a0f7154 on 2026-12-10): M4 had not
 passed; record of
@@ -2816,16 +2827,16 @@ answer recorded in 19 (2026-12-10: the probe pod).
     4. The "only M4-path PRs" freeze ends at the verdict."
     What changes in this spec: nothing in §1-§8. No pass rule, limit or verdict logic changes ("no limit change"); the 70B's C10 is a FAIL until a session measures a pass, and M4 does not pass. The closing's steps are those §3 step 5 and §7 already name (the final teardown and its look, the late money re-read, the verdict).
     The operator's readings (the operator's, not the user's words):
-    - R11 ("TD starts only after the 70B's look made every driver item PASS") and "then STOP / no merge" are lines of the operator's run sheet, an order and not a pass rule; line 574 replaces them for attempt 2 only. The kit change (`m4ops/m4-70b-notes/close-m4/KIT-CHANGE.md`, with three rounds of fresh checks) changed or removed no pass rule, limit or need of the final steps. The release's driver never needed a passed 70B for its teardown and verdict; that the verdict script will print "M4 FAILED (exit 1)" is read from its code, not measured.
+    - R11 ("TD starts only after the 70B's look made every driver item PASS") and "then STOP / no merge" are lines of the operator's run sheet, an order and not a pass rule; line 574 replaces them for attempt 2 only. The kit change (`m4ops/m4-70b-notes/close-m4/KIT-CHANGE.md`, with three rounds of fresh checks) changed or removed no pass rule, limit or need of the final steps. The release's driver never needed a passed 70B for its teardown and verdict; that the verdict script would print "M4 FAILED (exit 1)" was read from its code before it ran, and on 2026-12-16 it printed that line and exited 1 (the record, "Closing M4 (2026-12-15 on)").
     - Line 575 replaces line 567's "deleting the operator EC2": the operator EC2 is not deleted inside M4.
     - The record PR merges only after the verdict: a reading of line 567's order ("the verdict script, the record PR").
-    - Stricter: the final teardown waits for C18 PASS from attempt 2's billing-page look; a C18 FAIL, or a look that cannot be made, stops the closing and goes to the user.
-    - "Every item PASS but C10" is the user's wording. By the driver attempt 2 has 19 items PASS, C10 FAIL, C15 N/A (planned: the 8B only) and C18 `PENDING`; the record gives the driver's tally.
+    - Stricter: the final teardown waits for C18 PASS from attempt 2's billing-page look; a C18 FAIL, or a look that cannot be made, stops the closing and goes to the user. (It waited: C18 PASS at 2026-12-15T17:14:35Z, TD from 17:23:37Z.)
+    - "Every item PASS but C10" is the user's wording. By the driver attempt 2 had 19 items PASS, C10 FAIL, C15 N/A (planned: the 8B only) and C18 `PENDING` at its exit, and C18 PASS after its look (L70); the record gives the driver's tally.
     - Item 26's calendar: "a retry included" no longer applies, since no new 70B runs inside M4; the final teardown is still due by 2027-01-03.
     - M4 ends no earlier than its late money re-read, which needs the serving account untouched until then (line 568: no top-up).
     Owed after M4, by the user's earlier words (user.txt): line 62, "4. The 70B's customer price: I decide after M4. Record that the row is under my 20% rule until then; change nothing now."; line 133, "6. More draws: not now. Engine or config work: not now. The two free reads: after M4."; line 537, "The fix for a slow RunPod start waits until after M4: open an issue then, no work on it now."
 
-PENDING-CLOSING: item 31's closing steps: the result of attempt 2's billing-page look (L70), of the final teardown (TD) and its look (LT), of M4's late money re-read (LL, not before 2026-12-16T08:00Z), and the verdict's printed last line and exit code (V), as [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4 (2026-12-15 on)", records them; and the operator EC2's state after the closing (line 575).
+    Item 31's closing steps, as [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4 (2026-12-15 on)", records them: L70, attempt 2's billing-page look, on the user's words of 2026-12-15T17:12:02.092Z (user.txt line 607): "1. Yes: place those names as not charge lines for this look and the two later ones, and send the look answer from the read already made."; the driver: "look: pass; m4-70b.json's C18 is now PASS" (17:14:35Z). TD, the final teardown (2026-12-15T17:23:37Z to 17:24:43Z): exit 4, C18 `PENDING`, its MANUAL half 0 volumes, reaper dry run 0 targets, P1a and P1b OK. LT, its look (read taken 17:26:17Z): all 23 billed hours, each Total within $0.001 of the bill, no data-transfer line; "look: pass; m4-teardown.json's C18 is now PENDING". LL, the late money re-read (read taken 2026-12-16T08:06:26Z): balance $29.28, no Global Volumes rows, no data-transfer line; "look: pass; m4-teardown.json's C18 is now PASS". V, the verdict (2026-12-16T08:13:09Z to 08:13:12Z): its printed last line "M4 FAILED (exit 1)", exit 1. The operator EC2's state after the closing (line 575): the record's line for it.
 
 The questions as first asked:
 
