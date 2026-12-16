@@ -184,8 +184,10 @@ diagnoses are in `m4ops/m4-70b-notes/` (`diag-70b-1/DIAGNOSIS.txt`,
 report and `pod_hop.py` are copied, byte for byte, into
 [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/). The user's note, line 526, item
 4, names the two 8B reports and `pod_hop.py`; the 70B attempt 2's report is the operator's
-addition, for item 5's "add the 70B's three when they exist" (line 527). No other evidence
-file is copied into the repo.
+addition, for item 5's "add the 70B's three when they exist" (line 527). The three reports
+are copied as they are, pod ids, pod IPs and balances included, by the user's yes of
+2026-12-15T17:12:02.092Z (line 608): "2. Yes: push the three reports as they are." No
+other evidence file is copied into the repo.
 "Not measured" means nobody saw it.
 
 ## Stages on release 24324b4
@@ -433,7 +435,11 @@ none is explained away:
    after the driver's PASS.
 3. The Global Volumes tab says its usage is billed about a day late, so for 2026-12-09
    UTC it is not yet evidence (0 network volumes by the API). A re-read after
-   2026-12-10T08:00Z is planned and not made.
+   2026-12-10T08:00Z was planned and not made then; it was made on 2026-12-10 at about
+   17:37:30Z: the Global Volumes tab had no rows for Dec 1 to 10 or for Dec 9 alone
+   (section "What the next 8B session needed (2026-12-09 and 2026-12-10, kept)"), and M4's
+   late re-read of 2026-12-16 (section "Closing M4 (2026-12-15 on)") also showed no Global
+   Volumes rows.
 4. `m4-start.json` (box mtime 2026-12-09T00:14:19Z): `started_at` and the balance
    baseline 2026-12-05T07:50:53.978778Z, baseline $50, `fp8_smoke` [], `fp8_smoke_passed`
    false.
@@ -1849,12 +1855,16 @@ PASS but C10 (FAIL), with C15 N/A; that is not a 70B pass. Partly, as above: C19
 half and the session log scan (the user's "(a)"); the console watch was not run.
 Recorded in `70b-2/times.txt`, each told as a deviation or a decision of the main session:
 the answer went out before the run sheet's list A CLOSING line (which writes the placed
-names down for LT and LL) had its fresh check (17:26:37Z; the main session's reading: the
-answer rested on the user's words of line 607 and on unchanged, checked scripts); the page's
-"Start date (UTC)" is read as list A's "Start date" under its Daily label, the same column
-(17:26:37Z, the main session's decision); and the helper started at 10:41Z had no watcher
-left by 17:12Z, so it took no exit job and was stopped by pid at 17:21:23Z (recorded
-17:21:51Z, a deviation from the run sheet's exit-job line).
+names down for LT and LL) had its fresh check (that check ended at 17:30:31Z, below;
+recorded 17:26:37Z; the main session's reading: the answer rested on the user's words of
+line 607 and on unchanged, checked scripts); the page's "Start date (UTC)" is read as list
+A's "Start date" under its Daily label, the same column (17:26:37Z, the main session's
+decision); and the helper started at 10:41Z had no watcher left by 17:12Z, so it took no
+exit job and was stopped by pid at 17:21:23Z (recorded 17:21:51Z, a deviation from the run
+sheet's exit-job line). The two 17:26:37Z items are recorded there as to be told to the
+user in the next report; the operator's handoff (`.claude/m4-8b-handoff-26.md`, section 9)
+says both were told in its report of about 17:35Z. No answer from the user to either is
+recorded in `user.txt` (630 lines).
 
 The C18 MANUAL half: the console's network-volume page (helper job 049, from 05:23:59Z): 0
 volumes, page balance $29.86 against the API's 29.2778498836 at 05:24:34Z, $0.58 apart, not
@@ -1906,8 +1916,14 @@ STOP / no merge", both for attempt 2 only, with the kit's teardown script change
 (line 574). No pass rule, limit or need of the final
 steps was changed (`close-m4/KIT-CHANGE.md`); the release's driver never needed a passed 70B
 for its teardown and verdict. The kit change had three rounds of fresh checks, the last
-with no blocking finding. The operator added one stricter reading of its own, not the
-user's words: the final teardown waits for C18 PASS from L70 (it did: TD started at
+with no blocking finding; of their 16 non-blocking findings, 12 were fixed and 4 were not
+taken by the main session (three stricter-optional script points and a comment in
+`env.sh`), and a fresh check of the fixes found no finding open (recorded 11:09:45Z,
+`70b-2/times.txt`; `close-m4/KIT-CHANGE.md`). L70 began at 10:40:39Z, while the kit change
+was still in its fresh check, and its read was taken at 10:45:26Z: the main session's
+decision, recorded at 10:40:39Z, that the look's steps and the scripts they call were not
+changed by the kit change, so the look did not wait for it. The operator added one
+stricter reading of its own, not the user's words: the final teardown waits for C18 PASS from L70 (it did: TD started at
 17:23:37Z, after L70's PASS at 17:14:35Z).
 
 The closing's steps, in order, with what each had to show; each step's result follows the
@@ -1933,8 +1949,9 @@ list.
 TD, the final teardown (`m4ops/m4-ac675c6-70b/evidence/td-1/`). Before it: a new helper
 (started 17:22:27Z; its sign-in test, job 055 taken 17:22:29Z: signed in, Balance $29.28,
 0 network volumes); status-td (17:23Z): mode m3, LIVE_COUNT 0, serving_pods 70 rows, the
-newest created 2026-12-15 04:27:02.492770 (no new pod row); the user told one line first:
-"Starting the free teardown check now." The box call started at 17:23:37Z. The start
+newest created 2026-12-15 04:27:02.492770 (no new pod row); the operator told the user one
+line first, the operator's words (the run sheet's TD line): "Starting the free teardown
+check now." The box call started at 17:23:37Z. The start
 printed "m4-teardown-money.json: release phase C18 = ac675c6318944b28c0e09efc88ddef2021696bd7
 teardown-money PASS", "m4-70b.json: release phase has-c18 items =
 ac675c6318944b28c0e09efc88ddef2021696bd7 70b True NOT:c10=FAIL" and the attempt-2 identity
@@ -1962,13 +1979,13 @@ LT, the teardown's look (`evidence/lt-1/`): the same helper; its sign-in test (j
 taken 17:25:43Z: signed in, Balance $29.28), then the look, job 058, taken
 2026-12-15T17:26:17Z (`lt-1/look-1/console-look-1.txt`). It read all 23 billed hours,
 2026-12-05T08:00Z to 2026-12-15T05:00Z, in one view under the range "Dec 1 -> 15", the same
-on the four tabs read (Summary, Cloud GPU, Storage, Global Volumes; 23 rows each, no
-pager). Each Total against RunPod's bill (`lt-1/look-needed.txt`): every hour listed, each
-within $0.001; the largest difference (computed here) is at 2026-12-09T01:00Z, Total $0.412
+range on the four tabs read (Summary, Cloud GPU, Storage, Global Volumes; Summary, Cloud GPU
+and Storage 23 rows each in one view, no pager; Global Volumes (Daily) no rows). Each Total
+against RunPod's bill (`lt-1/look-needed.txt`): every hour listed, each within $0.001; the largest difference (computed here) is at 2026-12-09T01:00Z, Total $0.412
 against the bill 0.411232592072337889, $0.000767 over; the 23 Totals add to $20.725 against
 the bills' $20.7221500567. No tab, column or row for data transfer, egress, bandwidth or
 network traffic (`data_transfer_line` false); Network storage and High performance network
-storage $0 in all 23 rows; Global Volumes (Daily) no rows; every Total equals GPU cloud +
+storage $0 in all 23 rows; every Total equals GPU cloud +
 Storage. The page's names outside list A were placed as not charge lines by the user's line
 607, under the run sheet's list A CLOSING line, and "Start date (UTC)" read as list A's
 "Start date" (the main session's decision, above). look-check exit 0 (judge_look pass,
@@ -1984,10 +2001,8 @@ closed after this read (exit job 059 taken; its processes stopped by pid at 17:3
 
 LL, M4's late re-read (`evidence/ll-1/`): `late_needed` not before
 2026-12-16T06:23:30.337342Z (25 h after the last pod, gone at 2026-12-15T05:23:30.337342Z),
-balance 29.2778498836, window from 2026-12-05T07:50:53.978778Z. Before it (`status-ll.txt`,
-08:11:04Z): mode m3, release ac675c6, LIVE_COUNT 0, serving_pods newest still created
-2026-12-15 04:27:02.492770. A new helper, started by 08:05:10Z (its sign-in test, job 060
-taken 08:05:11Z: signed in, balance $29.28, no network volume), took the late job 061 at
+balance 29.2778498836, window from 2026-12-05T07:50:53.978778Z. A new helper, started by
+08:05:10Z (its sign-in test, job 060 taken 08:05:11Z: signed in, balance $29.28, no network volume), took the late job 061 at
 2026-12-16T08:06:26Z (`ll-1/late-1/console-late-1.txt`): the range "Dec 1 -> 16" on the
 four tabs read; the balance shown $29.28, the money step's settled 29.2778498836 rounded to
 the cents the page shows; the Global Volumes tab (Daily) no rows, under it the page's note
@@ -1996,9 +2011,11 @@ appear yet."; no tab, column or row for data transfer, egress, bandwidth or netw
 traffic; the same 23 hourly rows with the same Totals as LT, Network storage $0 in all. The
 answer (`late-1/late-answer-1.json`, built from that file by `late-1/build-late-answer.py`):
 `looked_at` 2026-12-16T08:06:26Z, `data_transfer_line` false, `global_volumes_usd` "0",
-`balance_shown` "$29.28"; look-check exit 0 (judge_late pass, 08:10:45Z). `c18-look --phase
-teardown --kind late` started at 08:11:21Z; the answer was sent (answer.py exit 0 at
-08:11:45Z); the driver printed "look: pass; m4-teardown.json's C18 is now PASS" and exited
+`balance_shown` "$29.28"; look-check exit 0 (judge_late pass, 08:10:45Z). Before the box call
+(`status-ll.txt`, 08:11:04Z, after the page read and before `c18-look --kind late`): mode
+m3, release ac675c6, LIVE_COUNT 0, serving_pods newest still created 2026-12-15
+04:27:02.492770. `c18-look --phase teardown --kind late` started at 08:11:21Z; the answer
+was sent (answer.py exit 0 at 08:11:45Z); the driver printed "look: pass; m4-teardown.json's C18 is now PASS" and exited
 0 at 08:11:44Z. The teardown's report after it (`late-1/m4-teardown-after-late-1.json`,
 sha256 29b377b2de6e8fc1ec2da81de31197f892f3834440669f33a0dd54f284b36fec): `passed` true,
 `complete` true, `pending` [], C18 PASS. check-report teardown exit 0

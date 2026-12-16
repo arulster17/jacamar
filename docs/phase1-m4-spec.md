@@ -1,6 +1,6 @@
 # Phase 1 M4: serving smoke on RunPod (spec)
 
-Results up to 2026-12-15 (record of every release in
+Results up to 2026-12-16 (record of every release in
 [phase1-m4-acceptance.md](phase1-m4-acceptance.md)): M4 has not passed, and it was closed
 as not passed, with the 70B recorded as failed (the user's decision of 2026-12-15, §9 item
 31); its verdict printed "M4 FAILED (exit 1)" on 2026-12-16. After
@@ -23,7 +23,9 @@ fix release inside M4 (§9 item 31).
 M4's closing steps (record: [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4
 (2026-12-15 on)"): attempt 2's billing-page look L70 (answer sent 2026-12-15T17:14:35Z)
 made its C18 PASS, so attempt 2 has every driver item PASS but C10 (FAIL), with C15 N/A;
-the final teardown TD (2026-12-15T17:23:37Z to 17:24:43Z, mode m3) exited 4 with C18
+in the record C19's proxy half and the session log scan (the user's "(a)") are partly, and
+the console watch was not run; the final teardown TD (2026-12-15T17:23:37Z to 17:24:43Z,
+mode m3) exited 4 with C18
 `PENDING`; its look LT (read taken 17:26:17Z) passed over all 23 billed hours, each Total
 within $0.001 of RunPod's bill, with no data-transfer line; the late money re-read LL
 (read taken 2026-12-16T08:06:26Z: balance $29.28, no Global Volumes rows, no data-transfer
@@ -2832,7 +2834,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
     - The record PR merges only after the verdict: a reading of line 567's order ("the verdict script, the record PR").
     - Stricter: the final teardown waits for C18 PASS from attempt 2's billing-page look; a C18 FAIL, or a look that cannot be made, stops the closing and goes to the user. (It waited: C18 PASS at 2026-12-15T17:14:35Z, TD from 17:23:37Z.)
     - "Every item PASS but C10" is the user's wording. By the driver attempt 2 had 19 items PASS, C10 FAIL, C15 N/A (planned: the 8B only) and C18 `PENDING` at its exit, and C18 PASS after its look (L70); the record gives the driver's tally.
-    - Item 26's calendar: "a retry included" no longer applies, since no new 70B runs inside M4; the final teardown is still due by 2027-01-03.
+    - Item 26's calendar: "a retry included" no longer applies, since no new 70B runs inside M4; the final teardown was due by 2027-01-03 (it ran 2026-12-15T17:23:37Z to 17:24:43Z).
     - M4 ends no earlier than its late money re-read, which needs the serving account untouched until then (line 568: no top-up).
     Owed after M4, by the user's earlier words (user.txt): line 62, "4. The 70B's customer price: I decide after M4. Record that the row is under my 20% rule until then; change nothing now."; line 133, "6. More draws: not now. Engine or config work: not now. The two free reads: after M4."; line 537, "The fix for a slow RunPod start waits until after M4: open an issue then, no work on it now."
 
