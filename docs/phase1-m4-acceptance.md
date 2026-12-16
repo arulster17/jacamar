@@ -38,7 +38,8 @@ tell me. No bench/budget.yaml change now." "Every item PASS but C10" is the user
 wording; by the driver, attempt 2 ended with 19 items PASS, C10 FAIL, C15 N/A (the spec
 plans C15 for the 8B only) and C18 PENDING; after its billing-page look (L70, the answer
 sent 2026-12-15T17:14:35Z) C18 is PASS, so every driver item is PASS but C10 (FAIL), with
-C15 N/A (section "The 70B, attempt 2"). The closing's steps were all made but the
+C15 N/A; in the record C19's proxy half and the session log scan (the user's "(a)") are
+partly, and the console watch was not run (section "The 70B, attempt 2"). The closing's steps were all made but the
 operator EC2's stop: L70; the final teardown (TD, 2026-12-15T17:23:37Z to 17:24:43Z), its
 look over all 23 billed hours (LT, read 17:26:17Z) and M4's late money re-read (LL, read
 2026-12-16T08:06:26Z), after which the teardown's C18 is PASS; and the verdict (V)
@@ -1835,8 +1836,13 @@ data transfer, egress, bandwidth or network traffic, and the balance $29.28 (the
 judged. The operator's hand rule stopped at its step 6, because the page names tabs and a
 column its list does not hold (among them the Cloud GPU column "H100 SXM", where the list
 says "the 70B's H100 type is NOT VERIFIED"): "fill nothing; H-read-stop to the owner; no
-answer sent, no box call made" (`70b-2/times.txt` line 97). So C18 stayed `PENDING`, never
-a pass, until the user answered.
+answer sent, no box call made" (`70b-2/times.txt` line 97, recorded 2026-12-15T10:50:35Z);
+the stop went to the user as H-read-stop at about 10:52Z (`70b-2/times.txt` line 98;
+`user.txt` line 606). So C18 stayed `PENDING`, never a pass, until the user answered. "H100
+SXM" is a Cloud GPU tab column next to "L40S", one per GPU type: in each row that tab's
+Total is H100 SXM plus L40S, and in the 70B's hours H100 SXM equals that Total, the
+summary's GPU cloud ($4.725 at 04:00Z, $3.49 at 05:00Z), so it is part of each Total and no
+charge beyond it (`70b-2/look-1/console-look-1.txt`).
 
 The user's answer (typed 2026-12-15T17:12:02.092Z, line 607): "1. Yes: place those names
 as not charge lines for this look and the two later ones, and send the look answer from
@@ -1860,8 +1866,11 @@ recorded 17:26:37Z; the main session's reading: the answer rested on the user's 
 line 607 and on unchanged, checked scripts); the page's "Start date (UTC)" is read as list
 A's "Start date" under its Daily label, the same column (17:26:37Z, the main session's
 decision); and the helper started at 10:41Z had no watcher left by 17:12Z, so it took no
-exit job and was stopped by pid at 17:21:23Z (recorded 17:21:51Z, a deviation from the run
-sheet's exit-job line). The two 17:26:37Z items are recorded there as to be told to the
+exit job and was stopped by pid at 17:21:23Z (recorded 17:21:51Z, the main session's
+decision: a deviation from L2's exit-job line and from TD's precondition "L2's exit job
+taken"; TD went ahead without that exit job: its first line, 17:22:27Z, has helper-jobs at
+UNTAKEN_JOBS 0, newest 054, and its box call started at 17:23:37Z, `td-1/times.txt`). The
+two 17:26:37Z items are recorded there as to be told to the
 user in the next report; the operator's handoff (`.claude/m4-8b-handoff-26.md`, section 9)
 says both were told in its report of about 17:35Z. No answer from the user to either is
 recorded in `user.txt` (630 lines).
@@ -1987,7 +1996,10 @@ the bills' $20.7221500567. No tab, column or row for data transfer, egress, band
 network traffic (`data_transfer_line` false); Network storage and High performance network
 storage $0 in all 23 rows; every Total equals GPU cloud +
 Storage. The page's names outside list A were placed as not charge lines by the user's line
-607, under the run sheet's list A CLOSING line, and "Start date (UTC)" read as list A's
+607 (among them the Cloud GPU column "H100 SXM": in every row of that tab its Total is H100
+SXM plus L40S, and in the 70B's three hours H100 SXM equals that Total, e.g. $4.725 at
+2026-12-15T04:00Z, so it is part of each Total and no charge beyond it;
+`lt-1/look-1/console-look-1.txt`), under the run sheet's list A CLOSING line, and "Start date (UTC)" read as list A's
 "Start date" (the main session's decision, above). look-check exit 0 (judge_look pass,
 17:29:52Z). The answer was held until that list A line's fresh check ended with no finding
 open (17:30:31Z); `c18-look --phase teardown --kind look` started at 17:30:33Z, the answer
