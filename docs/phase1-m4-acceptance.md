@@ -1600,34 +1600,30 @@ $39.7921).
 
 ### Why the C10 pod-hop allowance moved from 10 ms to 20 ms
 
-**Pod hop**, per repetition: D' (the direct path's TTFT p95, the client's own handshakes
-taken out) minus B (the bare arm's, a client on the pod itself) minus the run's RTT term
-(the direct connections' round-trip p95).
+**Change.** The pod hop, per repetition, is D' (direct-path TTFT p95, the client's own
+handshakes out) minus B (the bare arm: a client on the pod itself) minus the run's RTT term
+(direct round-trip p95). In C10 rules (a) and (c), its TTFT allowance moved from 10 to 20 ms:
+the user's decision A (2026-12-14; PR #160, release ac675c6). Why (the user): "10 was copied
+from the gateway budget, never derived". The user's test: "15 ms if the pod-hop figure ... is
+at most 12 ms in each of today's three repetitions, otherwise 20 ms." 20 was chosen from the
+failed f6ed82b 8B's three repetitions; both outcomes loosened the bar. The f6ed82b FAIL stands.
 
-**Change.** In C10 rules (a) and (c), the pod-hop TTFT allowance moved from 10 to 20 ms: the
-user's decision A (2026-12-14; PR #160, release ac675c6). Why (the user): "10 was copied
-from the gateway budget, never derived". The user's test: "15 ms if the pod-hop figure ...
-is at most 12 ms in each of today's three repetitions, otherwise 20 ms." 20 was chosen from
-the failed f6ed82b 8B's three repetitions, and both outcomes loosened the bar. The f6ed82b
-FAIL stands.
+**Evidence.** The ac675c6 8B measured 11.640 ms: PASS at 20 ms; it would have missed 10 ms by
+1.640 ms. 20 ms is 5.04% of its D' TTFT p95 and 5.66% of the 70B's; the 70B's three are all
+over 20 ms. Derivation (computed after 20 was chosen, three of the six repetitions after it;
+recomputed by a checker from the two 8B reports): the six repetitions (two 8Bs, two pods)
+average 10.886 ms; a 3-repetition mean's standard error is 5.726 ms; the user: "20 ms is the
+measured hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7)." A healthy product fails about
+1 run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18 at 20. Method (spec §9 item 30): the chance a
+3-repetition mean is over the allowance, with standard error = the six's sample standard
+deviation (9.917 ms) / √3, by a normal curve (1 in 17.9 at 20 ms) and Student's t, 5 degrees of
+freedom (1 in 11.6); "1 in 12 to 18" spans both (the operator's reading).
 
-**Evidence.** The ac675c6 8B measured 11.640 ms: PASS at 20 ms; it would have missed 10 ms
-by 1.640 ms. 20 ms is 5.04% of its D' TTFT p95 and 5.66% of the 70B's. Derivation, computed
-after 20 was chosen (three of the six repetitions came after it) and recomputed by a checker
-from the two 8B reports: the six repetitions of those two 8Bs (two pods) average 10.886 ms,
-and the standard error of a 3-repetition mean is 5.726 ms; the user: "20 ms is the measured
-hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7)." Estimates: a healthy product fails
-about 1 run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18 at 20. Method (the operator's, spec
-§9 item 30): standard error = the six's sample standard deviation (9.917 ms) / √3; an
-estimate is the chance a 3-repetition mean is over the allowance, by a normal curve and by
-Student's t (5 degrees of freedom): 1 in 17.9 and 1 in 11.6 at 20 ms, which "1 in 12 to 18"
-spans (the operator's reading). The 70B's three are all over 20 ms.
-[Evidence](evidence/m4-c10-allowance/): the reports and `pod_hop.py.txt`, which prints one
-report's figures (the table's among them), not the derivation.
-
-**Rule.** The user's decision (21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and
-will not be raised again. It changes only downward, and only from an independent measurement
-of the pod hop." Full detail: [spec](phase1-m4-spec.md) §9 item 30.
+**Rule.** The user's decision (21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and will
+not be raised again. It changes only downward, and only from an independent measurement of the
+pod hop." Detail: [spec](phase1-m4-spec.md) §9 item 30. [Evidence](evidence/m4-c10-allowance/):
+the reports and `pod_hop.py.txt`, which prints one report's figures (the table's among them),
+not the derivation.
 
 Pod hop per repetition, ms (D' minus bare minus the run's RTT term, from each report):
 
