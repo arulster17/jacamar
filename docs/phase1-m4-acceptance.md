@@ -1969,8 +1969,9 @@ list.
    the page must show the balance unchanged at $29.28, no data-transfer line and no Global
    Volumes amount in M4's window. Nothing may touch the serving account before it.
 5. V, the verdict (`loom-m4-acceptance verdict`), after LL. "M4 passes only on exit 0."
-   (the verdict's docstring, `services/devstack/src/loom_devstack/m4_acceptance.py`). Only
-   its printed output goes into this record.
+   (the verdict's docstring, `services/devstack/src/loom_devstack/m4_acceptance.py`). Its
+   printed last line and exit code, `m4-verdict.json` with its sha256, and check-report
+   verdict's output go into this record; no pass is read into them.
 
 TD, the final teardown (`m4ops/m4-ac675c6-70b/evidence/td-1/`). Before it: a new helper
 (started 17:22:27Z; its sign-in test, job 055 taken 17:22:29Z: signed in, Balance $29.28,
@@ -2011,10 +2012,12 @@ range on the four tabs read (Summary, Cloud GPU, Storage, Global Volumes; Summar
 and Storage 23 rows each in one view, no pager; Global Volumes (Daily) no rows). Each Total
 against RunPod's bill (`lt-1/look-needed.txt`): every hour listed, each within $0.001; the largest difference (computed here) is at 2026-12-09T01:00Z, Total $0.412
 against the bill 0.411232592072337889, $0.000767 over; the 23 Totals add to $20.725 against
-the bills' $20.7221500567. No tab, column or row for data transfer, egress, bandwidth or
-network traffic (`data_transfer_line` false); Network storage and High performance network
-storage $0 in all 23 rows; every Total equals GPU cloud +
-Storage. The page's names outside list A were placed as not charge lines by the user's line
+the bills' $20.7221500567. No tab for data transfer, egress, bandwidth or network traffic
+was on the page, and no such column or row was in the four tabs read (`data_transfer_line`
+false). The tabs Cloud CPU, Serverless, Runpod Endpoint, Cluster and Savings Plans were not
+opened, so their columns and rows were not read; the Summary columns CPU cloud, Endpoint,
+Serverless and Cluster were $0 in all 23 rows. Network storage and High performance network
+storage were $0 in all 23 rows, and every Total equals GPU cloud + Storage. The page's names outside list A were placed as not charge lines by the user's line
 607 (among them the Cloud GPU column "H100 SXM": in every row of that tab its Total is H100
 SXM plus L40S, and in the 70B's three hours H100 SXM equals that Total, e.g. $4.725 at
 2026-12-15T04:00Z, so it is part of each Total and no charge beyond it;
@@ -2039,8 +2042,11 @@ balance 29.2778498836, window from 2026-12-05T07:50:53.978778Z. A new helper, st
 four tabs read; the balance shown $29.28, the money step's settled 29.2778498836 rounded to
 the cents the page shows; the Global Volumes tab (Daily) no rows, under it the page's note
 "Global volume usage is billed about a day after it happens, so the latest day may not
-appear yet."; no tab, column or row for data transfer, egress, bandwidth or network
-traffic; the same 23 hourly rows with the same Totals as LT, Network storage $0 in all. The
+appear yet."; the same 23 hourly rows with the same Totals as LT, Network storage $0 in all.
+No tab for data transfer, egress, bandwidth or network traffic was on the page, and no such
+column or row was in the four tabs read; as at LT, the tabs Cloud CPU, Serverless, Runpod
+Endpoint, Cluster and Savings Plans were not opened, so their columns and rows were not read,
+and the Summary columns CPU cloud, Endpoint, Serverless and Cluster were $0 in all 23 rows. The
 operator's hand rule went through its steps in order and none stopped the read
 (`ll-1/times.txt` 08:11:03Z). Its step 6 rested on two things: the user's line 607, which
 placed the page's other names as not charge lines, and the main session's "Start date
