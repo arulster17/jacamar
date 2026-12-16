@@ -1866,7 +1866,9 @@ PASS but C10 (FAIL), with C15 N/A; that is not a 70B pass. Partly, as above: C19
 half and the session log scan (the user's "(a)"); the console watch was not run.
 Recorded in `70b-2/times.txt`, each told as a deviation or a decision of the main session:
 the answer went out before the run sheet's list A CLOSING line (which writes the placed
-names down for LT and LL) had its fresh check (that check ended at 17:30:31Z, below;
+names down for LT and LL) had its fresh check and before that line's rule for the answer's
+note (the note it carries names the placed names and quotes line 607 in full) (that check
+ended at 17:30:31Z, below;
 recorded 17:26:37Z; the main session's reading: the answer rested on the user's words of
 line 607 and on unchanged, checked scripts); the page's "Start date (UTC)" is read as list
 A's "Start date" under its Daily label, the same column (17:26:37Z, the main session's
@@ -2064,8 +2066,8 @@ m3, plan exit 3: the m3 plan, not a start) printed "m4_to_date_usd": "21.1999",
 as after attempt 2. The serving balance: 29.2778498836 settled (the second
 `teardown-money`, 2026-12-15T06:27:00.538599Z), and $29.28 on the billing page at LL
 (2026-12-16T08:06:26Z). The manager's month-to-date (`verdict-1/status-after-v.txt`,
-08:14:05Z, mode m3): "spend this month: $20.84 of the $100.00 cap (21%)". Nothing paid ran
-after attempt 2: LIVE_COUNT 0 and no new serving_pods row (70 rows, the newest created
+08:14:05Z, mode m3): "spend this month: $20.84 of the $100.00 cap (21%)". No paid pod ran
+on the serving account after attempt 2: LIVE_COUNT 0 and no new serving_pods row (70 rows, the newest created
 2026-12-15 04:27:02.492770, the same at TD, at LL and after V).
 
 After V: the user's words (line 576), "3. Merge the record PR when it is green and freshly
