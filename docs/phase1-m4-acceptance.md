@@ -1613,8 +1613,8 @@ failed f6ed82b 8B's three repetitions; both outcomes loosened the bar. The f6ed8
 over 20 ms. Derivation (computed after 20 was chosen, three of the six repetitions after it;
 recomputed by a checker from the two 8B reports): the six repetitions (two 8Bs, two pods)
 average 10.886 ms; a 3-repetition mean's standard error is 5.726 ms; the user: "20 ms is the
-measured hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7)." A healthy product fails about
-1 run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18 at 20. Method (spec §9 item 30): the chance a
+measured hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7)." Estimates: a healthy product fails
+about 1 run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18 at 20. Method (spec §9 item 30): the chance a
 3-repetition mean is over the allowance, with standard error = the six's sample standard
 deviation (9.917 ms) / √3, by a normal curve (1 in 17.9 at 20 ms) and Student's t, 5 degrees of
 freedom (1 in 11.6); "1 in 12 to 18" spans both (the operator's reading).
