@@ -1,232 +1,160 @@
-# Loom
+# Jacamar
 
-## What Loom is
+Jacamar is an OpenAI-compatible API for open-weight LLMs, with prepaid billing. Every serving setup behind it is first measured in a benchmark lab: how much load it holds within a latency target, what 1M tokens cost at that load (with 95% confidence intervals), and whether quality holds against BF16. A faster setup that fails the quality gate does not ship. Site: **[jacamar.dev](https://jacamar.dev)**. The code name in this repo is Loom; packages and commands keep it.
 
-Loom is an open-source benchmark lab and serving platform for open-weight LLMs. For every
-serving config (model, engine, precision, GPU, cloud) the lab measures **goodput at a
-latency SLO** (the highest request rate that holds TTFT p95 ≤ 1 s and TPOT p95 ≤ 50 ms),
-the **$ per 1M input and output tokens** that goodput implies, with 95% confidence
-intervals over repeated runs, and **quality non-inferiority against BF16** (a paired
-statistical gate on GSM8K, IFEval, tool calling and JSON-schema tasks, plus logprob
-divergence). A config that is faster but does not pass the gate does not ship. The
-platform half (an OpenAI-compatible gateway with prepaid, double-entry billing, a pool
-manager, a web app and the Terraform for a production stack on AWS) is built through M1,
-M2 and M3 Stage A and merged into `main`; it is tested offline on a mock GPU backend and
-is not serving real traffic.
+**What is built**
 
-The results below come from real GPU runs on RunPod and AWS: $142.40 of recorded GPU spend in total, smokes, failed attempts and the since-removed TensorRT-LLM runs included.
+- **The platform, live at [jacamar.dev](https://jacamar.dev) since 2026-12-02:** a web dashboard, an OpenAI-compatible API gateway, prepaid billing on a double-entry ledger, and a pool manager that starts pods on demand, issues their certificates and stops idle ones. It runs on one AWS box with Postgres on RDS, and the AWS infrastructure is defined in Terraform.
+- **Real GPUs through the live gateway, in paid test sessions:** Qwen3-8B on one L40S GPU and Llama 3.3 70B in FP8 on two H100s have served through the gateway to rented RunPod pods over mutual TLS. In the last 8B session (2026-12-14), at the lab's load for that setup (2.2134 req/s of chat), the gateway path's TTFT p95 was 401.125 ms against 401.552 ms calling the pod directly, with a TPOT p95 of 41.428 ms; at low load the gateway added a median of 3.998 ms ([record](docs/phase1-m4-acceptance.md#c10-in-detail-ac675c6-8b)).
+- **The benchmark lab:** it has swept engines (vLLM, SGLang), precisions and GPUs on RunPod and AWS, finding the highest load each setup holds within the latency target, pricing it per 1M tokens and gating it on quality. Every run records its config hash and full provenance, and `bench reproduce <id>` re-runs a stored run.
+- **What it found:** Llama 3.3 70B in FP8 on a 2x H100 pod measured at $0.546 per 1M blended tokens, passing the quality gate on every task; and the gate caught two engines breaking strict tool calling on Qwen3-8B, one of them reported upstream with a fix submitted ([details](#what-the-lab-found)).
 
-Terms: **TTFT** is time to first token; **TPOT** is time per output token after the first
-(how fast a reply streams); **ITL** is the gap between two tokens of one request, about
-one engine decode step.
+Status: the real-GPU acceptance tests (milestone M4) were closed as not passed on 2026-12-16, because the 70B failed its latency-under-load check; for the 8B the test driver passed every item, with two checks only partly made. Today the public API answers from a mock engine. See [what is and is not done](#what-is-and-is-not-done).
 
-## Headline results
+[Use the API](#use-the-api) · [Run the lab free](#quick-start-free-no-gpu) · [What is and is not done](#what-is-and-is-not-done) · [All results](docs/benchmark-lab.md#headline-results) · [Docs](docs/README.md)
 
-SLO for every row: TTFT p95 ≤ 1 s and TPOT p95 ≤ 50 ms, judged on the upper bound of the
-95% CI over 3 repetitions per load. Goodput is searched on a grid, so it is a bracket: at
-least the load shown, below the load that failed. Costs are on-demand list prices
-including storage; "blended" is the replica's hourly cost over all tokens at the
-workload's own input:output mix.
+## What the lab found
 
-| Run | Config | Goodput at SLO | $/1M tokens, blended [95% CI] | Quality gate vs reference | Ships? |
-|---|---|---|---|---|---|
-| [9f0853d7](reports/70b-h100-v2/leaderboard.md) | Llama 3.3 70B **BF16**, 2x H100 SXM, TP=2, fixed-1k-1k | 0.5 req/s (fails at 0.59) | $2.37 [1.97, 2.84] | reference | reference row; **untrusted** (TTFT p95 varies 21.8% across repetitions) |
-| 9f0853d7 + [9e5f7866](docs/benchmark-lab.md#70b-fp8-gate-on-tool-calling-data-version-2-9e5f7866-2026-10-09) | Llama 3.3 70B **FP8**, same pod | 2 req/s (fails at 4) | $0.546 [0.532, 0.561] | **PASS** on every task | **yes** |
-| cf4d1614 | Llama 3.3 70B BF16, 4x L40S, TP=4 (GPUs split across CPU sockets) | none: TPOT p95 62.2 ms at the lowest load tested, 0.0625 req/s | n/a | n/a | no ([why](docs/writeups/70b-fp8-on-h100.md)) |
-| [7a8237d0](reports/8b-config-sweep-v1/leaderboard.md) | Qwen3-8B **BF16**, 1x L40S, RunPod, chat | 2.213 req/s (fails at 2.449) | $0.1032 [0.0967, 0.1099] | reference | **yes** |
-| 7a8237d0 | Qwen3-8B **FP8 weights + FP8 KV cache**, same GPU | 5.239 req/s (fails at 5.511) | $0.0467 [0.0418, 0.0522] | **INCONCLUSIVE** (GSM8K −0.28 pts [−1.14, +0.61] vs a 1-pt margin) | **no** |
-| [95cde129](reports/8b-aws-g6e-v1/leaderboard.md) | Qwen3-8B BF16, AWS g6e.xlarge (1x L40S), chat | 2.213 req/s (fails at 2.449) | $0.1765 [0.1654, 0.1880] | reference | AWS reference row (serving runs on RunPod) |
-| 95cde129 | Qwen3-8B FP8 + FP8 KV, AWS g6e.xlarge | 5.239 req/s (fails at 5.511) | $0.0799 [0.0714, 0.0893] | **FAIL** (IFEval −2.03 pts vs a 2-pt margin) | **no** |
-| [fccf9ed3](reports/8b-aws-engines-v1/leaderboard.md) | Qwen3-8B BF16 on **SGLang 0.5.21** vs vLLM 0.30.0, AWS g6e.xlarge | 1.633 req/s (fails at 2) | $0.2453 [0.2019, 0.2980] | **FAIL** (strict tool calling −11.11 pts [−16.30, −5.93]) | **no** |
-| [53e4c107](reports/8b-specdec-v1/leaderboard.md) | Qwen3-8B vLLM 0.30.0 BF16, AWS g6e.xlarge, chat, no speculation (reference for the next row; its own host and day) | 2 req/s (fails at 3) | $0.2047 [0.1746, 0.2390] | reference | reference row; **untrusted** (throughput CV 10.8%) |
-| 53e4c107 | Qwen3-8B vLLM BF16 + **EAGLE3** speculative decoding | ≥3 req/s (none failed) | ≤$0.1336 [0.1150, 0.1548] | **INCONCLUSIVE** (IFEval −0.49 pts [−2.16, +1.11] vs a 2-pt margin) | **no**; **untrusted** (TTFT p95 CV 13.2%) |
+Measured on RunPod and AWS GPUs; [how the lab measures](#how-the-lab-measures).
 
-What these say:
-
-- **70B: FP8 on NVLink H100s is the cheapest measured config that keeps quality.** On the same
-  pod, FP8 holds 4x BF16's load on fixed-1k-1k (2 vs 0.5 req/s; 2,037 vs 470 output
-  tok/s), so blended cost drops from $2.37 to $0.546 per 1M. FP8 passes the gate against
-  BF16 on every task after the tool-calling set was grown from 60 to 135 items to make
-  the gate able to decide. It is still 2.60x DeepInfra's $0.21 FP8 list price at this
-  mix: we do not beat the cheapest providers at on-demand rates.
-  [Write-up](docs/writeups/70b-fp8-on-h100.md).
-- **4x L40S could not meet the SLO at any load.** RunPod placed the GPUs on two CPU
-  sockets, every NCCL peer-to-peer setting hung, and with P2P disabled the decode floor
-  is about 60 ms per token. EAGLE3 speculative decoding (55102ddb) cut median TPOT but
-  not the p95.
-- **8B: faster configs did not ship.** FP8 weights + FP8 KV cache serve chat at 2.4x
-  BF16's rate for 45% of the cost, but the GSM8K gate stayed inconclusive on RunPod and
-  IFEval failed on AWS. BF16 is the only shipped 8B row.
-- **RunPod vs AWS, same GPU, same config** (95cde129 vs 7a8237d0): latency within normal
-  variance at all 10 matched load points and identical knees; the AWS cost is 1.71x,
-  entirely from the hourly price ($1.88/h vs $1.10/h).
-- **vLLM vs SGLang on AWS** (fccf9ed3): vLLM holds 36% more load at the SLO (2.213 vs
-  1.633 req/s) and costs 28% less per 1M tokens. In 14 of SGLang's 18 strict tool-calling
-  failures the constrained call picked the wrong function.
-  **SGLang 0.5.21 fails strict tool calling (−11.11 pts).** Its Qwen3 tool parser (`Qwen25Detector`) forces the prefix `<tool_call>\n{"name":"` where Qwen3's chat template writes `{"name": "`: the same kind of whitespace mismatch that made TensorRT-LLM fail strict tool calling. A plausible cause, not a tested one.
-- **Why FP8 + FP8 KV gave 2.4x and not more** (profile 14d959e5). A batch-1 BF16 step is
-  22.17 ms, 20.85 ms of it GEMMs streaming weights at 84% of the L40S's 864 GB/s. FP8 reads
-  about half the bytes but its step is only 1.36x faster: FP8 GEMMs reach 57-72% of
-  bandwidth, quantization adds 0.61 ms, and the GPU idles 1.04 ms while the CPU blocks on a
-  GPU-to-CPU copy. Decode alone would give ~2.8-3.1x, but FP8 prefill is only 1.34x faster per token,
-  so prompt-carrying steps take 33% of its GPU time (17% for BF16) and set the p95 tail.
-  [Roofline and profiling](docs/perf/roofline-and-profiling.md).
-- **Speculative decoding: EAGLE3 about 2x faster per token on chat, at every load.**
-  TPOT p50 fell 2.00-2.31x with EAGLE3 (2.29-2.34 tokens per verify step), 1.01-1.08x
-  with n-gram, which finds little to copy in chat; on code edits, which copy the prompt,
-  n-gram gave 3.02-3.09x and EAGLE3 2.69-2.70x. The textbook fade at high batch never
-  appeared: a request that streams twice as fast is in flight half as long, so at 3 req/s
-  EAGLE3 ran 18.6 requests at once against 40.3 and never got busy enough for wasted
-  verifies to cost. Its few slow chat replies were mostly in languages whose tokens its
-  32,000-token draft vocabulary lacks. Not concluded: the gates (inconclusive on IFEval
-  only; logprob divergence at BF16's own noise floor) and the crossover load.
-  [Speculative decoding](docs/perf/speculative-decoding.md).
+- **Llama 3.3 70B in FP8 on a 2x H100 pod: $0.546 per 1M blended tokens, passing the quality gate on every task.** That is still 2.60x DeepInfra's FP8 list price. BF16 on the same pod measured $2.37, but that result is untrusted (its run-to-run variation was over 10%), so it is indicative only. FP8 held 4x BF16's load with 1,024-token prompts and 1,024-token replies; of the loads tried, FP8 passed 2 req/s and failed 4, so its true limit lies in between. [Write-up](docs/writeups/70b-fp8-on-h100.md).
+- **The quality gate caught two engines breaking strict tool calling on Qwen3-8B: SGLang 0.5.21 scored 11.11 points lower than vLLM, and TensorRT-LLM in BF16 13.83 points lower than vLLM BF16.** See the [SGLang result](docs/benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12). TensorRT-LLM's parser forced a prefix without the space Qwen3 writes. That was reported upstream as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), and a fix was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906). TensorRT-LLM has since been removed from the lab ([TensorRT-LLM archive](docs/archive/tensorrt-llm.md)).
+- **FP8 weights with an FP8 KV cache served Qwen3-8B chat at 2.4x BF16's rate for 45% of its blended cost, and still did not ship.** Its gate was inconclusive on RunPod ([sweep](docs/benchmark-lab.md#qwen3-8b-config-sweep-result-7a8237d0-2026-10-10)) and failed IFEval on AWS ([result](docs/benchmark-lab.md#qwen3-8b-on-aws-g6exlarge-result-95cde129-2026-10-11)), so BF16 stays the only 8B setup cleared to serve.
+- **Why that setup gave only 2.4x:** decode alone would give ~2.8-3.1x, but FP8 prefill is only 1.3x faster per token, and the decode steps that also process a chunk of a new prompt are the slow tokens the p95 counts ([roofline and profiling](docs/perf/roofline-and-profiling.md)).
 
 ![Qwen3-8B config sweep: goodput and cost per config, gate verdict marked](docs/img/8b-config-sweep.png)
 
-![Llama 3.3 70B on 2x H100: TPOT p95 against load, BF16 vs FP8, with the 50 ms SLO](docs/img/70b-h100-tpot.png)
+Qwen3-8B on one L40S: goodput and blended cost per config; only BF16 is cleared to serve.
 
-Charts are drawn by [scripts/readme_charts.py](scripts/readme_charts.py) from the
-committed report CSVs and a per-load extract of 9f0853d7
-([docs/img/data](docs/img/data/70b-h100-9f0853d7-load-sweep.csv)). On fixed-1k-1k, BF16
-fails at 0.59 and 0.71 req/s on TTFT, not TPOT. Full reports, with every config hash,
-image digest and `bench reproduce` command, are in [reports/](reports/); the run
-narratives are in [docs/benchmark-lab.md](docs/benchmark-lab.md#phase-0-experiments).
+Every config with its confidence intervals and ship verdict, plus speculative decoding, RunPod against AWS and why 4x L40S could not meet the latency target at any load: [all results](docs/benchmark-lab.md#headline-results).
 
-## How it measures
+## Use the API
 
-- **Goodput by load search at the SLO.** Open-loop Poisson arrivals at a set rate, 3
-  repetitions per load. A load passes only if the CI upper bound of every target is within
-  the SLO; the search descends, bisects and reports the bracket. Cost at SLO = hourly price
-  / goodput throughput, split into input and output by measured prefill time.
-- **Confidence intervals everywhere.** Latencies and throughputs use log-scale Student-t
-  intervals (geometric means); a result whose run-to-run CV exceeds 10% is marked
-  untrusted and is not ranked.
-- **Quality gate.** Candidate vs reference scores are paired by item; the 95% CI is a
-  paired bootstrap over items, widened to at least ±3/n. PASS needs the CI's lower bound
-  above −margin (1 pt GSM8K, 2 pts IFEval, 3 pts JSON schema, 6 pts tool calling); a
-  point drop beyond the margin is a FAIL; anything else is INCONCLUSIVE and blocks the
-  config. Teacher-forced logprob divergence (KL, top-1 agreement) and output sanity checks
-  run alongside. [docs/quality-gate.md](docs/quality-gate.md)
-- **The gate in practice:** it blocked TensorRT-LLM 1.4.0rc2 (benchmarked in November 2026, since removed from Loom), where strict tool calling was the only failing task (IFEval was inconclusive), and the cause of that failure was an upstream parser bug: its grammar forbids the spaces Qwen3's chat template writes before the function name ([NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), fix in [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906)).
-- **Provenance.** Each config is hashed over model revision, engine image digest, launch
-  args and hardware; each run stores the git SHA, CUDA and driver versions, GPU topology
-  and dataset versions, so
-  `bench reproduce <id>` reruns it and `bench compare` judges the difference.
-- **Spend rails.** A planner refuses any experiment whose estimate or TTL worst case
-  exceeds its cap; a budget guard accrues spend live and aborts at the cap; every pod or
-  instance carries a self-terminating TTL watchdog; scheduled reaper Lambdas (AWS and
-  RunPod) remove anything past its TTL. A paid run on a new code path goes after a smoke
-  test that exercises the same paths at small scale (smokes are in the spend figure).
+It works with the OpenAI SDKs. To get an account, sign in at [jacamar.dev](https://jacamar.dev) with an email link. A person reviews each request, and approved accounts start with $5 of free credit ([record](docs/phase1-m3-acceptance.md)). The base URL is `https://api.jacamar.dev/v1`; use a key from the dashboard's API keys page.
 
-## Run it
+```bash
+curl https://api.jacamar.dev/v1/chat/completions \
+  -H "Authorization: Bearer $JACAMAR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "qwen3-8b", "messages": [{"role": "user", "content": "Hello"}]}'
+```
 
-Needs [uv](https://docs.astral.sh/uv/). No GPU and no cloud account for any of this.
+- Models: `qwen3-8b` and `llama-3.3-70b-instruct-fp8`. Today every reply an outside API key gets comes from a mock engine, not a real model. In paid test sessions the models run on real GPUs (`qwen3-8b` on one L40S, the 70B on two H100s), but only the test driver's own account can call them then: before each acceptance session we revoke every other account's API keys, so a key you made earlier stops working and you make a new one afterwards ([spec](docs/phase1-m4-spec.md), §4, the preflight item C0, and §8).
+- Prices and live status: `GET https://api.jacamar.dev/v1/models` needs no key. Prices come from the lab's measured cost at the latency target ([how a model is priced](docs/how-to/price-a-model.md)).
+- Models start on demand. A model that is asleep or starting answers 503 with Retry-After.
+- A non-streaming response carries its cost in the `X-Loom-Cost-USD` header (Loom is the code name); a stream carries it as `usage.cost_micros` in its final usage chunk when the client asks for usage ([contracts](docs/phase1-contracts.md)). A key can have a spend limit. The dashboard shows usage by day, model and key, and has a playground.
+
+## How the lab measures
+
+TTFT is the time to the first token; TPOT is the time per output token after the first.
+
+- **Goodput:** the highest Poisson arrival rate at which the upper end of the 95% CI of TTFT p95 stays at or under 1 s and of TPOT p95 at or under 50 ms, over 3 repetitions per load. The result is a bracket ([cost model](docs/cost-model.md)).
+- **Cost per 1M tokens:** the hourly price divided by throughput at goodput, with log-t CIs. Blended cost is the replica's hourly cost over all tokens at the workload's own input:output mix. A run-to-run variation over 10% marks a result untrusted and keeps it unranked.
+- **Quality gate:** a paired bootstrap per item against BF16 on GSM8K, IFEval, tool calling and JSON schema, plus logprob limits (KL 0.05 nats, top-1 95%). Only PASS ships; FAIL and INCONCLUSIVE block ([quality gate](docs/quality-gate.md)).
+- Every run records its config hash and full provenance, and `bench reproduce <id>` re-runs a stored run; budget guards, TTL watchdogs and reapers cap paid runs ([provenance](docs/benchmark-lab.md#provenance-and-reproduce), [budget rails](docs/benchmark-lab.md#budget-rails)). The database of the first 41 experiments, which held the runs behind the findings above, was lost, so those runs cannot be re-run by id; their config hashes and image digests stay in the reports.
+
+## Quick start (free, no GPU)
+
+Needs [uv](https://docs.astral.sh/uv/) (it installs the pinned Python 3.12). From a clone of this repository:
 
 ```bash
 uv sync
 mkdir -p results && export LOOM_DATABASE_URL=sqlite:///results/loom.db
-uv run bench run bench/experiments/mock-smoke.yaml   # about 30 s on the simulated GPU
-uv run bench report                                  # leaderboard in reports/
-uv run bench site build                              # results site in site/_build/
+uv run bench plan bench/experiments/mock-smoke.yaml   # estimate only
+uv run bench run bench/experiments/mock-smoke.yaml
+uv run bench report                                   # reports/leaderboard.{md,html,csv}
 ```
 
-- **Tests:** `uv run pytest -q` (`-n auto` runs them in parallel). The code is POSIX-first:
-  on native Windows the gateway's tests do not collect, so run them in WSL, Docker or CI
-  and pass the other test directories explicitly. With Docker, `docker compose up -d
-  postgres redis` starts the servers the Postgres and Redis tests use (they skip silently
-  without one), and `docker compose up -d postgres` gives the default results database
-  instead of SQLite (unset `LOOM_DATABASE_URL`).
-- **The local platform stack:** `docker compose up -d --build --wait`, then
-  `uv run loom-m1-acceptance`. It uses mock pods and a Stripe stub and is free
-  ([docs/local-dev.md](docs/local-dev.md#m1-acceptance)).
-- **Real GPU runs cost money.** `bench run` and `bench reproduce` on RunPod or AWS specs
-  start paid pods or instances: read the preflight in
-  [docs/runbook-runpod.md](docs/runbook-runpod.md) (RunPod, the primary path) or
-  [docs/runbook.md](docs/runbook.md) (AWS), check the estimate with `bench plan <spec>`
-  (it only estimates), and run the smoke spec on the same commit first.
+In PowerShell (not covered by CI), line 2 is `New-Item -ItemType Directory -Force results; $env:LOOM_DATABASE_URL = "sqlite:///results/loom.db"; $env:PYTHONUTF8 = "1"`.
 
-## Status
+You get 24 completed runs on a simulated GPU ([the spec](bench/experiments/mock-smoke.yaml): 2 setups x 2 workloads x 3 loads x 2 repetitions), a small quality gate between the two setups, and simulated spend that never counts toward the lab's real-money cap.
 
-- **Phase 0, Benchmark Lab: done and accepted** (2026-10-31). Checklist:
-  [docs/phase0-acceptance.md](docs/phase0-acceptance.md).
-- **Phase 1, M1 (whole platform locally, mock backend): built and accepted locally**
-  (2026-11-01), merged into `main`. **M2 (the pool manager, offline)** is merged too
-  (2026-11-16, PR #8), and the review follow-ups due before M3 were fixed in three PRs
-  (#12-#14; [docs/phase1-runpod-plan.md](docs/phase1-runpod-plan.md#follow-ups-from-the-m1-pre-merge-review-2026-11-15)).
-- **M3 Stage A (free: code, tests, runbooks, Terraform up to `terraform plan`)** was
-  merged into `main` on 2026-11-20 (PR #15). It is offline and mock: nothing is applied,
-  nothing serves traffic. A28 (`terraform plan` with the user's read-only credentials)
-  passed on 2026-12-01. **Stage B** (`terraform apply`, DNS, deploy, the live acceptance,
-  teardown) has the user's yes with its cap (2026-12-02) and is in progress
-  ([docs/phase1-m3-acceptance.md](docs/phase1-m3-acceptance.md)).
-- **Perf track (profiling and roofline, speculative decoding): runs done**
-  (2026-11-02 to 2026-11-04), results above. Open follow-up, not approved or run:
-  settling the EAGLE3 IFEval gate.
-- The public results site is built but not published.
-
-**GPU spend:** $142.40 recorded in the results database across 41 experiments, smokes and
-failed attempts included (the TensorRT-LLM runs too), against a $249.75 overall cap (raised from $149.75 on
-2026-11-02). A few manual diagnostic pods outside the runner (for example the $3.40 70B
-tuning pod) are not in that figure.
+- The whole platform on mock pods and a Stripe stub, with Docker: [the whole stack](docs/local-dev.md#the-whole-stack).
+- Tests: `uv run pytest -q` ([tests](docs/local-dev.md#tests)). The code is POSIX-first: on native Windows the gateway's tests do not collect, so pass the other test folders explicitly.
+- Real GPU runs cost money: run `bench plan` first and read [docs/runbook-runpod.md](docs/runbook-runpod.md) (AWS: [docs/runbook.md](docs/runbook.md)).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph Lab["Benchmark Lab (bench/)"]
-    Y["experiment YAML + model registry"] --> R["runner: plan, budget guard"]
-    R --> RP["RunPod pods"]
-    R --> AW["AWS EC2"]
-    R --> MK["mock GPU"]
-    RP --> EN["engines: vLLM, SGLang"]
-    AW --> EN
-    MK --> EN
-    EN --> LG["load generator: search at SLO"]
-    EN --> EV["evals, quality gate, logprob divergence"]
-    LG --> DB[("results DB + Parquet")]
+  subgraph Lab["Benchmark lab"]
+    Y["experiment YAML + model registry"] --> R["runner: cost estimate, budget guard"]
+    R --> GP["GPU hosts: RunPod pods or AWS EC2 instances, vLLM or SGLang"]
+    R --> MK["simulated engine (free)"]
+    GP --> LG["load search at the latency target"]
+    MK --> LG
+    GP --> EV["quality gate: evals, logprob divergence"]
+    MK --> EV
+    LG --> DB[("results DB")]
     EV --> DB
-    EN --> PF["profile windows: torch-profiler traces, bench profile analyze"]
     DB --> RE["reports, compare, reproduce, roofline"]
-    PF --> RE
   end
-  subgraph Platform["Platform (Phase 1 M1-M3; on AWS since 2026-12-02, mock backend)"]
-    CL["OpenAI SDK client"] --> GW["gateway: keys, rate limits, balance reserve"]
-    GW -->|mTLS| PP["pod proxy"]
-    PP --> PD["engine pod"]
-    PM["pool manager: replicas, idle stop"] --> PD
-    GW --> RD[("Redis")]
-    GW --> BL["billing: usage stream, double-entry ledger, Stripe Checkout in test mode (local stub in dev and tests)"]
-    BL --> PG[("Postgres")]
-    WB["web app: signup, keys, usage"] --> PG
-    TF["Terraform + deploy tooling for AWS (applied, serving jacamar.dev since 2026-12-02)"]
+  subgraph Platform["Platform: jacamar.dev"]
+    subgraph Box["one AWS box"]
+      CD["Caddy (HTTPS)"]
+      CD --> WB["web app: sign-in, keys, playground, usage, billing, models, admin"]
+      CD --> GW["gateway: keys, rate limits, balance reserve"]
+      GW --> RD[("Redis")]
+      GW --> BL["billing: usage stream, double-entry ledger, Stripe (test mode)"]
+      GW -->|mTLS| MP["mock pods on the box (default)"]
+      PM["pool manager: starts and stops pods, leases, pod certificates, idle stop"] --> MP
+    end
+    CL["OpenAI SDK client"] --> CD
+    BR["browser"] --> CD
+    BL --> PG[("Postgres on RDS")]
+    WB --> PG
+    GW -->|mTLS| RP["RunPod GPU pods: pod proxy + vLLM (paid test sessions)"]
+    PM --> RP
+    TF["Terraform + deploy tooling"] -.->|builds| Box
+    TF -.->|builds| PG
   end
-  RE -.->|prices from measured cost at SLO| GW
+  RE -.->|prices from measured cost| GW
 ```
 
-The platform code is in `services/` (gateway, billing, pod proxy, pool manager) and
-`apps/web/`; `infra/aws/` and `deploy/` hold the production stack's Terraform and deploy
-tooling (applied with M3 Stage B on 2026-12-02; the backend is still the mock). Its M1 acceptance runs on the local compose stack with mock pods
-([docs/phase1-m1-acceptance.md](docs/phase1-m1-acceptance.md)): gateway p50 added overhead 4.9 ms,
-0 micro-dollars of balance overshoot under 64 concurrent requests, a revoked key refused
-3 ms after the revoke commits, and usage in the ledger equal to the engine's token counts,
-including aborted streams and a killed pod.
+Code is in `bench/`, `services/` and `apps/web/`; Terraform and deploy tooling are in `infra/aws/` and `deploy/`. Where things run: [docs/phase1-runpod-plan.md](docs/phase1-runpod-plan.md#3-where-things-run); service interfaces: [docs/phase1-contracts.md](docs/phase1-contracts.md); security: [docs/security.md](docs/security.md).
 
-## Docs
+## What is and is not done
 
-- [docs/README.md](docs/README.md) indexes everything: architecture, local development,
-  running experiments, the quality gate, the cost model, the Phase 1 plan and specs,
-  runbooks, security, and how to add a model, engine, GPU type, workload or eval task.
-- [docs/writeups/70b-fp8-on-h100.md](docs/writeups/70b-fp8-on-h100.md): serving Llama
-  3.3 70B cheaply, from a cross-socket dead end to FP8 on H100.
-- [docs/perf/roofline-and-profiling.md](docs/perf/roofline-and-profiling.md): each decode
-  step against the hardware floor, and where the rest goes (GPU traces, 14d959e5).
-- [docs/perf/speculative-decoding.md](docs/perf/speculative-decoding.md): n-gram vs EAGLE3
-  drafts on chat and code edits.
-- [docs/archive/tensorrt-llm.md](docs/archive/tensorrt-llm.md): TensorRT-LLM results from
-  November 2026 (engine since removed).
-- [docs/PLAN.md](docs/PLAN.md): the overall plan and decisions.
+**Built and checked** (exceptions named in each line and under Not done)
+
+- Benchmark lab: of its 19 acceptance items, 16 met, 1 changed by a recorded decision, 1 deferred to a later phase by the original project brief, and 1 partly done (the results site, below) ([record](docs/phase0-acceptance.md)).
+- The whole platform on a laptop with mock GPUs: all ten checks passed. Gateway median added latency 4.9 ms; zero balance overshoot under 64 concurrent requests; a revoked key refused 3 ms after the revoke commits ([record](docs/phase1-m1-acceptance.md)).
+- The GPU pool manager, tested offline against fakes: the full-stack test run passed every check ([record](docs/phase1-m2-acceptance.md)).
+- The AWS deployment at jacamar.dev: live; its live acceptance checks, run from 2026-12-02 to 2026-12-08 (some passed only after a recorded failure and a fix, among them the secrets check), have all passed but one: the Stripe retry-and-resend check, which is partly done. On mock pods the gateway added a median of 6.294 ms ([record](docs/phase1-m3-acceptance.md)).
+
+**Not done**
+
+- Real models on the public API: not yet. Today every reply an outside API key gets comes from a mock engine, not a real model. Real GPUs ran only in paid test sessions on rented RunPod GPUs, started by hand, with every other account's API keys revoked first. Opening the API to outside users on real GPUs comes with a later milestone, the go-live (M5): not started ([plan](docs/phase1-runpod-plan.md#13-milestones-and-acceptance)).
+- Real GPUs behind the live gateway (milestone M4): closed as not passed; its verdict printed "M4 FAILED (exit 1)" on 2026-12-16 ([record](docs/phase1-m4-acceptance.md)). Its latency-under-load check, C10, runs each model at the lab's load through the gateway, straight to the pod, and against the engine called on the pod itself, and compares their TTFT and TPOT p95.
+  - Llama 3.3 70B in FP8 on two H100s, attempt 2 (2026-12-15): every driver item passed but C10 (one more, planned for the 8B only, did not apply), and C10 FAILED on three TTFT p95 rules (through the gateway 378.468 ms against a bound of 360.027 ms; straight to the pod, with the client's own connection set-up taken out, 353.161 against 349.997; the gateway against the direct path's 363.377 plus 10 ms, 378.468 against 373.377). The same two checks as the 8B's below were only partly made, and nobody watched the RunPod console during the session (a manual safety check the spec planned for the 70B). Attempt 1, earlier that day, stopped while its pod was starting (the driver's cold-start check failed, "weight download too slow": RunPod took 697 s to show the pod running), recorded as a slow-download bootstrap failure; C10 did not run in it. The FAIL stands until a later session measures a pass; the next planned step for the 70B is to fix what the diagnosis points at, then re-measure in one new paid 70B session ([what the diagnosis found](docs/phase1-m4-acceptance.md#what-the-read-only-diagnosis-found-not-a-verdict)).
+  - Qwen3-8B on one L40S (2026-12-14): the driver passed every item; two checks were only partly made: the pod proxies' half of the certificate-rollover log check (read over the rollover's own window, not the whole one), and the session's log scan. Seven earlier 8B attempts did not pass. Two, on release 076e3db (2026-12-05), stopped before C10: the first when RunPod refused the pool manager's key, the second when its pod failed its start. Five failed C10 (one of them, release 9cf1e8d, also failed the gateway's low-load overhead check, at 12.2 ms against under 10 ms; another, 24324b4, also failed the money check that compares the account balance's drop with the session's spend), and those FAILs stand; only one of them (release f6ed82b, a 0.132 ms miss) was about the pod-hop allowance below.
+  - C10's pod-hop allowance (the pod hop: TTFT p95 straight to the pod, with the client's own connection set-up taken out, less that of the same requests sent to the engine from the pod itself, less the network round trip) moved from 10 ms to 20 ms after a failed run (PR #160). The 2026-12-14 8B session measured the hop at 11.640 ms, so it would have missed the old 10 ms ([why it moved](docs/phase1-m4-acceptance.md#why-the-c10-pod-hop-allowance-moved-from-10-ms-to-20-ms)).
+- Pod certificate rollover on real GPU pods (replacing the certificate authority behind the gateway-to-pod mTLS): partly. On mock pods it passed in the AWS deployment's acceptance run ([record](docs/phase1-m3-acceptance.md)). In both 2026-12-14/15 sessions every request that failed during the rollover was a 503 with Retry-After while the pool manager restarted (3 on each model), which the check's current rule allows; it is partly because the pod proxies' logs were read over the rollover's own window only, not over the longer window the runbook names (to the end of the scan after the last step) ([record](docs/phase1-m4-acceptance.md)). A rollover with no failed request is planned for later.
+- Stripe webhook retries: partly done. The retry schedule is measured for one failing delivery; the resend limit and a second failing delivery are not yet ([record](docs/phase1-m3-acceptance.md)).
+- The RunPod client that the lab and the pool manager share moved to RunPod's REST API v2 after the old API went away. The lab's paid smoke run has not yet passed end to end on it, and some v2 checks have never been seen live ([spec](docs/runpod-v2-migration-spec.md), §9).
+- Re-running the headline findings by id: not possible. The database of the first 41 experiments was lost; their config hashes and image digests stay in [reports/](reports/) ([bench/budget.yaml](bench/budget.yaml)).
+- Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval; settling it needs more IFEval-like items or a second host, and has not been done ([write-up](docs/perf/speculative-decoding.md)).
+- A separate static benchmark-results site (not the jacamar.dev web app) and its waitlist form: built, not published; no waitlist backend ([docs/site.md](docs/site.md), [record](docs/phase0-acceptance.md)).
+- Live payments: payments run in Stripe test mode, so no real money changes hands ([record](docs/phase1-m3-acceptance.md)).
+- Google sign-in: not open yet. Its consent screen is recorded in Google's testing mode, which admits only listed test users; sign in with an email link instead ([AWS deployment record](docs/phase1-m3-acceptance.md), the secrets row, B4; [AWS deployment spec](docs/phase1-m3-spec.md), the Google OAuth client row).
+
+**What it costs**
+
+- Benchmark GPU spend has a $399.75 overall cap. It counts every billable run in the results database in use, plus two amounts carried over from databases no longer in use: $142.40 from the first 41 experiments (that database was lost) and $3.904562 from a later smoke test ([bench/budget.yaml](bench/budget.yaml)). Manual diagnostic pods run outside the bench runner are not in it (for example the $3.40 70B tuning pod in the [run notes](docs/benchmark-lab.md#70b-tuning)).
+- Real-GPU platform test spend (M4, 2026-12-05 to 2026-12-15): $21.1999 as counted by our test driver, against the $52.50 cap set for M4. RunPod's own bill: $20.7222 on the serving account, plus $0.3621 on the bench account for the FP8 smoke test, which the driver's count includes. The bench's other runs and AWS are not in it ([money table](docs/phase1-m4-acceptance.md#money)).
+- Hosting: about $102 a month at AWS list prices for the whole AWS platform (the box, now a c8g.large, plus RDS, storage, secrets and monitoring), an estimate, not a bill ([cost table](docs/phase1-m3-spec.md#14-costs-and-the-stage-b-cap)).
+
+## Docs and write-ups
+
+- Results: [all results](docs/benchmark-lab.md#headline-results) and the full run notes in [docs/benchmark-lab.md](docs/benchmark-lab.md).
+- Reports: every config hash and image digest, in [reports/](reports/) (their `bench reproduce` lines name runs from the lost database).
+- Write-ups: [70B FP8 on H100](docs/writeups/70b-fp8-on-h100.md), [roofline and profiling](docs/perf/roofline-and-profiling.md), [speculative decoding](docs/perf/speculative-decoding.md), and [TensorRT-LLM, November 2026; engine since removed](docs/archive/tensorrt-llm.md).
+- Method: [quality gate](docs/quality-gate.md), [cost model](docs/cost-model.md).
+- Platform: [plan](docs/phase1-runpod-plan.md), [contracts](docs/phase1-contracts.md), [security](docs/security.md), [local development](docs/local-dev.md).
+- Operations: [RunPod runbook](docs/runbook-runpod.md), [AWS runbook](docs/runbook.md), [platform runbook](docs/runbook-platform.md).
+- Acceptance records: [benchmark lab](docs/phase0-acceptance.md), [platform on a laptop](docs/phase1-m1-acceptance.md), [pool manager](docs/phase1-m2-acceptance.md), [AWS deployment](docs/phase1-m3-acceptance.md), [real GPUs](docs/phase1-m4-acceptance.md).
+- [docs/README.md](docs/README.md) is the docs index; [docs/PLAN.md](docs/PLAN.md) holds the plan and decisions.
 
 ## License
 
-Licensed under Apache-2.0.
+Licensed under Apache-2.0 ([LICENSE](LICENSE)).
