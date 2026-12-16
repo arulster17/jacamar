@@ -3,9 +3,9 @@
 Results up to 2026-12-16 (record of every release in
 [phase1-m4-acceptance.md](phase1-m4-acceptance.md)): M4 has not passed, and it was closed
 as not passed, with the 70B recorded as failed (the user's decision of 2026-12-15, §9 item
-31); its verdict printed "M4 FAILED (exit 1)" on 2026-12-16, and the closing's steps were
-all made but the operator EC2's stop (`user.txt` line 575; the record's line for it is in
-"Closing M4 (2026-12-15 on)"). After
+31); its verdict printed "M4 FAILED (exit 1)" on 2026-12-16, and the closing's steps L70,
+TD, LT, LL and V were made, and the operator EC2 was stopped (not terminated) on 2026-12-16
+at 09:58:03Z (`user.txt` line 575; the record, "Closing M4 (2026-12-15 on)"). After
 a0f7154: a paid probe pod on release 2bf3a65 (2026-12-11; not a gate session); the paid
 8B on e231259 (2026-12-12) FAILED C10; a paid trial pod on 8b8a19c (2026-12-13) could not
 read the engine cgroup's `nr_throttled` (§9 item 29); the paid 8B on f6ed82b
@@ -2840,7 +2840,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
     - M4 ends no earlier than its late money re-read, which needs the serving account untouched until then (line 568: no top-up).
     Owed after M4, by the user's earlier words (user.txt): line 62, "4. The 70B's customer price: I decide after M4. Record that the row is under my 20% rule until then; change nothing now."; line 133, "6. More draws: not now. Engine or config work: not now. The two free reads: after M4."; line 537, "The fix for a slow RunPod start waits until after M4: open an issue then, no work on it now."
 
-    Item 31's closing steps, as [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4 (2026-12-15 on)", records them: L70, attempt 2's billing-page look, on the user's words of 2026-12-15T17:12:02.092Z (user.txt line 607): "1. Yes: place those names as not charge lines for this look and the two later ones, and send the look answer from the read already made."; the driver: "look: pass; m4-70b.json's C18 is now PASS" (17:14:35Z). TD, the final teardown (2026-12-15T17:23:37Z to 17:24:43Z): exit 4, C18 `PENDING`, its MANUAL half 0 volumes, reaper dry run 0 targets, P1a and P1b OK. LT, its look (read taken 17:26:17Z): all 23 billed hours, each Total within $0.001 of the bill, no data-transfer line; "look: pass; m4-teardown.json's C18 is now PENDING". LL, the late money re-read (read taken 2026-12-16T08:06:26Z): balance $29.28, no Global Volumes rows, no data-transfer line; "look: pass; m4-teardown.json's C18 is now PASS". V, the verdict (2026-12-16T08:13:09Z to 08:13:12Z): its printed last line "M4 FAILED (exit 1)", exit 1. The operator EC2's state after the closing (line 575): the record's line for it.
+    Item 31's closing steps, as [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Closing M4 (2026-12-15 on)", records them: L70, attempt 2's billing-page look, on the user's words of 2026-12-15T17:12:02.092Z (user.txt line 607): "1. Yes: place those names as not charge lines for this look and the two later ones, and send the look answer from the read already made."; the driver: "look: pass; m4-70b.json's C18 is now PASS" (17:14:35Z). TD, the final teardown (2026-12-15T17:23:37Z to 17:24:43Z): exit 4, C18 `PENDING`, its MANUAL half 0 volumes, reaper dry run 0 targets, P1a and P1b OK. LT, its look (read taken 17:26:17Z): all 23 billed hours, each Total within $0.001 of the bill, no data-transfer line; "look: pass; m4-teardown.json's C18 is now PENDING". LL, the late money re-read (read taken 2026-12-16T08:06:26Z): balance $29.28, no Global Volumes rows, no data-transfer line; "look: pass; m4-teardown.json's C18 is now PASS". V, the verdict (2026-12-16T08:13:09Z to 08:13:12Z): its printed last line "M4 FAILED (exit 1)", exit 1. The operator EC2 (line 575): stopped, not terminated, at 2026-12-16T09:58:03Z by the steps of `m4ops/m4-70b-notes/close-m4/EC2-STOP-CHECK.md` (its condition (1) by the main session's reading in `ec2-stop-1/times.txt`), its root volume kept and attached, nothing deleted; a start needs the user's own yes.
 
 The questions as first asked:
 

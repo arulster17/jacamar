@@ -39,11 +39,12 @@ tell me. No bench/budget.yaml change now." The user's wording is "every item PAS
 plans C15 for the 8B only) and C18 PENDING; after its billing-page look (L70, the answer
 sent 2026-12-15T17:14:35Z) C18 is PASS, so every driver item is PASS but C10 (FAIL), with
 C15 N/A; in the record C19's proxy half and the session log scan (the user's "(a)") are
-partly, and the console watch was not run (section "The 70B, attempt 2"). The closing's steps were all made but the
-operator EC2's stop: L70; the final teardown (TD, 2026-12-15T17:23:37Z to 17:24:43Z), its
+partly, and the console watch was not run (section "The 70B, attempt 2"). The closing's
+steps were all made: L70; the final teardown (TD, 2026-12-15T17:23:37Z to 17:24:43Z), its
 look over all 23 billed hours (LT, read 17:26:17Z) and M4's late money re-read (LL, read
-2026-12-16T08:06:26Z), after which the teardown's C18 is PASS; and the verdict (V)
-(section "Closing M4 (2026-12-15 on)").
+2026-12-16T08:06:26Z), after which the teardown's C18 is PASS; the verdict (V); and the
+operator EC2's stop (stopped, not terminated, at 2026-12-16T09:58:03Z) (section "Closing M4
+(2026-12-15 on)").
 
 V, the verdict (`loom-m4-acceptance verdict`, 2026-12-16T08:13:09Z to 08:13:12Z, release
 ac675c6): its printed last line "M4 FAILED (exit 1)", exit 1; `m4-verdict.json` (sha256
@@ -474,8 +475,8 @@ $139.1086478533, no probe key left in the C3 folders, no FP8 smoke logs. Box at 
 release 24324b4, mode m3, trust bundle 1 CA `Loom pod CA 2026-12-09` (ad759c78, signer,
 expires 2028-12-08Z), 0 live pod rows, `pod-ca-next` empty, no in-progress marker. The
 operator EC2 `i-0afd71bb126207128` was still running then (planned then for deletion after
-M4). By the user's words of 2026-12-15 it is not deleted (section "Closing M4 (2026-12-15
-on)").
+M4). By the user's words of 2026-12-15 it is not deleted, and it was stopped, not
+terminated, on 2026-12-16 at 09:58:03Z (section "Closing M4 (2026-12-15 on)").
 
 ## Release a0f7154 (2026-12-10)
 
@@ -2137,10 +2138,46 @@ shows that path. But `cmd_plan` in `m4_acceptance.py` never reads `--json` for a
 after the plan read of 06:30:54Z (at the attempt-2 look 10:40:56Z, at TD 17:23:20Z and at LL
 2026-12-16T08:11:04Z) show no `m4-plan-*.json`; the listing after V, at 08:14:05Z, was made
 before V's plan read at 08:14:54Z. The run sheet's closing report to the user (H-verdict),
-which names the operator EC2's state, was not sent yet at that line, because the stop waits
-for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)).
+which names the operator EC2's state, was not sent yet at that line, because the stop then
+waited for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)); the
+stop was made at 09:58:03Z (next paragraph).
 
-PENDING-CLOSING: the operator EC2 `i-0afd71bb126207128`: stopped (not terminated) with the time, or left running with the reason told to the user (line 575).
+The operator EC2 `i-0afd71bb126207128` (`loom-m4-operator`): stopped, not terminated, on
+2026-12-16 (evidence `m4ops/m4-70b-notes/close-m4/ec2-stop-1/`; the steps of the check
+`close-m4/EC2-STOP-CHECK.md`, section (d)). The user's words that cover it (line 575), exact:
+"Stop the instance (not terminate) once no closing step needs it, if that is safe; otherwise
+leave it running and tell me." The check's verdict: "SAFE TO STOP once condition (1) holds,
+and then only if (2) holds at the time". Condition (1), by the main session's reading in
+`ec2-stop-1/times.txt` at 09:57:37Z, not the user's words: this record
+PR's fresh review had no finding open (review round 16, three fresh reviewers, each 0
+findings on the local head cbfbd32 of this branch, not pushed then), and no closing step
+needs anything only on the EC2 or only reachable from it (L70, TD, LT, LL and V did not use
+it; what is left of the closing reads nothing on it). The same line gives the main session's
+reading of the check's "final head": cbfbd32 held every closing result but this stop, and
+this record's two operator-EC2 lines could only be filled after the stop, with their own
+fresh review before the push. The run sheet's line "Never stop or start the operator EC2
+after this (C3's IP)" is read, by the check and by the main session, as guarding the kit's
+runs, which are over. Condition (2), the reads before (09:57:38Z to 09:57:49Z), each met its
+Need: state and public IP `running 54.205.174.42` (the IP read at 2026-12-15T04:10:03Z); 0
+SSM commands in progress; op-busy `[status Success, rc 0]`, `BENCH_RUN_PROCS 0`, `OP_PROCS
+0`, up 11 days, 24 min; the root volume `in-use gp3 30 True` (state, type, GiB, encrypted);
+type t4g.small with one block device, the EBS root vol-0ef6b3230f1c7fa28, DeleteOnTermination
+`True`; no instance store (`False`); no Elastic IP (`0`); stop protection off (`False`). The
+dry run (09:57:53Z) printed "DryRunOperation" ("Request would have succeeded, but DryRun flag
+is set."), exit 254, which the check expects of a dry run, and no "UnauthorizedOperation".
+The stop, a separate call, with no `--force`: at 09:58:03Z it printed `i-0afd71bb126207128
+running stopping`; the polls read `stopping` at 09:58:09Z and `stopped` at 09:58:25Z. The
+reads after: at 09:58:26Z `stopped None User initiated (2026-12-16 09:58:03 GMT) True` (no
+public IP; the profile `loom-m4-operator` still attached); at 09:58:27Z the root volume
+`in-use i-0afd71bb126207128 attached`, so it is kept and attached. The bench results DB is
+on that volume by the setup script's text (not read on the instance), so it is kept too. The
+public IP 54.205.174.42 is given up (auto-assigned, not an Elastic IP; a start gets a new
+one). The instance was not terminated, and nothing was deleted. No `bench/budget.yaml`
+change (line 575). Not known until a start: whether the SSM agent and postgresql come up by
+themselves (both enabled at setup, inferred: postgresql from the setup script's text, the
+agent from Amazon Linux 2023's default; the instance had not rebooted since its launch on
+2026-12-05: up 11 days, 24 min at 09:57:42Z). A start needs the user's own yes (the run
+sheet lists starting a stopped operator EC2 as not covered).
 
 M4's final money: after V, the driver's plan (`verdict-1/plan-after-v.txt`, 08:14:54Z, mode
 m3) printed "m4_to_date_usd": "21.1999", "open_cap_usd": "30.0501"
@@ -2157,10 +2194,11 @@ on the serving account after attempt 2: LIVE_COUNT 0 and no new serving_pods row
 After V: the user's words (line 576), "3. Merge the record PR when it is green and freshly
 reviewed with no finding open." (that its merge waits until after V is the operator's
 reading of line 567's order, not the user's words), and (line 577) "4. The "only M4-path
-PRs" freeze ends at the verdict." The operator EC2 is not deleted (line 575): it is to be
+PRs" freeze ends at the verdict." The operator EC2 is not deleted (line 575): it was to be
 stopped, not terminated, once no closing step needs it and if that is safe, and otherwise
 left running with the user told; it read `running` at 2026-12-15T10:14:03Z
-(`m4ops/m4-70b-notes/close-m4/EC2-STOP-CHECK.md` line 116, output not kept). No
+(`m4ops/m4-70b-notes/close-m4/EC2-STOP-CHECK.md` line 116, output not kept), and it was
+stopped, not terminated, at 2026-12-16T09:58:03Z (above). No
 `bench/budget.yaml` change now (line 575), and no top-up (line 568). Before V, by the
 operator's order (its message of 09:35:05.906Z, `user.txt` line 590; not the user's words),
 exact: "No deploy, `images` build, rehearsal or mock-pod wake on the box until the verdict is
@@ -2410,7 +2448,8 @@ B7. Coming back to the 70B (the fixes the diagnosis points at, then one paid 70B
 re-measure) is the next step after M4's closing and presentability; it is written in
 .claude/post-m4-efficiency-handoff.md, section 7 and "Suggested order"." Until a later 70B
 session measures a pass, the 70B's C10 is a FAIL. No top-up and no next 70B inside M4
-(line 568). The operator EC2 stays, for that 70B (line 575).
+(line 568). The operator EC2 stays, for that 70B (line 575): stopped, not terminated, since
+2026-12-16T09:58:03Z; a start needs the user's own yes.
 
 Owed after M4, by the user's earlier words:
 - The slow RunPod start (line 537): "The fix for a slow RunPod start waits until after M4:
