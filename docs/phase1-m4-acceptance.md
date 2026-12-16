@@ -2118,8 +2118,10 @@ copy of `release.json` in the box's acceptance folder before the driver runs; no
 was made after this read to show it. The plan read after attempt 2
 (`70b-2/plan-after.txt`, started 06:30:54Z) did the same: the box listing of 10:40:56Z
 (`70b-2/look-1/status-pre-look.txt`) shows that file at 2026-12-15T06:30:55. The audit's line
-also says the plan read "rewrote the box's m4-plan-70b.json"; by this record's reading of the
-code and the listings, that is wrong. deploy.py names a report file for a plan,
+also says the plan read "rewrote the box's m4-plan-70b.json"; that is wrong, and a correction
+at 2026-12-16T09:37:15Z in the same file says those words came from the audit and are not
+supported. The correction rests on the release's code and the box listings, told below, and
+it says: "Not re-read on the box by the main session." deploy.py names a report file for a plan,
 `m4-plan-70b.json`, and passes it to the driver as `--json`, which is why the plan's print
 shows that path. But `cmd_plan` in `m4_acceptance.py` never reads `--json` for a plain
 `plan`; it only prints, and writes no file. The box listings of the acceptance folder made
