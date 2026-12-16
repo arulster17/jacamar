@@ -40,7 +40,8 @@ plans C15 for the 8B only) and C18 PENDING; after its billing-page look (L70, th
 sent 2026-12-15T17:14:35Z) C18 is PASS, so every driver item is PASS but C10 (FAIL), with
 C15 N/A; in the record C19's proxy half and the session log scan (the user's "(a)") are
 partly, and the console watch was not run (section "The 70B, attempt 2"). The closing's
-steps were all made: L70; the final teardown (TD, 2026-12-15T17:23:37Z to 17:24:43Z), its
+steps were made, except the record PR (line 567 lists it; it is this PR, not merged at this
+record's head): L70; the final teardown (TD, 2026-12-15T17:23:37Z to 17:24:43Z), its
 look over all 23 billed hours (LT, read 17:26:17Z) and M4's late money re-read (LL, read
 2026-12-16T08:06:26Z), after which the teardown's C18 is PASS; the verdict (V); and the
 operator EC2's stop (stopped, not terminated, at 2026-12-16T09:58:03Z) (section "Closing M4
@@ -2140,7 +2141,9 @@ after the plan read of 06:30:54Z (at the attempt-2 look 10:40:56Z, at TD 17:23:2
 before V's plan read at 08:14:54Z. The run sheet's closing report to the user (H-verdict),
 which names the operator EC2's state, was not sent yet at that line, because the stop then
 waited for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)); the
-stop was made at 09:58:03Z (next paragraph).
+stop was made at 09:58:03Z (next paragraph). Neither H-verdict nor the one line to the user
+after the stop that the check's "Where to record" asks for has a send recorded in
+`verdict-1/times.txt` or `ec2-stop-1/times.txt` at this record's head.
 
 The operator EC2 `i-0afd71bb126207128` (`loom-m4-operator`): stopped, not terminated, on
 2026-12-16 (evidence `m4ops/m4-70b-notes/close-m4/ec2-stop-1/`; the steps of the check
@@ -2148,36 +2151,44 @@ The operator EC2 `i-0afd71bb126207128` (`loom-m4-operator`): stopped, not termin
 "Stop the instance (not terminate) once no closing step needs it, if that is safe; otherwise
 leave it running and tell me." The check's verdict: "SAFE TO STOP once condition (1) holds,
 and then only if (2) holds at the time". Condition (1), by the main session's reading in
-`ec2-stop-1/times.txt` at 09:57:37Z, not the user's words: this record
-PR's fresh review had no finding open (review round 16, three fresh reviewers, each 0
-findings on the local head cbfbd32 of this branch, not pushed then), and no closing step
-needs anything only on the EC2 or only reachable from it (L70, TD, LT, LL and V did not use
-it; what is left of the closing reads nothing on it). The same line gives the main session's
-reading of the check's "final head": cbfbd32 held every closing result but this stop, and
-this record's two operator-EC2 lines could only be filled after the stop, with their own
-fresh review before the push. The run sheet's line "Never stop or start the operator EC2
-after this (C3's IP)" is read, by the check and by the main session, as guarding the kit's
-runs, which are over. Condition (2), the reads before (09:57:38Z to 09:57:49Z), each met its
-Need: state and public IP `running 54.205.174.42` (the IP read at 2026-12-15T04:10:03Z); 0
-SSM commands in progress; op-busy `[status Success, rc 0]`, `BENCH_RUN_PROCS 0`, `OP_PROCS
-0`, up 11 days, 24 min; the root volume `in-use gp3 30 True` (state, type, GiB, encrypted);
-type t4g.small with one block device, the EBS root vol-0ef6b3230f1c7fa28, DeleteOnTermination
-`True`; no instance store (`False`); no Elastic IP (`0`); stop protection off (`False`). The
-dry run (09:57:53Z) printed "DryRunOperation" ("Request would have succeeded, but DryRun flag
-is set."), exit 254, which the check expects of a dry run, and no "UnauthorizedOperation".
-The stop, a separate call, with no `--force`: at 09:58:03Z it printed `i-0afd71bb126207128
-running stopping`; the polls read `stopping` at 09:58:09Z and `stopped` at 09:58:25Z. The
-reads after: at 09:58:26Z `stopped None User initiated (2026-12-16 09:58:03 GMT) True` (no
-public IP; the profile `loom-m4-operator` still attached); at 09:58:27Z the root volume
-`in-use i-0afd71bb126207128 attached`, so it is kept and attached. The bench results DB is
-on that volume by the setup script's text (not read on the instance), so it is kept too. The
-public IP 54.205.174.42 is given up (auto-assigned, not an Elastic IP; a start gets a new
-one). The instance was not terminated, and nothing was deleted. No `bench/budget.yaml`
-change (line 575). Not known until a start: whether the SSM agent and postgresql come up by
-themselves (both enabled at setup, inferred: postgresql from the setup script's text, the
-agent from Amazon Linux 2023's default; the instance had not rebooted since its launch on
-2026-12-05: up 11 days, 24 min at 09:57:42Z). A start needs the user's own yes (the run
-sheet lists starting a stopped operator EC2 as not covered).
+`ec2-stop-1/times.txt` at 09:57:37Z, not the user's words: this record PR's fresh review had
+no finding open (review round 16, three fresh reviewers, each 0 findings on the local head
+cbfbd32 of this branch, not pushed then), and no closing step needs anything only on the EC2
+or only reachable from it (L70, TD, LT, LL and V did not use it; what is left of the closing
+reads nothing on it). The same line gives the main session's reading of the check's "final
+head": cbfbd32 held every closing result but this stop, and "the record's two operator-EC2
+lines can only be filled after the stop, and they get their own fresh review before the push".
+At cbfbd32 those were the two `PENDING-CLOSING` lines for the operator EC2, one in this record
+and one in `CLAUDE.md`. In the event, the stop's text went into four files in commit b15a859:
+this record, `CLAUDE.md`, `docs/PLAN.md` and the spec. The run sheet's line "Never stop or
+start the operator EC2 after this (C3's IP)" is read, by the check and by the main session, as
+guarding the kit's runs, which are over. Condition (2), the reads before (09:57:38Z to
+09:57:49Z), each met its Need but for one gap told below: state and public IP `running
+54.205.174.42` (the IP read at 2026-12-15T04:03:06Z, `70b-2/op-describe.txt`, and written in
+`70b-2/times.txt` at 04:10:03Z); 0 SSM commands in progress; op-busy `[status Success, rc 0]`,
+`BENCH_RUN_PROCS 0`, `OP_PROCS 0`, up 11 days, 24 min; the root volume `in-use gp3 30 True`
+(state, type, GiB, encrypted); type t4g.small with one block device, the EBS root
+vol-0ef6b3230f1c7fa28, DeleteOnTermination `True`; no instance store (`False`); no Elastic IP
+(`0`); stop protection off (`False`). The gap: the check's Need asks that each file's last
+line be `== exit 0 at <UTC>`, and `03-op-busy.txt` has no such line, because the check's own
+command for 03 pipes through `tee` and writes none. The main session took 03's `[status
+Success, rc 0]` in its place. That is its own reading, and `ec2-stop-1/times.txt` (09:58:02Z,
+"each as its Need") does not record the gap. The dry run (09:57:53Z) printed "DryRunOperation"
+("Request would have succeeded, but DryRun flag is set."), exit 254, which the check expects
+of a dry run, and no "UnauthorizedOperation". The stop, a separate call, with no `--force`: at
+09:58:03Z it printed `i-0afd71bb126207128 running stopping`; the polls read `stopping` at
+09:58:09Z and `stopped` at 09:58:25Z. The reads after: at 09:58:26Z `stopped None User
+initiated (2026-12-16 09:58:03 GMT) True` (no public IP; the profile `loom-m4-operator` still
+attached); at 09:58:27Z the root volume `in-use i-0afd71bb126207128 attached`, so it is kept
+and attached. The bench results DB is on that volume by the setup script's text (not read on
+the instance), so it is kept too. The public IP 54.205.174.42 is given up (auto-assigned, not
+an Elastic IP). That a start gets a new one is inferred from AWS behaviour, as the check
+labels it, not measured. The instance was not terminated, and nothing was deleted. No
+`bench/budget.yaml` change (line 575). Not known until a start: whether the SSM agent and
+postgresql come up by themselves (both enabled at setup, inferred: postgresql from the setup
+script's text, the agent from Amazon Linux 2023's default; the instance had not rebooted since
+its launch on 2026-12-05: up 11 days, 24 min at 09:57:42Z). A start needs the user's own yes
+(the run sheet lists starting a stopped operator EC2 as not covered).
 
 M4's final money: after V, the driver's plan (`verdict-1/plan-after-v.txt`, 08:14:54Z, mode
 m3) printed "m4_to_date_usd": "21.1999", "open_cap_usd": "30.0501"
