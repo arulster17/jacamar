@@ -5,9 +5,10 @@ Byte-exact copies of files from the operator's folder, put here by the user's no
 8B reports and pod_hop.py, so the figures can be reproduced." Item 4 names only those three
 files. The 70B attempt 2's report was added by the operator, for item 5's "add the 70B's
 three when they exist" (the same note, `user.txt` line 527). The three reports are copied
-as they are, pod ids, pod IPs and balances included, by the user's yes of
-2026-12-15T17:12:02.092Z (`user.txt` line 608): "2. Yes: push the three reports as they
-are." The section they back:
+as they are, with pod ids, pod IPs, the serving account's balances and RunPod's per-hour
+billing records, and the box's and the operator EC2's IPs (already public or on `main`), by
+the user's yes of 2026-12-15T17:12:02.092Z (`user.txt` line 608): "2. Yes: push the three
+reports as they are." The section they back:
 [phase1-m4-acceptance.md](../../phase1-m4-acceptance.md), "Why the C10 pod-hop allowance
 moved from 10 ms to 20 ms"; full detail in [phase1-m4-spec.md](../../phase1-m4-spec.md)
 §9 item 30.

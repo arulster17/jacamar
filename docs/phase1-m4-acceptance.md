@@ -178,7 +178,11 @@ words in `decisions/user.txt`, which every section from 2026-12-11 on quotes by 
 5cf9076d...b56512d8), `m4ops/m4-ac675c6/evidence/` (`8b-1/`: `m4-8b.json` before the C18
 look f8834579...a5379dfc, `look-1/m4-8b-after-look-1.json` after it 727fdf62...e019a646) and
 `m4ops/m4-ac675c6-70b/evidence/` (`fp8-1/`, `70b-1/`, `70b-2/`; `m4-70b.json`
-66f67dc4...46b60289 for attempt 1 and 10718f79...ee4ed116 for attempt 2). The 70B
+66f67dc4...46b60289 for attempt 1 and 10718f79...ee4ed116 for attempt 2;
+`70b-2/look-1/m4-70b-after-look-1.json` 7bd5cf4b...8c6412cd after its look; the closing:
+`td-1/` (`m4-teardown.json` 6670cd8b...dfee47bb), `lt-1/`, `ll-1/`
+(`late-1/m4-teardown-after-late-1.json` 29b377b2...84b36fec) and `verdict-1/`
+(`m4-verdict.json` 3edbfabd...e3d4450b)). The 70B
 diagnoses are in `m4ops/m4-70b-notes/` (`diag-70b-1/DIAGNOSIS.txt`,
 `diag-70b-2/DIAGNOSIS.txt`); the closing's conflicts and kit change in
 `m4ops/m4-70b-notes/close-m4/`. The two 8B reports named above, the 70B attempt 2's
@@ -186,9 +190,10 @@ report and `pod_hop.py` are copied, byte for byte, into
 [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/). The user's note, line 526, item
 4, names the two 8B reports and `pod_hop.py`; the 70B attempt 2's report is the operator's
 addition, for item 5's "add the 70B's three when they exist" (line 527). The three reports
-are copied as they are, pod ids, pod IPs and balances included, by the user's yes of
-2026-12-15T17:12:02.092Z (line 608): "2. Yes: push the three reports as they are." No
-other evidence file is copied into the repo.
+are copied as they are, with pod ids, pod IPs, the serving account's balances and RunPod's
+per-hour billing records, and the box's and the operator EC2's IPs (already public or on
+`main`), by the user's yes of 2026-12-15T17:12:02.092Z (line 608): "2. Yes: push the three
+reports as they are." No other evidence file is copied into the repo.
 "Not measured" means nobody saw it.
 
 ## Stages on release 24324b4
@@ -1865,8 +1870,9 @@ names down for LT and LL) had its fresh check (that check ended at 17:30:31Z, be
 recorded 17:26:37Z; the main session's reading: the answer rested on the user's words of
 line 607 and on unchanged, checked scripts); the page's "Start date (UTC)" is read as list
 A's "Start date" under its Daily label, the same column (17:26:37Z, the main session's
-decision); and the helper started at 10:41Z had no watcher left by 17:12Z, so it took no
-exit job and was stopped by pid at 17:21:23Z (recorded 17:21:51Z, the main session's
+decision); and the helper started at 10:41Z had no watcher left by 17:12Z, so no exit job
+was written for it (it could have taken none), and it was stopped by pid at 17:21:23Z
+(recorded 17:21:51Z, the main session's
 decision: a deviation from L2's exit-job line and from TD's precondition "L2's exit job
 taken"; TD went ahead without that exit job: its first line, 17:22:27Z, has helper-jobs at
 UNTAKEN_JOBS 0, newest 054, and its box call started at 17:23:37Z, `td-1/times.txt`). The

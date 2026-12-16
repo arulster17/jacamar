@@ -63,7 +63,7 @@ and the NO-GO at 17:27:07Z names both, and the pair not like-for-like, as its re
 ([phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Release a0f7154 (2026-12-10)"). Later
 that day the box moved to c8g.large and the paid 8B session on a0f7154 (20:09:42Z to
 22:20:37Z) FAILED C10 (driver exit 1, 20 PASS, C18 PENDING; M4 to date $3.6251 by the
-driver); the FAIL stands for a0f7154, and what the next 8B session needs is in §9
+driver); the FAIL stands for a0f7154, and what the next 8B session then needed is in §9
 answer 19 and [phase1-m4-acceptance.md](phase1-m4-acceptance.md), "Release a0f7154
 (2026-12-10)". On 2026-12-11 the user set M4's driver cap and M4 total to one number,
 $52.50, and the serving files' guard to $29.50 (§9 answers 23 and 24; §6), and confirmed
@@ -99,7 +99,7 @@ and B7 (2026-12-07)"). B7's status and what closes it: its row in
 2026-12-08 (release 24324b4, mode m3: the rollover under load with both halves read over
 the whole window, both positive controls found, and every recreate window's failures
 recorded with step and cause), so P1 as amended by the user on 2026-12-07 is met (B7 stays
-partly, which that change allows); the next M4 session also still needs M4's other
+partly, which that change allows); each later M4 session also needed M4's other
 prerequisites and, since the 9cf1e8d session failed C10 and C11, the rule for re-runs after
 a FAIL (§3 stop rules; CLAUDE.md, "Re-runs after a FAIL"). Done since:
 P5 (the serving account: funded with $50 by the user, 2026-12-04, §9 Q8; auto-pay and
@@ -167,7 +167,7 @@ all of them hold (C0 checks the ones it can see).
 
 | # | Prerequisite | Where it is tracked |
 |---|---|---|
-| P1 | M3 Stage B done: the box up on a release of `main`, B1-B26 passed; as amended by the user on 2026-12-07 ("why though. can we continue dev assumign b7 behaves? i dont want to wait weeks for this"): the B1-B26 items must pass, except B7, which may stay partly | Met as amended (2026-12-08), not as written (B7 partly): recorded done 2026-12-03, corrected 2026-12-05 (B7, B20, m3-a partly) and 2026-12-06 (B4 FAIL: the RDS master user secret was readable by `loom-admin`); m3-a passed on 2026-12-06, and B4 the same day after its fix (PR #81, applied; all 15 secrets refuse both of the user's profiles, 30 of 30), so B7 and B20 (partly) remained; B20 passed on 2026-12-08 (release 24324b4, mode m3). Under P1 as amended (2026-12-07; the scope, as the operator told it back to the user, and no wider: M4 may run before B7 passes; B7 stays recorded as partly until the B7 session actually measures it; B20 is still required before the paid M4 runs; if B7's measurement later shows a problem, it is fixed in billing, and M4's results don't change): B7's status and what closes it are in its row, with no early pass; with B20's pass P1 as amended is met; the next M4 session also still needs M4's other prerequisites and, since the 9cf1e8d session failed C10 and C11, the rule for re-runs after a FAIL; [phase1-m3-acceptance.md](phase1-m3-acceptance.md), Stage B table; [PLAN.md](PLAN.md), Decisions, "P1 and B7 (2026-12-07)" |
+| P1 | M3 Stage B done: the box up on a release of `main`, B1-B26 passed; as amended by the user on 2026-12-07 ("why though. can we continue dev assumign b7 behaves? i dont want to wait weeks for this"): the B1-B26 items must pass, except B7, which may stay partly | Met as amended (2026-12-08), not as written (B7 partly): recorded done 2026-12-03, corrected 2026-12-05 (B7, B20, m3-a partly) and 2026-12-06 (B4 FAIL: the RDS master user secret was readable by `loom-admin`); m3-a passed on 2026-12-06, and B4 the same day after its fix (PR #81, applied; all 15 secrets refuse both of the user's profiles, 30 of 30), so B7 and B20 (partly) remained; B20 passed on 2026-12-08 (release 24324b4, mode m3). Under P1 as amended (2026-12-07; the scope, as the operator told it back to the user, and no wider: M4 may run before B7 passes; B7 stays recorded as partly until the B7 session actually measures it; B20 is still required before the paid M4 runs; if B7's measurement later shows a problem, it is fixed in billing, and M4's results don't change): B7's status and what closes it are in its row, with no early pass; with B20's pass P1 as amended is met; the next M4 session (then) also still needs M4's other prerequisites and, since the 9cf1e8d session failed C10 and C11, the rule for re-runs after a FAIL; [phase1-m3-acceptance.md](phase1-m3-acceptance.md), Stage B table; [PLAN.md](PLAN.md), Decisions, "P1 and B7 (2026-12-07)" |
 | P2 | M4-1, the pod CA rollover | Done (PR #27); plan §13, "M4 prerequisites from M3" |
 | P3 | `openssh-client` in the poolmgr image (`OpenSshExec` runs `ssh`, `cli.py:209`) | Done (PR #30; `services/poolmgr/Dockerfile:17`) |
 | P4 | The gateway-to-pod RTT metric in the gateway's Prometheus endpoint | Done (PR #31; `loom_gateway_upstream_rtt_seconds`, `loom_gateway/metrics.py:129-130`) |
