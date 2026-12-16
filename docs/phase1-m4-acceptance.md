@@ -1993,7 +1993,9 @@ pods 0 and networkVolumes 0 (17:24:19Z). The driver: C18 `PENDING` (62.1 s) with
 `checked_at` 2026-12-15T17:23:41.173037Z (after the 70B's 05:23:33.127967Z), 70 rows, 0
 live, serving spend $20.8376 since M4's first paid C0, its money from the second
 `teardown-money` (settled 06:27:00.538599Z); "incomplete (exit 4)"; it exited 4 at
-17:24:43Z. `m4-teardown.json` sha256
+17:24:43Z. That exit time is by the box clock, from the driver's own exit line; the sent
+time 17:24:45Z above is the time noted on the PC, by the PC clock (`td-1/times.txt`), as for
+LL below. `m4-teardown.json` sha256
 6670cd8b60c2182698eef3db76412eab4fc84cca6f84cab0624f5de8dfee47bb. check-report teardown
 exit 4 (`td-1/check-td.txt`): "RESULT: teardown C18 PENDING (the console look over M4's
 billed hours and/or M4's late re-read are still owed: c18-look --phase teardown [--kind
@@ -2022,8 +2024,9 @@ SXM plus L40S, and in the 70B's three hours H100 SXM equals that Total, e.g. $4.
 open (17:30:31Z); `c18-look --phase teardown --kind look` started at 17:30:33Z, the answer
 is recorded as sent at 17:31:01Z, and the driver printed "look: pass; m4-teardown.json's
 C18 is now PENDING" and exited 4 at 17:31:00Z: the look passed and the late re-read was
-still owed. check-report teardown exit 4, looks [["2026-12-15T17:30:59.859182+00:00",
-"pass"]] (`lt-1/look-1/check-after-look-1.txt`). Among the 23 hours: the f6ed82b 8B's three
+still owed. The sent time 17:31:01Z is by the PC clock (`lt-1/times.txt`); by the box clock
+the driver recorded the look at 17:30:59.859182Z and exited at 17:31:00Z. check-report
+teardown exit 4, looks [["2026-12-15T17:30:59.859182+00:00", "pass"]] (`lt-1/look-1/check-after-look-1.txt`). Among the 23 hours: the f6ed82b 8B's three
 and attempt 1's one (2026-12-15T00:00Z, Total $2.348 against the bill
 2.348099816939793546); those sessions' own C18 stay `PENDING`, never a pass. The helper was
 closed after this read (exit job 059 taken; its processes stopped by pid at 17:32Z).
@@ -2116,10 +2119,13 @@ was made after this read to show it. The plan read after attempt 2
 (`70b-2/plan-after.txt`, started 06:30:54Z) did the same: the box listing of 10:40:56Z
 (`70b-2/look-1/status-pre-look.txt`) shows that file at 2026-12-15T06:30:55. The audit's line
 also says the plan read "rewrote the box's m4-plan-70b.json"; by this record's reading of the
-code and the listings, that is wrong. A plain `plan` writes no report file (`cmd_plan` in
-`m4_acceptance.py`; the header of `verdict-1/plan-after-v.sh`), and no box listing of the
-acceptance folder in this record (at the attempt-2 look, TD, LL and after V) shows any
-`m4-plan-*.json`. The run sheet's closing report to the user (H-verdict),
+code and the listings, that is wrong. deploy.py names a report file for a plan,
+`m4-plan-70b.json`, and passes it to the driver as `--json`, which is why the plan's print
+shows that path. But `cmd_plan` in `m4_acceptance.py` never reads `--json` for a plain
+`plan`; it only prints, and writes no file. The box listings of the acceptance folder made
+after the plan read of 06:30:54Z (at the attempt-2 look 10:40:56Z, at TD 17:23:20Z and at LL
+2026-12-16T08:11:04Z) show no `m4-plan-*.json`; the listing after V, at 08:14:05Z, was made
+before V's plan read at 08:14:54Z. The run sheet's closing report to the user (H-verdict),
 which names the operator EC2's state, was not sent yet at that line, because the stop waits
 for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)).
 
