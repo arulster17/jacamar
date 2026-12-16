@@ -1940,9 +1940,10 @@ driver item PASS ... An order, not a pass rule (B3).") and the failed-70B branch
 STOP / no merge", both for attempt 2 only, with the kit's teardown script changed to match
 (line 574). No pass rule, limit or need of the final
 steps was changed (`close-m4/KIT-CHANGE.md`); the release's driver never needed a passed 70B
-for its teardown and verdict. The kit change had three rounds of fresh checks, the last
-with no blocking finding; of their 16 non-blocking findings, 12 were fixed and 4 were not
-taken by the main session (three stricter-optional script points and a comment in
+for its teardown and verdict. The kit change had three rounds of fresh checks: round 1 had
+18 findings, one of them blocking; round 2 had 14, none blocking; round 3 had no blocking
+finding and 16 non-blocking ones. Of round 3's 16, 12 were fixed and 4 were not taken by
+the main session (three stricter-optional script points and a comment in
 `env.sh`), and a fresh check of the fixes found no finding open (recorded 11:09:45Z,
 `70b-2/times.txt`; `close-m4/KIT-CHANGE.md`). L70 began at 10:40:39Z, while the kit change
 was still in its fresh check, and its read was taken at 10:45:26Z: the main session's
