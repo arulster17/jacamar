@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [status.md](status.md): what is built and checked, what is not done, and what it costs (the detail behind the top-level README).
+- [api.md](api.md): using the API: accounts, models, prices, cold starts, cost headers.
 - [PLAN.md](PLAN.md): decisions, stack, phase plan, Postgres schemas, registry schema, open questions.
 - [architecture.md](architecture.md): Phase 0 components, data flow, module contracts, where each measurement lives.
 - [phase1-runpod-plan.md](phase1-runpod-plan.md): Phase 1 serving on RunPod: where things run, gateway-to-pod security, replicas, costs, milestones; M1, M2 and M3 Stage A are merged into `main`.

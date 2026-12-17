@@ -72,6 +72,9 @@ Markers (`pytest.ini`): `postgres`, `redis`, `slow`, `network` and `acceptance` 
 deselected unless asked for with `-m network` or `-m acceptance`).
 Default per-test timeout is 120 s.
 
+The code is POSIX-first: on native Windows the gateway's tests do not collect, so pass
+the other test folders explicitly (for example `uv run pytest -q bench/tests services/billing/tests`).
+
 ## Platform (Phase 1)
 
 ### Tests
@@ -265,6 +268,9 @@ uv run bench db upgrade
 mkdir -p results && export LOOM_DATABASE_URL=sqlite:///results/loom.db
 ```
 
+In PowerShell (not covered by CI), the line without Docker is
+`New-Item -ItemType Directory -Force results; $env:LOOM_DATABASE_URL = "sqlite:///results/loom.db"; $env:PYTHONUTF8 = "1"`.
+
 ## Mock experiments end to end
 
 ```bash
@@ -281,6 +287,9 @@ quality suite (`bench/experiments/suites/mock-smoke.yaml`) on both and gates
 exercises the cost math and the budget guard but never counts toward the overall cap.
 `time_scale: 0.01` makes the simulated GPU 100× faster than real time, so the numbers
 are plumbing checks, not benchmarks.
+
+Real GPU runs cost money: run `bench plan` first and read [runbook-runpod.md](runbook-runpod.md)
+(AWS: [runbook.md](runbook.md)).
 
 Other mock runs:
 
