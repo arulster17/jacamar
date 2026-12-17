@@ -356,7 +356,7 @@ async def test_engine_lost_mid_stream_is_not_a_clean_end(certs, aborting_engine,
 
 
 async def test_health_is_503_when_engine_is_down(certs, start_proxy):
-    dead_port = testing_ports.refused_port()  # held, never listening: always refused
+    dead_port = testing_ports.refused_port()  # refuses connections
     _, port = await start_proxy(dead_port)
     async with gateway_client(certs, port) as http:
         health = await http.get("/health", headers=auth(certs), extensions=pod_ext())

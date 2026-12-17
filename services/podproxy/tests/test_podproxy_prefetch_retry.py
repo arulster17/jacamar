@@ -19,7 +19,6 @@ import importlib.util
 import os
 import re
 import shutil
-import socket
 import ssl
 import subprocess
 import sys
@@ -36,6 +35,7 @@ from typing import Any
 import pytest
 import yaml
 
+from loom_platform.testing_ports import refused_port
 from loom_podproxy import bundle
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -333,14 +333,13 @@ def test_it_stores_each_wheel_where_the_builder_reads_it(
     assert stored == cache / wheel.sha256 / FILENAME
     assert stored.read_bytes() == BODY
     # The builder's own fetch() takes it from the cache: pointed at a port that refuses
-    # connections (bound, never listening, and held until both fetches are done, so no
-    # other socket can take it), it fails when it goes to the network.
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        dead = wheel_at(f"http://127.0.0.1:{s.getsockname()[1]}/{FILENAME}")
-        assert bundle.fetch(dead, cache) == BODY
-        with pytest.raises(urllib.error.URLError):
-            bundle.fetch(dead, None)
+    # connections (testing_ports.refused_port), it fails when it goes to the network.
+    # Refused, not dropped: URLError also wraps a connect timeout, so the cause is checked.
+    dead = wheel_at(f"http://127.0.0.1:{refused_port()}/{FILENAME}")
+    assert bundle.fetch(dead, cache) == BODY
+    with pytest.raises(urllib.error.URLError) as refused:
+        bundle.fetch(dead, None)
+    assert isinstance(refused.value.reason, ConnectionRefusedError), refused.value.reason
 
 
 def test_it_downloads_every_wheel_even_when_cached(
