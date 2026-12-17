@@ -2,7 +2,7 @@
 # Validated by loom_bench.site.config. See docs/site.md.
 
 title: Loom
-repo_url: https://github.com/arulster17/loom
+repo_url: https://github.com/arulster17/jacamar
 
 waitlist:
   # Where the signup form posts. While null the site shows "Waitlist opens soon"

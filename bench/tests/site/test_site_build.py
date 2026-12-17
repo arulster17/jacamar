@@ -313,6 +313,16 @@ def test_site_config_from_yaml(tmp_path):
     assert 'method="get"' in index and 'name="addr" type="email"' in index
 
 
+@pytest.mark.parametrize("repo_url", [REPO_URL, f"{REPO_URL}.git", f"{REPO_URL}.git/"])
+def test_harness_clone_lines(empty_db, tmp_path, repo_url):
+    export(empty_db, tmp_path / "data")
+    build_site(tmp_path / "data", tmp_path / "out", SiteConfig(repo_url=repo_url))
+    harness = _text(tmp_path / "out", "harness.html")
+    assert f"git clone {REPO_URL}.git\ncd jacamar\n" in harness
+    assert ".git.git" not in harness
+    assert f'<a class="button" href="{REPO_URL}">' in harness
+
+
 def test_build_refuses_to_clobber_unrelated_directory(empty_db, tmp_path):
     export(empty_db, tmp_path / "data")
     (tmp_path / "out").mkdir()
