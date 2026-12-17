@@ -4,8 +4,6 @@ What is built and checked, what is not done, and what it costs. The acceptance r
 
 ## Built and checked
 
-Exceptions are named in each line and under [Not done](#not-done).
-
 ### The platform at jacamar.dev
 
 - Live at [jacamar.dev](https://jacamar.dev) since 2026-12-02.
@@ -48,9 +46,8 @@ Exceptions are named in each line and under [Not done](#not-done).
 ### Real GPUs behind the live gateway (M4)
 
 - Closed as not passed; its verdict printed "M4 FAILED (exit 1)" on 2026-12-16 ([record](phase1-m4-acceptance.md)).
-- In paid test sessions, Qwen3-8B on one L40S GPU and Llama 3.3 70B in FP8 on two H100s have served through the gateway to rented RunPod pods over mutual TLS.
-- Its latency-under-load check, C10, runs each model at the lab's load through the gateway, straight to the pod, and against the engine called on the pod itself.
-- C10 compares their TTFT and TPOT p95.
+- In paid test sessions, Qwen3-8B in BF16 on one L40S GPU and Llama 3.3 70B in FP8 on two H100s have served through the gateway to rented RunPod pods over mutual TLS.
+- Its latency-under-load check, C10, runs each model at the lab's load through the gateway, straight to the pod, and against the engine called on the pod itself, and compares their p95 time to first token (TTFT) and time per output token (TPOT).
 
 #### Llama 3.3 70B in FP8 on two H100s
 
@@ -72,12 +69,19 @@ Exceptions are named in each line and under [Not done](#not-done).
 - Two checks were only partly made: the pod proxies' half of the certificate-rollover log check (read over the rollover's own window, not the whole one), and the session's log scan.
 - In that session, at the lab's load for that setup (2.2134 req/s of chat), the gateway path's TTFT p95 was 401.125 ms against 401.552 ms calling the pod directly, with a TPOT p95 of 41.428 ms ([record](phase1-m4-acceptance.md#c10-in-detail-ac675c6-8b)).
 - At low load the gateway added a median of 3.998 ms.
-- Seven earlier 8B attempts did not pass.
-- Two, on release 076e3db (2026-12-05), stopped before C10: the first when RunPod refused the pool manager's key, the second when its pod failed its start.
-- Five failed C10, and those FAILs stand.
-- One of the five (release 9cf1e8d) also failed the gateway's low-load overhead check, at 12.2 ms against under 10 ms.
-- Another (24324b4) also failed the money check that compares the account balance's drop with the session's spend.
-- Only one of the five (release f6ed82b, a 0.132 ms miss) was about the pod-hop allowance below.
+Seven earlier 8B attempts did not pass. Five of them failed C10, and those FAILs stand ([release history](phase1-m4-acceptance.md#release-history-2026-12-05-to-2026-12-15)).
+
+| Release | Date | Result |
+|---|---|---|
+| 076e3db | 2026-12-05 | stopped before C10: RunPod refused the pool manager's key |
+| 076e3db | 2026-12-05 | stopped before C10: its pod failed its start |
+| 9cf1e8d | 2026-12-05 | C10 FAIL; also failed the gateway's low-load overhead check, at 12.2 ms against under 10 ms |
+| 24324b4 | 2026-12-09 | C10 FAIL; also failed the money check that compares the account balance's drop with the session's spend |
+| a0f7154 | 2026-12-10 | C10 FAIL |
+| e231259 | 2026-12-12 | C10 FAIL |
+| f6ed82b | 2026-12-13/14 | C10 FAIL, by 0.132 ms on the direct path at the 10 ms pod-hop allowance then in force |
+
+Of the five, the f6ed82b miss is the one that bears on the pod-hop allowance below.
 
 #### The pod-hop allowance
 
@@ -89,7 +93,7 @@ Exceptions are named in each line and under [Not done](#not-done).
 
 - Replacing the certificate authority behind the gateway-to-pod mTLS: partly.
 - On mock pods it passed in the AWS deployment's acceptance run ([record](phase1-m3-acceptance.md)).
-- In both 2026-12-14/15 sessions every request that failed during the rollover was a 503 with Retry-After while the pool manager restarted (3 on each model), which the check's current rule allows.
+- In the 2026-12-14 (8B) and 2026-12-15 (70B) sessions every request that failed during the rollover was a 503 with Retry-After while the pool manager restarted (3 on each model), which the check's current rule allows.
 - It is partly because the pod proxies' logs were read over the rollover's own window only, not over the longer window the runbook names (to the end of the scan after the last step) ([record](phase1-m4-acceptance.md)).
 - A rollover with no failed request is planned for later.
 
@@ -98,10 +102,8 @@ Exceptions are named in each line and under [Not done](#not-done).
 - Stripe webhook retries: partly done. The retry schedule is measured for one failing delivery; the resend limit and a second failing delivery are not yet ([record](phase1-m3-acceptance.md)).
 - The RunPod client that the lab and the pool manager share moved to RunPod's REST API v2 after the old API went away.
 - The lab's paid smoke run has not yet passed end to end on v2, and some v2 checks have never been seen live ([spec](runpod-v2-migration-spec.md), §9).
-- Re-running the headline findings by id: not possible. The database of the first 41 experiments was lost; their config hashes and image digests stay in [reports/](../reports/) ([bench/budget.yaml](../bench/budget.yaml)).
-- The reports' `bench reproduce` lines name runs from that lost database.
-- Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval ([write-up](perf/speculative-decoding.md)).
-- Settling that verdict needs more IFEval-like items or a second host, and has not been done.
+- Re-running the headline findings by id: not possible. The database of the first 41 experiments was lost, and the reports' `bench reproduce` lines name runs from it; their config hashes and image digests stay in [reports/](../reports/) ([bench/budget.yaml](../bench/budget.yaml)).
+- Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval, and settling that verdict needs more IFEval-like items or a second host, which has not been done ([write-up](perf/speculative-decoding.md)).
 - A separate static benchmark-results site (not the jacamar.dev web app) and its waitlist form: built, not published; no waitlist backend ([site.md](site.md), [record](phase0-acceptance.md)).
 - Live payments: payments run in Stripe test mode, so no real money changes hands ([record](phase1-m3-acceptance.md)).
 - Google sign-in: not open yet; sign in with an email link instead.
@@ -118,8 +120,8 @@ Exceptions are named in each line and under [Not done](#not-done).
 
 ### Real-GPU platform test spend (M4, 2026-12-05 to 2026-12-15)
 
-- $21.1999 as counted by our test driver, against the $52.50 cap set for M4 ([money table](phase1-m4-acceptance.md#money)).
-- RunPod's own bill: $20.7222 on the serving account, plus $0.3621 on the bench account for the FP8 smoke test, which the driver's count includes.
+- $21.1999 by the test driver's count, against the $52.50 cap set for M4 ([money table](phase1-m4-acceptance.md#money)).
+- RunPod's own bill: $20.7222 on the serving account, plus $0.3621 billed on the bench account for the FP8 smoke test (the driver's count includes it as $0.3623).
 - The bench's other runs and AWS are not in it.
 
 ### Hosting
