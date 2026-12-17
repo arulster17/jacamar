@@ -47,7 +47,7 @@ What is built and checked, what is not done, and what it costs. The acceptance r
 
 - Closed as not passed; its verdict printed "M4 FAILED (exit 1)" on 2026-12-16 ([record](phase1-m4-acceptance.md)).
 - In paid test sessions, Qwen3-8B in BF16 on one L40S GPU and Llama 3.3 70B in FP8 on two H100s have served through the gateway to rented RunPod pods over mutual TLS.
-- Its latency-under-load check, C10, runs each model at the lab's load through the gateway, straight to the pod, and against the engine called on the pod itself, and compares their p95 time to first token (TTFT) and time per output token (TPOT).
+- Its latency-under-load check, C10, runs each model at the lab's load through the gateway, straight to the pod, and against the engine called on the pod itself, and compares their p95 time to first token (TTFT), p95 time per output token (TPOT) and tokens per second.
 
 #### Llama 3.3 70B in FP8 on two H100s
 
@@ -69,6 +69,7 @@ What is built and checked, what is not done, and what it costs. The acceptance r
 - Two checks were only partly made: the pod proxies' half of the certificate-rollover log check (read over the rollover's own window, not the whole one), and the session's log scan.
 - In that session, at the lab's load for that setup (2.2134 req/s of chat), the gateway path's TTFT p95 was 401.125 ms against 401.552 ms calling the pod directly, with a TPOT p95 of 41.428 ms ([record](phase1-m4-acceptance.md#c10-in-detail-ac675c6-8b)).
 - At low load the gateway added a median of 3.998 ms.
+
 Seven earlier 8B attempts did not pass. Five of them failed C10, and those FAILs stand ([release history](phase1-m4-acceptance.md#release-history-2026-12-05-to-2026-12-15)).
 
 | Release | Date | Result |

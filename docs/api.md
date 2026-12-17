@@ -20,7 +20,7 @@ For a streaming example with the OpenAI Python SDK, see the [README](../README.m
 
 ## Models
 
-| Model id | Precision | GPU |
+| Model id | Precision | GPU (paid test sessions) |
 |---|---|---|
 | `qwen3-8b` | BF16 | 1x L40S |
 | `llama-3.3-70b-instruct-fp8` | FP8 | 2x H100 |
