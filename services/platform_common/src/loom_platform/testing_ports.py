@@ -13,8 +13,8 @@ started on a number) takes its ports from here:
   (SO_REUSEADDR, never listening) until the process ends, so nothing else can take it
   in between, and the service's listener, which sets SO_REUSEADDR before its bind, binds
   beside it. Each number is handed out once per process.
-- `refused_port()`: a port nothing listens on (connections are refused) and nothing can
-  bind, for the life of the process.
+- `refused_port()`: a port nothing listens on (connections are refused) and, on Linux,
+  nothing can bind, for the life of the process.
 - `block_port()`: probe, close, return, for a consumer that may not set SO_REUSEADDR
   (Docker's host-port publish). Safer than `bind(0)`: see "The block" below.
 - `held_port()`: the context-manager form of #94 (a reservation held while the block runs,
@@ -37,8 +37,11 @@ Linux only, the bind-beside rules: a SO_REUSEADDR listener binds beside a non-li
 SO_REUSEADDR socket, and a socket without SO_REUSEADDR is shut out by any bound socket.
 Windows gives SO_REUSEADDR another meaning (a socket with it can bind beside any
 non-exclusive socket), so there `refused_port`'s "nothing can bind it" and
-`reserved_port`'s hold are not guarantees; off Linux, `reserved_port` hands out a probed
-and closed block port like `block_port`. CI runs on Linux, and
+`reserved_port`'s hold are not guarantees. macOS drops a SYN sent to a port held by a
+bound, non-listening socket instead of refusing it, so a connect there waits until the
+kernel gives up (measured: about 7.8 s, then ETIMEDOUT) and `refused_port`'s hold does not
+refuse. Off Linux, `reserved_port` and `refused_port` hand out a probed and closed block
+port like `block_port`. CI runs on Linux, and
 services/platform_common/tests/test_platform_m3_held_port.py checks each rule there.
 
 Outside pytest-xdist (no PYTEST_XDIST_WORKER), the process takes the whole block. When a
@@ -49,7 +52,8 @@ the call raises RuntimeError. Nothing here ever falls back to a port outside the
 Two pytest sessions on one machine: worker `gwN` of each gets the same block. On Linux
 `reserved_port`, `refused_port` and `held_port` (while held) stay safe, because the other
 session's probe skips every port bound here. A `block_port` number, a released
-`held_port` number and, off Linux, a `reserved_port` number are not bound after the call,
+`held_port` number and, off Linux, a `reserved_port` or `refused_port` number are not
+bound after the call,
 so the other session can be handed the same number. CI runs one session per runner.
 
 Standard library only, and it imports nothing else from loom_platform (not
@@ -217,6 +221,8 @@ class PortBlock:
 
     def refused_port(self) -> int:
         """See the module function `refused_port`."""
+        if self.platform != "linux":
+            return self.block_port()
         with self._lock:
             s = self._take(reuse_after_bind=False, once=True)
             self._kept.append(s)
@@ -307,11 +313,18 @@ def reserved_port() -> int:
 
 
 def refused_port() -> int:
-    """A port on 127.0.0.1 that refuses every connection until the process ends: bound
-    without SO_REUSEADDR, never listening, held. On Linux no socket, with SO_REUSEADDR or
-    without, can bind it meanwhile; on Windows a socket with SO_REUSEADDR can bind beside a
-    non-exclusive socket, so there that is not a guarantee. Each number is handed out once
-    per process; raises RuntimeError when the block is used up."""
+    """A port on 127.0.0.1 that refuses every connection until the process ends.
+
+    On Linux: bound without SO_REUSEADDR, never listening, held; no socket, with
+    SO_REUSEADDR or without, can bind it meanwhile. Each number is handed out once per
+    process; raises RuntimeError when the block is used up.
+
+    Off Linux (macOS, Windows) it behaves like `block_port`: the number is probed, closed
+    and returned, not held, so it refuses because nothing is bound to it. A hold would not
+    refuse on macOS, which drops a SYN sent to a bound, non-listening socket (the connect
+    times out after about 7.8 s, measured), and on Windows a socket with SO_REUSEADDR can
+    bind beside a non-exclusive socket, so a hold there would not shut other sockets out
+    anyway."""
     return default_block().refused_port()
 
 

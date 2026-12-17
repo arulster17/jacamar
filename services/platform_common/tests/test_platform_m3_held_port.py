@@ -28,7 +28,8 @@ These tests check what the module relies on to close both:
 - R7: uvloop's `loop.create_server(host, port)` and a uvicorn `Server` (the gateway's
   loop="uvloop", http="httptools") bind and serve beside a hold;
 - the allocator: each number handed out once, inside this worker's block, a held port
-  skipped, a loud error when the block is used up or too small, and the off-Linux branch.
+  skipped, a loud error when the block is used up or too small, the off-Linux branch, and
+  a `refused_port` that refuses a connection on every platform.
 Not covered, by design: a socket elsewhere that names a held port explicitly with
 SO_REUSEADDR could bind it; nothing on the runner names ports in that range.
 
@@ -235,6 +236,29 @@ def test_off_linux_reserved_port_hands_out_a_closed_block_number(own_block, plat
             with socket.socket() as s:
                 s.bind(("127.0.0.1", port))  # nothing holds it
                 assert s.getsockname()[1] == port
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_off_linux_refused_port_hands_out_a_closed_block_number(own_block, platform):
+    """macOS drops a SYN sent to a bound, non-listening socket (the connect times out),
+    so off Linux the number is probed and closed: nothing is bound to it, and a connect
+    is refused."""
+    with _allocator(own_block[:3], platform) as alloc:
+        first, second = alloc.refused_port(), alloc.refused_port()
+        assert first != second and {first, second} <= set(own_block[:3]), (first, second)
+        assert alloc.kept_ports() == []  # not held: probed, closed, returned
+        for port in (first, second):
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", port))  # nothing holds it
+                assert s.getsockname()[1] == port
+
+
+def test_a_refused_port_refuses_a_connection_on_this_platform():
+    """Refused, not dropped: on macOS a held, non-listening port made the connect time out
+    (TimeoutError after about 7.8 s) instead of raising ConnectionRefusedError."""
+    port = refused_port()
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(("127.0.0.1", port), timeout=10).close()
 
 
 # ------------------------------------------------------------------ R1-R3 (#94)
