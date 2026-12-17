@@ -146,10 +146,12 @@ locals {
   # repos/arulster17/jacamar/actions/oidc/customization/sub): owner and repository are
   # named and also given by their numeric ids, so another repository that takes the name
   # (different id) cannot assume the role. The name-only form was refused at Stage B
-  # (2026-12-02). The subject also holds the current names: the repository was renamed
-  # from `loom` to `jacamar` (2026-12-17), which changes the name part of the subject and
-  # not the ids, so this trust must change in step with a rename (the images build fails
-  # between the rename and the apply of this change).
+  # (2026-12-02). The subject also holds the names: it names the repository `jacamar`,
+  # the name the repository takes in the rename planned for 2026-12-17 (it was `loom`
+  # before). A rename changes the name part of the subject and not the ids, so until the
+  # rename is made this trust does not match the repository, and this trust must change in
+  # step with any rename: the images build cannot assume the role from whichever comes
+  # first, the rename or the apply of this change, until the other is done.
   github_subject = "repo:arulster17@43119840/jacamar@1405157455:environment:platform-images"
 }
 

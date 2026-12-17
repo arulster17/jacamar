@@ -77,7 +77,8 @@ class SiteConfig(BaseModel):
 
     @property
     def repo(self) -> str:
-        return str(self.repo_url).rstrip("/")
+        """The repository's web address, with no trailing `/` or `.git`."""
+        return str(self.repo_url).rstrip("/").removesuffix(".git")
 
 
 def load_site_config(path: Path | str | None = None) -> SiteConfig:
