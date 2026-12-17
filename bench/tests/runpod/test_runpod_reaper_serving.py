@@ -482,7 +482,7 @@ def test_an_s3_error_reaps_nothing_that_run(broken_s3: None) -> None:
 
 
 def test_an_unreachable_s3_reaps_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    dead = refused_port()  # held, never listening: always refused
+    dead = refused_port()  # refuses connections (testing_ports.refused_port)
     _clear_reaper_env(monkeypatch)
     monkeypatch.setenv("AWS_ENDPOINT_URL_S3", f"http://127.0.0.1:{dead}")
     monkeypatch.setenv("AWS_MAX_ATTEMPTS", "1")
@@ -717,7 +717,7 @@ def _probe(env: dict[str, str]) -> dict[str, Any]:
         "mounts": {},
     }
     base = {k: v for k, v in os.environ.items() if not k.startswith(("LOOM_", "AWS_"))}
-    dead = refused_port()  # held, never listening: always refused
+    dead = refused_port()  # refuses connections (testing_ports.refused_port)
     out = subprocess.run(
         [sys.executable, "-c", _PROBE, rl.__file__, json.dumps([pod])],
         env={

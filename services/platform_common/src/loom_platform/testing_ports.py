@@ -53,8 +53,8 @@ Two pytest sessions on one machine: worker `gwN` of each gets the same block. On
 `reserved_port`, `refused_port` and `held_port` (while held) stay safe, because the other
 session's probe skips every port bound here. A `block_port` number, a released
 `held_port` number and, off Linux, a `reserved_port` or `refused_port` number are not
-bound after the call,
-so the other session can be handed the same number. CI runs one session per runner.
+bound after the call, so the other session can be handed the same number. CI runs one
+session per runner.
 
 Standard library only, and it imports nothing else from loom_platform (not
 `loom_platform.testing`, which imports pytest, psycopg and redis), so every test

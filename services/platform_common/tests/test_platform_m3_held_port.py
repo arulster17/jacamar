@@ -251,14 +251,18 @@ def test_off_linux_refused_port_hands_out_a_closed_block_number(own_block, platf
             with socket.socket() as s:
                 s.bind(("127.0.0.1", port))  # nothing holds it
                 assert s.getsockname()[1] == port
+        for port in (first, second):
+            with pytest.raises(ConnectionRefusedError):
+                socket.create_connection(("127.0.0.1", port), timeout=2).close()
 
 
 def test_a_refused_port_refuses_a_connection_on_this_platform():
     """Refused, not dropped: on macOS a held, non-listening port made the connect time out
-    (TimeoutError after about 7.8 s) instead of raising ConnectionRefusedError."""
+    (TimeoutError after about 7.8 s) instead of raising ConnectionRefusedError. A refusal
+    on loopback is immediate, so 2 s only bounds how long a regression takes to fail."""
     port = refused_port()
     with pytest.raises(ConnectionRefusedError):
-        socket.create_connection(("127.0.0.1", port), timeout=10).close()
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
 
 
 # ------------------------------------------------------------------ R1-R3 (#94)
