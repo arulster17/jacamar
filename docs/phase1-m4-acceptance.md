@@ -3,26 +3,29 @@
 **M4 has not passed, and it was closed as not passed: its verdict printed "M4 FAILED (exit
 1)" on 2026-12-16.** The 70B's attempt 2 on release
 ac675c6 (2026-12-15) FAILED C10. The 70B's C10 is a FAIL until a session measures a pass.
-The 8B on ac675c6 (2026-12-14) has every driver item PASS; partly: C19's proxy half (read
-over C19's own window, not over the runbook's whole window) and the session log scan (the
-user's "(a)"). Seven 8B attempts came before it. Two, on release 076e3db (2026-12-05),
-stopped early, before C10: the first at C7 with $0 spent (the serving manager's key got 401
-on GraphQL), the second when its pod failed its bootstrap (section "Earlier attempts,
-kept"). The other five ran C10 and FAILED, and those FAILs stand: 9cf1e8d (2026-12-05) C10
-and C11; this record keeps no diagnosis of it: its C10 data had shown a new TCP and TLS
-connection per stream (PR #72, in 24324b4, changed that), and the engine's own TTFT p95 was
-about 430 ms, above the Lab's 360.9 ms high; its pass rules were found loose, so no PASS of
-it carries over (section "Earlier attempts, kept"); 24324b4 (2026-12-09) C10
-rules (b) and (c), with two engine pauses inside gateway windows and 11.1 to 12.2 ms more
-gateway-path time than direct outside the pod round trip, by its diagnosis (why the engine
-paused: not measured), and C18's money (|1.1908 - 1.2434| = 0.0526 > 0.05, the balance
-read 93 s after the last pod was gone); a0f7154 (2026-12-10) C10 rules (a),
-(b) and (c), with five engine stops in C10 (sampler kernels compiled mid-traffic, by its
-diagnosis) and rule (a) 16.9 ms over its bound with no stop in any direct repetition (the
-diagnosis names no measured product fix for this part); e231259 (2026-12-12) C10 rules (a),
-(b) and (c), the engine slower in prompt work on that pod, why: not known; f6ed82b
-(2026-12-13/14) C10 rule (a) only, by 0.132 ms at the 10 ms pod-hop allowance then in force,
-no measured cause (no diagnosis was made). Only that last one bears on the allowance.
+
+| Model | Result | Failing item | Numbers | Money |
+|---|---|---|---|---|
+| 8B (Qwen3-8B), release ac675c6, 2026-12-14 | partly: the driver passed every item (C18 after its look); two checks were only partly made: C19's proxy half and the session log scan | none by the driver | C10 held: rule (a) direct D' TTFT p95 396.609 ms against its bound 404.969 ms at the 20 ms allowance (at the old 10 ms it would have missed by 1.640 ms) | $1.5905 by the driver; $1.5822 settled by RunPod |
+| 70B (Llama 3.3 70B FP8), release ac675c6, attempt 2, 2026-12-15 | FAIL: C10; every other driver item PASS (C18 after its look), C15 N/A; partly: C19's proxy half and the session log scan; the console watch was not run | C10 | TTFT p95: (c) gateway 378.468 > 360.027 ms; (a) direct D' 353.161 > 349.997 ms; (b) gateway 378.468 > direct 363.377 + 10 = 373.377 ms | $8.2780 by the driver; $8.2286 settled by RunPod |
+| M4 as a whole, verdict of 2026-12-16 | FAILED: "M4 FAILED (exit 1)" | the 70B's C10 | `m4-verdict.json`: `passed` false, `exit_code` 1, failures exactly "m4-70b.json: the session did not pass: c10 FAIL" | $21.1999 to date by the driver, of the $52.50 cap (open cap $30.0501) |
+
+C10, the load test, sends the same requests (the request set and rate of the model's Phase 0
+benchmark row, the Lab) three ways on the same pod: through the gateway (G), straight to the
+pod (D), and from a client on the pod itself straight to the engine (the bare arm, B); it
+passes only if the direct path (rule (a); its TTFT is read as D', with the client's own
+connection handshakes taken out) and the gateway path (rule (c)) stay within fixed
+allowances of the bare engine on TTFT p95 (time to first token; plus the measured network
+round trip), TPOT p95 (time per output token) and tokens per second, the gateway's TTFT p95
+is at most 10 ms over the direct path's (rule (b)), and the smaller checks (c2, (r) and the
+error limits) hold.
+
+The driver passed every item of the 8B session on ac675c6 (2026-12-14), C18 after its look,
+but two checks were only partly made: C19's proxy half was read over C19's own window, not
+over the runbook's whole window, and the session log scan (the user's "(a)") was only partly
+made.
+
+## The closing decision, the verdict and the money
 
 The user's decision of 2026-12-15, in their message at 08:51:36.731Z (a pasted block; `user.txt` line 567, in the
 folder `m4ops/m4-2bf3a65/evidence/decisions/`): "1. D, stop M4's 70B here. My decision: no
@@ -40,9 +43,10 @@ plans C15 for the 8B only) and C18 PENDING; after its billing-page look (L70, th
 sent 2026-12-15T17:14:35Z) C18 is PASS, so every driver item is PASS but C10 (FAIL), with
 C15 N/A; in the record C19's proxy half and the session log scan (the user's "(a)") are
 partly, and the console watch was not run (section "The 70B, attempt 2"). The closing's
-steps were made, except the record PR (line 567 lists it; it is this PR, not merged at this
-record's head): L70; the final teardown (TD, 2026-12-15T17:23:37Z to 17:24:43Z), its
-look over all 23 billed hours (LT, read 17:26:17Z) and M4's late money re-read (LL, read
+steps were made, the record PR included (line 567 lists it; it is PR #162, merged on
+2026-12-16T10:32:26Z as 4aa012a): L70; the final teardown (TD, 2026-12-15T17:23:37Z to
+17:24:43Z), its look over all 23 billed hours (LT, read 17:26:17Z) and M4's late money
+re-read (LL, read
 2026-12-16T08:06:26Z), after which the teardown's C18 is PASS; the verdict (V); and the
 operator EC2's stop (stopped, not terminated, at 2026-12-16T09:58:03Z) (section "Closing M4
 (2026-12-15 on)").
@@ -54,6 +58,90 @@ ac675c6): its printed last line "M4 FAILED (exit 1)", exit 1; `m4-verdict.json` 
 "m4-70b.json: the session did not pass: c10 FAIL", incomplete and inconclusive empty. The
 70B's C10 FAIL stands, and no limit was changed. M4 to date after it: $21.1999 by the
 driver of the $52.50 cap (open cap $30.0501), unchanged since attempt 2.
+
+M4 to date after attempt 2, and still after the verdict (2026-12-16): $21.1999 by the
+driver of the $52.50 cap (open cap $30.0501);
+the serving balance's drop since the $50 baseline, $20.7221501164, equals RunPod's per-pod
+bill, $20.7221500567, within $0.0000001; $0.3623 of M4 to date is the FP8 smoke, paid by
+the bench account (section "Money").
+
+## What M4 is, and the evidence
+
+M4 is the first real-pod serving run: one Qwen3-8B pod, then one Llama 3.3 70B FP8 pod,
+each through the real gateway on the M3 box, with the FP8 smoke between them
+([phase1-m4-spec.md](phase1-m4-spec.md); §3 order and stop rules, §4 items C0-C19, §6
+money, §7 driver, §9 the user's answers). The earlier releases' attempts (076e3db and
+9cf1e8d, 2026-12-05) are kept below, with their failures.
+
+Evidence: the driver's reports (`/var/lib/loom/acceptance/` on the box, copied to the
+operator's folder `m4ops/m4-24324b4/evidence/` on the PC: `rehearsal-1/`, `8b-1/`,
+`teardown-1/`), the read-only diagnosis (`m4ops/m4-24324b4/analysis-8b-1/`,
+`DIAGNOSIS-SUMMARY.md`) and the user's words with their times (`8b-1/user.txt`,
+`teardown-1/user.txt`). Reports: `m4-rehearse.json` sha256 43542a18...16f4cbe8,
+`m4-8b.json` 2acb8db6...b6b28753, `m4-teardown.json` dff0ec8c...946325d6, `m4-verdict.json`
+700f4245...b5caf874, `m4-start.json` bef980cc...fc916491. Every number below is from those
+files, except those about 2026-12-10 (release a0f7154): they are from the operator's folder
+`m4ops/m4-a0f7154/evidence/` (section "Release a0f7154 (2026-12-10)", with its report's
+sha256), and the merge and run times from GitHub, except some of the user's words of that
+day and their times, and the operator's answer of about 17:35Z with the state it records,
+which that section says come from the operator's session notes. The box-type trial and
+the 8B session on a0f7154 rest on the same folder: `trial-m8g-medium-0/` to
+`trial-c8g-large-3/`, the trial run sheet `m4ops/m4-a0f7154/trial/TRIAL-RUNSHEET.md`, and
+`8b-2/` (report `m4-8b.json` sha256 fdde32f4...78073d0f; `user.txt`, `times.txt`,
+`gonogo.md`, `check.txt`, `switch-m3.txt`; the read-only diagnosis `diag/DIAGNOSIS.md`),
+as each section names.
+
+From 2026-12-11 on, each release has its own operator folder on the PC, and the sections
+below name the stage folders in it: `m4ops/m4-2bf3a65/evidence/` (`deploy-1/`, `scan-1/`,
+`rehearsal-1/`, `probe-1/` with `m4-probe.json` sha256 52a6cb1c...859099df; the user's
+words in `decisions/user.txt`, which every section from 2026-12-11 on quotes by line),
+`m4ops/m4-e231259/evidence/` (`8b-1/`, its report after the C18 look
+`8b-1/look-1/m4-8b-after-look-1.json` sha256 93e6ad09...73090ed5, its diagnosis
+`8b-1/diag/DIAGNOSIS.md`), `m4ops/m4-8b8a19c/evidence/` (`trial-1/`, `m4-probe.json`
+904ed87f...579e3160, its diagnosis `trial-1/diag/OPTIONS.txt`), `m4ops/m4-f6ed82b/evidence/`
+(`trial-1/` with `m4-probe.json` 2a1cfd15...0ac1310b; `8b-1/` with `m4-8b.json`
+5cf9076d...b56512d8), `m4ops/m4-ac675c6/evidence/` (`8b-1/`: `m4-8b.json` before the C18
+look f8834579...a5379dfc, `look-1/m4-8b-after-look-1.json` after it 727fdf62...e019a646) and
+`m4ops/m4-ac675c6-70b/evidence/` (`fp8-1/`, `70b-1/`, `70b-2/`; `m4-70b.json`
+66f67dc4...46b60289 for attempt 1 and 10718f79...ee4ed116 for attempt 2;
+`70b-2/look-1/m4-70b-after-look-1.json` 7bd5cf4b...8c6412cd after its look; the closing:
+`td-1/` (`m4-teardown.json` 6670cd8b...dfee47bb), `lt-1/`, `ll-1/`
+(`late-1/m4-teardown-after-late-1.json` 29b377b2...84b36fec) and `verdict-1/`
+(`m4-verdict.json` 3edbfabd...e3d4450b)). The 70B
+diagnoses are in `m4ops/m4-70b-notes/` (`diag-70b-1/DIAGNOSIS.txt`,
+`diag-70b-2/DIAGNOSIS.txt`); the closing's conflicts and kit change in
+`m4ops/m4-70b-notes/close-m4/`. The two 8B reports named above, the 70B attempt 2's
+report and `pod_hop.py` are copied, byte for byte, into
+[evidence/m4-c10-allowance/](evidence/m4-c10-allowance/). The user's note, line 526, item
+4, names the two 8B reports and `pod_hop.py`; the 70B attempt 2's report is the operator's
+addition, for item 5's "add the 70B's three when they exist" (line 527). The three reports
+are copied as they are, with pod ids, pod IPs, the serving account's balances and RunPod's
+per-hour billing records, and the box's and the operator EC2's IPs (already public or on
+`main`), by the user's yes of 2026-12-15T17:12:02.092Z (line 608): "2. Yes: push the three
+reports as they are." No other evidence file is copied into the repo.
+"Not measured" means nobody saw it.
+
+## Release history (2026-12-05 to 2026-12-15)
+
+The 8B session on ac675c6 (2026-12-14) is the 8B row of the table at the top.
+Seven 8B attempts came before it. Two, on release 076e3db (2026-12-05),
+stopped early, before C10: the first at C7 with $0 spent (the serving manager's key got 401
+on GraphQL), the second when its pod failed its bootstrap (section "Earlier attempts,
+kept"). The other five ran C10 and FAILED, and those FAILs stand: 9cf1e8d (2026-12-05) C10
+and C11; this record keeps no diagnosis of it: its C10 data had shown a new TCP and TLS
+connection per stream (PR #72, in 24324b4, changed that), and the engine's own TTFT p95 was
+about 430 ms, above the Lab's 360.9 ms high; its pass rules were found loose, so no PASS of
+it carries over (section "Earlier attempts, kept"); 24324b4 (2026-12-09) C10
+rules (b) and (c), with two engine pauses inside gateway windows and 11.1 to 12.2 ms more
+gateway-path time than direct outside the pod round trip, by its diagnosis (why the engine
+paused: not measured), and C18's money (|1.1908 - 1.2434| = 0.0526 > 0.05, the balance
+read 93 s after the last pod was gone); a0f7154 (2026-12-10) C10 rules (a),
+(b) and (c), with five engine stops in C10 (sampler kernels compiled mid-traffic, by its
+diagnosis) and rule (a) 16.9 ms over its bound with no stop in any direct repetition (the
+diagnosis names no measured product fix for this part); e231259 (2026-12-12) C10 rules (a),
+(b) and (c), the engine slower in prompt work on that pod, why: not known; f6ed82b
+(2026-12-13/14) C10 rule (a) only, by 0.132 ms at the 10 ms pod-hop allowance then in force,
+no measured cause (no diagnosis was made). Only that last one bears on the allowance.
 
 On release 24324b4 the paid
 8B session of 2026-12-09 (00:13:37Z to 01:23:42Z) failed C10 and C18: the driver exited 1
@@ -137,66 +225,6 @@ its look (L70, 2026-12-15T17:14:35Z); in the record C19's proxy half
 and the session log scan are partly, and the console watch was not run.
 Sections "The 70B, attempt 1 (2026-12-15, paid)" and "The 70B, attempt 2 (2026-12-15,
 paid)".
-
-M4 to date after attempt 2, and still after the verdict (2026-12-16): $21.1999 by the
-driver of the $52.50 cap (open cap $30.0501);
-the serving balance's drop since the $50 baseline, $20.7221501164, equals RunPod's per-pod
-bill, $20.7221500567, within $0.0000001; $0.3623 of M4 to date is the FP8 smoke, paid by
-the bench account (section "Money").
-
-M4 is the first real-pod serving run: one Qwen3-8B pod, then one Llama 3.3 70B FP8 pod,
-each through the real gateway on the M3 box, with the FP8 smoke between them
-([phase1-m4-spec.md](phase1-m4-spec.md); §3 order and stop rules, §4 items C0-C19, §6
-money, §7 driver, §9 the user's answers). The earlier releases' attempts (076e3db and
-9cf1e8d, 2026-12-05) are kept below, with their failures.
-
-Evidence: the driver's reports (`/var/lib/loom/acceptance/` on the box, copied to the
-operator's folder `m4ops/m4-24324b4/evidence/` on the PC: `rehearsal-1/`, `8b-1/`,
-`teardown-1/`), the read-only diagnosis (`m4ops/m4-24324b4/analysis-8b-1/`,
-`DIAGNOSIS-SUMMARY.md`) and the user's words with their times (`8b-1/user.txt`,
-`teardown-1/user.txt`). Reports: `m4-rehearse.json` sha256 43542a18...16f4cbe8,
-`m4-8b.json` 2acb8db6...b6b28753, `m4-teardown.json` dff0ec8c...946325d6, `m4-verdict.json`
-700f4245...b5caf874, `m4-start.json` bef980cc...fc916491. Every number below is from those
-files, except those about 2026-12-10 (release a0f7154): they are from the operator's folder
-`m4ops/m4-a0f7154/evidence/` (section "Release a0f7154 (2026-12-10)", with its report's
-sha256), and the merge and run times from GitHub, except some of the user's words of that
-day and their times, and the operator's answer of about 17:35Z with the state it records,
-which that section says come from the operator's session notes. The box-type trial and
-the 8B session on a0f7154 rest on the same folder: `trial-m8g-medium-0/` to
-`trial-c8g-large-3/`, the trial run sheet `m4ops/m4-a0f7154/trial/TRIAL-RUNSHEET.md`, and
-`8b-2/` (report `m4-8b.json` sha256 fdde32f4...78073d0f; `user.txt`, `times.txt`,
-`gonogo.md`, `check.txt`, `switch-m3.txt`; the read-only diagnosis `diag/DIAGNOSIS.md`),
-as each section names.
-
-From 2026-12-11 on, each release has its own operator folder on the PC, and the sections
-below name the stage folders in it: `m4ops/m4-2bf3a65/evidence/` (`deploy-1/`, `scan-1/`,
-`rehearsal-1/`, `probe-1/` with `m4-probe.json` sha256 52a6cb1c...859099df; the user's
-words in `decisions/user.txt`, which every section from 2026-12-11 on quotes by line),
-`m4ops/m4-e231259/evidence/` (`8b-1/`, its report after the C18 look
-`8b-1/look-1/m4-8b-after-look-1.json` sha256 93e6ad09...73090ed5, its diagnosis
-`8b-1/diag/DIAGNOSIS.md`), `m4ops/m4-8b8a19c/evidence/` (`trial-1/`, `m4-probe.json`
-904ed87f...579e3160, its diagnosis `trial-1/diag/OPTIONS.txt`), `m4ops/m4-f6ed82b/evidence/`
-(`trial-1/` with `m4-probe.json` 2a1cfd15...0ac1310b; `8b-1/` with `m4-8b.json`
-5cf9076d...b56512d8), `m4ops/m4-ac675c6/evidence/` (`8b-1/`: `m4-8b.json` before the C18
-look f8834579...a5379dfc, `look-1/m4-8b-after-look-1.json` after it 727fdf62...e019a646) and
-`m4ops/m4-ac675c6-70b/evidence/` (`fp8-1/`, `70b-1/`, `70b-2/`; `m4-70b.json`
-66f67dc4...46b60289 for attempt 1 and 10718f79...ee4ed116 for attempt 2;
-`70b-2/look-1/m4-70b-after-look-1.json` 7bd5cf4b...8c6412cd after its look; the closing:
-`td-1/` (`m4-teardown.json` 6670cd8b...dfee47bb), `lt-1/`, `ll-1/`
-(`late-1/m4-teardown-after-late-1.json` 29b377b2...84b36fec) and `verdict-1/`
-(`m4-verdict.json` 3edbfabd...e3d4450b)). The 70B
-diagnoses are in `m4ops/m4-70b-notes/` (`diag-70b-1/DIAGNOSIS.txt`,
-`diag-70b-2/DIAGNOSIS.txt`); the closing's conflicts and kit change in
-`m4ops/m4-70b-notes/close-m4/`. The two 8B reports named above, the 70B attempt 2's
-report and `pod_hop.py` are copied, byte for byte, into
-[evidence/m4-c10-allowance/](evidence/m4-c10-allowance/). The user's note, line 526, item
-4, names the two 8B reports and `pod_hop.py`; the 70B attempt 2's report is the operator's
-addition, for item 5's "add the 70B's three when they exist" (line 527). The three reports
-are copied as they are, with pod ids, pod IPs, the serving account's balances and RunPod's
-per-hour billing records, and the box's and the operator EC2's IPs (already public or on
-`main`), by the user's yes of 2026-12-15T17:12:02.092Z (line 608): "2. Yes: push the three
-reports as they are." No other evidence file is copied into the repo.
-"Not measured" means nobody saw it.
 
 ## Stages on release 24324b4
 
@@ -970,11 +998,7 @@ after step 3 was at about 22:26Z.
 
 All in `times.txt` and the files it names:
 
-- From 22:10:28Z, while the driver was still settling C18's money, the operator made
-  read-only box calls (peek, a copy of C10's records file, session-logs reads): a
-  departure from the run sheet's "no box call while a driver runs", made after the last
-  MANUAL prompt was answered; none of them signalled the driver, switched modes or
-  applied anything (`times.txt`).
+- An operator departure from the run sheet (read-only box calls while the driver ran): [Appendix, "After the session (a0f7154): box calls while the driver ran"](#after-the-session-a0f7154-box-calls-while-the-driver-ran).
 - 22:12:35Z: C10's records file copied to the PC with its sha256 checked (the report's
   `records_file.sha256`), `loom_sk_` count 0 (decompressed).
 - 22:24Z (22:24:03Z and 22:24:22Z): the report and the run log copied to the PC with their
@@ -1576,22 +1600,30 @@ $39.7921).
 
 ### Why the C10 pod-hop allowance moved from 10 ms to 20 ms
 
-In C10 rules (a) and (c), the pod-hop TTFT allowance moved from 10 to 20 ms: the user's
-decision A (2026-12-14, line 415; PR #160, release ac675c6). Why (the user, line 519): "10
-was copied from the gateway budget, never derived". The user's test: "15 ms if the pod-hop
-figure ... is at most 12 ms in each of today's three repetitions, otherwise 20 ms." 20 was
-chosen from the failed f6ed82b 8B's three repetitions, and both outcomes loosened the bar.
-The f6ed82b FAIL stands. The ac675c6 8B measured 11.640 ms: PASS at 20 ms; it would have
-missed 10 ms by 1.640 ms. 20 ms is 5.04% of its D' TTFT p95 and 5.66% of the 70B's.
-Derivation, computed after 20 was chosen (three of the six repetitions came after it) and
-recomputed by a checker from the two 8B reports: the six repetitions of those two 8Bs (two
-pods) average 10.886 ms, and the standard error of a 3-repetition mean is 5.726 ms; the
-user: "20 ms is the measured hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7)."
-Estimates: a healthy product fails about 1 run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18
-at 20. The 70B's three are all over 20 ms. The user's decision (21:10:46.220Z): "20 ms is
-fixed for the 8B and the 70B and will not be raised again. It changes only downward, and
-only from an independent measurement of the pod hop." Reports and `pod_hop.py.txt`:
-[evidence](evidence/m4-c10-allowance/); full detail: [spec](phase1-m4-spec.md) §9 item 30.
+**Change.** The pod hop, per repetition, is D' (direct-path TTFT p95, the client's own
+handshakes out) minus B (the bare arm: a client on the pod itself) minus the run's RTT term
+(direct round-trip p95). In C10 rules (a) and (c), its TTFT allowance moved from 10 to 20 ms:
+the user's decision A (2026-12-14; PR #160, release ac675c6). Why (the user): "10 was copied
+from the gateway budget, never derived". The user's test: "15 ms if the pod-hop figure ... is
+at most 12 ms in each of today's three repetitions, otherwise 20 ms." 20 was chosen from the
+failed f6ed82b 8B's three repetitions; both outcomes loosened the bar. The f6ed82b FAIL stands.
+
+**Evidence.** The ac675c6 8B measured 11.640 ms: PASS at 20 ms; it would have missed 10 ms by
+1.640 ms. 20 ms is 5.04% of its D' TTFT p95 and 5.66% of the 70B's; the 70B's three are all
+over 20 ms. Derivation (computed after 20 was chosen, three of the six repetitions after it;
+recomputed by a checker from the two 8B reports): the six repetitions (two 8Bs, two pods)
+average 10.886 ms; a 3-repetition mean's standard error is 5.726 ms; the user: "20 ms is the
+measured hop plus a one-sided 95% guard band (10.9 + 1.6 x 5.7)." Estimates: a healthy product fails
+about 1 run in 2 at 10 ms, 1 in 4 at 15, 1 in 12 to 18 at 20. Method (spec §9 item 30): the chance a
+3-repetition mean is over the allowance, with standard error = the six's sample standard
+deviation (9.917 ms) / √3, by a normal curve (1 in 17.9 at 20 ms) and Student's t, 5 degrees of
+freedom (1 in 11.6); "1 in 12 to 18" spans both (the operator's reading).
+
+**Rule.** The user's decision (21:10:46.220Z): "20 ms is fixed for the 8B and the 70B and will
+not be raised again. It changes only downward, and only from an independent measurement of the
+pod hop." Detail: [spec](phase1-m4-spec.md) §9 item 30. [Evidence](evidence/m4-c10-allowance/):
+the reports and `pod_hop.py.txt`, which prints one report's figures (the table's among them),
+not the derivation.
 
 Pod hop per repetition, ms (D' minus bare minus the run's RTT term, from each report):
 
@@ -1905,9 +1937,9 @@ no trust failure); A4: 10 pod archive files copied, each matching the box file, 
 2026-12-02. The session log scan (A6, 06:32:05Z to 06:41:21Z): "RESULT CLEAN FOR WHAT WAS
 SEARCHED (partly)", 444 of 444 searches with 0 events, every required control held,
 completion fragments not made; recorded partly by the user's "(a)", never a pass. The
-console watch during the session: not run. One operator slip: the first step-3 call of C19
-left out an argument and stopped before any put, apply or answer; the real step followed
-inside the prompt's 300 s.
+console watch during the session: not run.
+
+One operator slip in C19's step 3: [Appendix, "C18 and the other checks (70B attempt 2): the first step-3 call of C19"](#c18-and-the-other-checks-70b-attempt-2-the-first-step-3-call-of-c19).
 
 Money: the driver's count $8.2780; RunPod's bill for the pod $8.2285837468 (billed 04:00Z to
 06:00Z); M4 to date $21.1999 by the driver of $52.50, open cap $30.0501; the serving
@@ -1939,22 +1971,7 @@ otherwise leave it running and tell me. No bench/budget.yaml change now." "3. Me
 record PR when it is green and freshly reviewed with no finding open. Keep the allowance
 section to my notes of 12-14." "4. The "only M4-path PRs" freeze ends at the verdict."
 
-What gave way: the run sheet's order R11 ("TD starts only after the 70B's look made every
-driver item PASS ... An order, not a pass rule (B3).") and the failed-70B branch's "then
-STOP / no merge", both for attempt 2 only, with the kit's teardown script changed to match
-(line 574). No pass rule, limit or need of the final
-steps was changed (`close-m4/KIT-CHANGE.md`); the release's driver never needed a passed 70B
-for its teardown and verdict. The kit change had three rounds of fresh checks: round 1 had
-18 findings, one of them blocking; round 2 had 14, none blocking; round 3 had no blocking
-finding and 16 non-blocking ones. Of round 3's 16, 12 were fixed and 4 were not taken by
-the main session (three stricter-optional script points and a comment in
-`env.sh`), and a fresh check of the fixes found no finding open (recorded 11:09:45Z,
-`70b-2/times.txt`; `close-m4/KIT-CHANGE.md`). L70 began at 10:40:39Z, while the kit change
-was still in its fresh check, and its read was taken at 10:45:26Z: the main session's
-decision, recorded at 10:40:39Z, that the look's steps and the scripts they call were not
-changed by the kit change, so the look did not wait for it. The operator added one
-stricter reading of its own, not the user's words: the final teardown waits for C18 PASS from L70 (it did: TD started at
-17:23:37Z, after L70's PASS at 17:14:35Z).
+What in the run sheet and the kit gave way to the user's words, and the kit change's three rounds of checks (no pass rule, limit or need of the final steps was changed): [Appendix, "Closing M4 (2026-12-15 on): what gave way"](#closing-m4-2026-12-15-on-what-gave-way).
 
 The closing's steps, in order, with what each had to show; each step's result follows the
 list.
@@ -2075,36 +2092,7 @@ passed; the late re-read 25 h after the last pod)", looks
 [["2026-12-16T08:11:44.607497+00:00", "pass"]]. The helper was closed after the read (exit
 job 062 taken; its processes stopped by pid at 08:12:59Z).
 
-LL's deviations, recorded at 2026-12-16T09:03:34Z in `ll-1/times.txt` from a fresh read-only
-audit of LL and V (workflow run wf_f78c1ffc-05d, seven findings, none of which changes an
-outcome):
-- LL4's order differs from the run sheet's line. answer.py's dry run ran alone at 08:10:45Z
-  to 08:10:48Z (`late-1/answer-late-1-dry.txt`), before the fill and the box call. The
-  MANUAL prompt was read from the box start's output (`late-1/c18-late-1-start.txt`), not
-  from a `watch_log` call. One chain then ran a second dry run (its output not kept), wrote
-  the PC copy `manual/teardown-c18-late-1.json` and sent the answer
-  (`late-1/answer-late-1.txt`); its exit 0 at 08:11:45Z is by the PC clock, and the driver's
-  own exit line says 08:11:44Z. `watch_log` ran only after the answer
-  (`late-1/watch-late-2.txt`).
-- The run sheet asks for no compare of the late job's text, but two were made. The first ran
-  just before the job line, in the same call: it compared a wrong extract and printed
-  "differ", and the job line ran all the same, because it was not chained to the compare. So
-  no valid compare was made before job 061 was written at 08:06:25Z. The second compare,
-  made after that, matched the whole line of the sheet's text and found the texts the same,
-  and the audit rebuilt the text and found it byte-identical to `late-1/late-job-1.txt` and
-  to the job file the helper took.
-- `late-1/helper-procs-2.txt` shows three bash processes with `watch.sh` in their command
-  lines (43772, 22208, 22128). They are one chain from one tool call, read as the step's
-  "one watch.sh bash", the same reading as at L70 (`70b-2/times.txt` 10:41:45Z).
-- At LL5 the process list read before the stop (claude.exe 54952 and its parent cmd.exe
-  49164) was printed in the session but not saved to a file, and `late-1/helper-procs-end.txt`
-  comes from a query that cannot show a cmd.exe. A wider read at 09:03:18Z
-  (`late-1/helper-procs-end-2.txt`) found no process with either pid, and none with the
-  helper's names in its command line.
-- No fresh agent checked the late answer before it was sent: the main session filled and
-  sent it with the kit's look-check (judge_late pass) and answer.py's dry run. The audit
-  checked it afterwards, applied the hand rule on its own, and reached the same outcome at
-  every step.
+LL's deviations (five of the seven findings of a fresh read-only audit of LL and V, none of which changes an outcome): [Appendix, "Closing M4 (2026-12-15 on): LL's deviations"](#closing-m4-2026-12-15-on-lls-deviations).
 
 V, the verdict (`loom-m4-acceptance verdict`; `evidence/verdict-1/`): started on the box at
 2026-12-16T08:13:09Z, after LL; it moved the 2026-12-09 report aside ("moved the earlier
@@ -2119,66 +2107,17 @@ FAIL"], `incomplete` [], `inconclusive` []. The driver's printed last line: "M4 
 passed (identity ok, exit_code 1)". M4 did not pass; the 70B's C10 FAIL stands. The "only
 M4-path PRs" freeze ended at the verdict (line 577), on 2026-12-16 at 08:13:12Z.
 
-V's deviations, recorded at 09:03:34Z in `verdict-1/times.txt` by the same audit: the two
-free reads after V (`verdict-1/status-after-v.txt` and `verdict-1/plan-after-v.txt`), made by
-the main session for this record's final money line, are not in the run sheet's V step,
-which says "Exit 6, 4 or 1: report; nothing more". The plan read ran the driver's container
-for a few seconds. By deploy.py's code, every driver start, this one included, rewrites the
-copy of `release.json` in the box's acceptance folder before the driver runs; no box listing
-was made after this read to show it. The plan read after attempt 2
-(`70b-2/plan-after.txt`, started 06:30:54Z) did the same: the box listing of 10:40:56Z
-(`70b-2/look-1/status-pre-look.txt`) shows that file at 2026-12-15T06:30:55. The audit's line
-also says the plan read "rewrote the box's m4-plan-70b.json"; a correction at
-2026-12-16T09:37:15Z in the same file says those words came from the audit and are not
-supported. The correction rests on the record PR's reviewers' reading of the release's code
-and the box listings, told below, and nothing was re-read on the box by the main session.
-deploy.py names a report file for a plan,
-`m4-plan-70b.json`, and passes it to the driver as `--json`, which is why the plan's print
-shows that path. But `cmd_plan` in `m4_acceptance.py` never reads `--json` for a plain
-`plan`; it only prints, and writes no file. The box listings of the acceptance folder made
-after the plan read of 06:30:54Z (at the attempt-2 look 10:40:56Z, at TD 17:23:20Z and at LL
-2026-12-16T08:11:04Z) show no `m4-plan-*.json`; the listing after V, at 08:14:05Z, was made
-before V's plan read at 08:14:54Z. The run sheet's closing report to the user (H-verdict),
-which names the operator EC2's state, was not sent yet at the 09:03:34Z line of
-`verdict-1/times.txt`, because the stop then
-waited for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)); the
-stop was made at 09:58:03Z (next paragraph). Neither H-verdict nor the one line to the user
-after the stop that the check's "Where to record" asks for has a send recorded in
-`verdict-1/times.txt` or `ec2-stop-1/times.txt` at this record's head.
+V's deviations (two free reads after V for this record's final money line, the plan read running the driver's container for a few seconds, and when the closing report was sent): [Appendix, "Closing M4 (2026-12-15 on): V's deviations"](#closing-m4-2026-12-15-on-vs-deviations).
 
 The operator EC2 `i-0afd71bb126207128` (`loom-m4-operator`): stopped, not terminated, on
 2026-12-16 (evidence `m4ops/m4-70b-notes/close-m4/ec2-stop-1/`; the steps of the check
 `close-m4/EC2-STOP-CHECK.md`, section (d)). The user's words that cover it (line 575), exact:
 "Stop the instance (not terminate) once no closing step needs it, if that is safe; otherwise
-leave it running and tell me." The check's verdict: "SAFE TO STOP once condition (1) holds,
-and then only if (2) holds at the time". Condition (1), by the main session's reading in
-`ec2-stop-1/times.txt` at 09:57:37Z, not the user's words: this record PR's fresh review had
-no finding open (review round 16, three fresh reviewers, each 0 findings on the local head
-cbfbd32 of this branch, not pushed then), and no closing step needs anything only on the EC2
-or only reachable from it (L70, TD, LT, LL and V did not use it; what is left of the closing
-reads nothing on it). The same line gives the main session's reading of the check's "final
-head": cbfbd32 held every closing result but this stop, and "the record's two operator-EC2
-lines can only be filled after the stop, and they get their own fresh review before the push".
-At cbfbd32 those were the two `PENDING-CLOSING` lines for the operator EC2, one in this record
-and one in `CLAUDE.md`. In the event, the stop's text went into four files in commit b15a859:
-this record, `CLAUDE.md`, `docs/PLAN.md` and the spec. The run sheet's line "Never stop or
-start the operator EC2 after this (C3's IP)" is read, by the check and by the main session, as
-guarding the kit's runs, which are over. Condition (2), the reads before (09:57:38Z to
-09:57:49Z), each met its Need but for one gap told below: state and public IP `running
-54.205.174.42` (the IP read at 2026-12-15T04:03:06Z, `70b-2/op-describe.txt`, and written in
-`70b-2/times.txt` at 04:10:03Z); 0 SSM commands in progress; op-busy `[status Success, rc 0]`,
-`BENCH_RUN_PROCS 0`, `OP_PROCS 0`, up 11 days, 24 min; the root volume `in-use gp3 30 True`
-(state, type, GiB, encrypted); type t4g.small with one block device, the EBS root
-vol-0ef6b3230f1c7fa28, DeleteOnTermination `True`; no instance store (`False`); no Elastic IP
-(`0`); stop protection off (`False`). The gap: the check's Need asks that each file's last
-line be `== exit 0 at <UTC>`, and `03-op-busy.txt` has no such line, because the check's own
-command for 03 pipes through `tee` and writes none. The main session took 03's `[status
-Success, rc 0]` in its place. That is its own reading, and `ec2-stop-1/times.txt` (09:58:02Z,
-"each as its Need") does not record the gap. The dry run (09:57:53Z) printed "DryRunOperation"
-("Request would have succeeded, but DryRun flag is set."), exit 254, which the check expects
-of a dry run, and no "UnauthorizedOperation". The stop, a separate call, with no `--force`: at
-09:58:03Z it printed `i-0afd71bb126207128 running stopping`; the polls read `stopping` at
-09:58:09Z and `stopped` at 09:58:25Z. The reads after: at 09:58:26Z `stopped None User
+leave it running and tell me."
+
+The read-by-read detail of the stop (the check's verdict, conditions (1) and (2), the reads before it, the dry run, the stop call and the polls): [Appendix, "Closing M4 (2026-12-15 on): the operator EC2's stop, read by read"](#closing-m4-2026-12-15-on-the-operator-ec2s-stop-read-by-read).
+
+The reads after: at 09:58:26Z `stopped None User
 initiated (2026-12-16 09:58:03 GMT) True` (no public IP; the profile `loom-m4-operator` still
 attached); at 09:58:27Z the root volume `in-use i-0afd71bb126207128 attached`, so it is kept
 and attached. The bench results DB is on that volume by the setup script's text (not read on
@@ -2471,13 +2410,147 @@ Owed after M4, by the user's earlier words:
 - The 70B's customer price (line 62): "4. The 70B's customer price: I decide after M4.
   Record that the row is under my 20% rule until then; change nothing now."
 
-Owed by the user's notes for this record PR (2026-12-14), not tied to M4's end: the
+Done, from the user's notes for the record PR (2026-12-14), not tied to M4's end: the
 sentence for PR #160's description (line 529): "Also add the "copied from the gateway
 budget, never derived" sentence to PR #160's description." (an edit on GitHub, not a
-repository file). The repo copies of line 526, item 4, are in this record's PR
+repository file) is in PR #160's description (read on 2026-12-16). The repo copies of line
+526, item 4, merged with the record PR, PR #162
 ([evidence/m4-c10-allowance/](evidence/m4-c10-allowance/)).
 
 Not closed by M4's closing: B7 of M3 stays partly ([phase1-m3-acceptance.md](phase1-m3-acceptance.md));
 RunPod REST v2 has no end-to-end smoke pass yet (section "The RunPod REST v2 status"); the
 C18 of the f6ed82b 8B and of 70B attempt 1 stay `PENDING`, never a pass (their hours are in
 the final teardown's look); the probe's freeze-fix reading stays OPEN.
+
+## Appendix: operator slips and process detail
+
+Operator slips, order deviations and process detail, moved here word for word from the sections each heading names, except the last sentence of V's deviations, updated to record the send of 2026-12-16T10:17:05Z; the results they touch stay in those sections.
+
+### After the session (a0f7154): box calls while the driver ran
+
+- From 22:10:28Z, while the driver was still settling C18's money, the operator made
+  read-only box calls (peek, a copy of C10's records file, session-logs reads): a
+  departure from the run sheet's "no box call while a driver runs", made after the last
+  MANUAL prompt was answered; none of them signalled the driver, switched modes or
+  applied anything (`times.txt`).
+
+### C18 and the other checks (70B attempt 2): the first step-3 call of C19
+
+One operator slip: the first step-3 call of C19
+left out an argument and stopped before any put, apply or answer; the real step followed
+inside the prompt's 300 s.
+
+### Closing M4 (2026-12-15 on): what gave way
+
+What gave way: the run sheet's order R11 ("TD starts only after the 70B's look made every
+driver item PASS ... An order, not a pass rule (B3).") and the failed-70B branch's "then
+STOP / no merge", both for attempt 2 only, with the kit's teardown script changed to match
+(line 574). No pass rule, limit or need of the final
+steps was changed (`close-m4/KIT-CHANGE.md`); the release's driver never needed a passed 70B
+for its teardown and verdict. The kit change had three rounds of fresh checks: round 1 had
+18 findings, one of them blocking; round 2 had 14, none blocking; round 3 had no blocking
+finding and 16 non-blocking ones. Of round 3's 16, 12 were fixed and 4 were not taken by
+the main session (three stricter-optional script points and a comment in
+`env.sh`), and a fresh check of the fixes found no finding open (recorded 11:09:45Z,
+`70b-2/times.txt`; `close-m4/KIT-CHANGE.md`). L70 began at 10:40:39Z, while the kit change
+was still in its fresh check, and its read was taken at 10:45:26Z: the main session's
+decision, recorded at 10:40:39Z, that the look's steps and the scripts they call were not
+changed by the kit change, so the look did not wait for it. The operator added one
+stricter reading of its own, not the user's words: the final teardown waits for C18 PASS from L70 (it did: TD started at
+17:23:37Z, after L70's PASS at 17:14:35Z).
+
+### Closing M4 (2026-12-15 on): LL's deviations
+
+LL's deviations, recorded at 2026-12-16T09:03:34Z in `ll-1/times.txt` from a fresh read-only
+audit of LL and V (workflow run wf_f78c1ffc-05d, seven findings, none of which changes an
+outcome):
+- LL4's order differs from the run sheet's line. answer.py's dry run ran alone at 08:10:45Z
+  to 08:10:48Z (`late-1/answer-late-1-dry.txt`), before the fill and the box call. The
+  MANUAL prompt was read from the box start's output (`late-1/c18-late-1-start.txt`), not
+  from a `watch_log` call. One chain then ran a second dry run (its output not kept), wrote
+  the PC copy `manual/teardown-c18-late-1.json` and sent the answer
+  (`late-1/answer-late-1.txt`); its exit 0 at 08:11:45Z is by the PC clock, and the driver's
+  own exit line says 08:11:44Z. `watch_log` ran only after the answer
+  (`late-1/watch-late-2.txt`).
+- The run sheet asks for no compare of the late job's text, but two were made. The first ran
+  just before the job line, in the same call: it compared a wrong extract and printed
+  "differ", and the job line ran all the same, because it was not chained to the compare. So
+  no valid compare was made before job 061 was written at 08:06:25Z. The second compare,
+  made after that, matched the whole line of the sheet's text and found the texts the same,
+  and the audit rebuilt the text and found it byte-identical to `late-1/late-job-1.txt` and
+  to the job file the helper took.
+- `late-1/helper-procs-2.txt` shows three bash processes with `watch.sh` in their command
+  lines (43772, 22208, 22128). They are one chain from one tool call, read as the step's
+  "one watch.sh bash", the same reading as at L70 (`70b-2/times.txt` 10:41:45Z).
+- At LL5 the process list read before the stop (claude.exe 54952 and its parent cmd.exe
+  49164) was printed in the session but not saved to a file, and `late-1/helper-procs-end.txt`
+  comes from a query that cannot show a cmd.exe. A wider read at 09:03:18Z
+  (`late-1/helper-procs-end-2.txt`) found no process with either pid, and none with the
+  helper's names in its command line.
+- No fresh agent checked the late answer before it was sent: the main session filled and
+  sent it with the kit's look-check (judge_late pass) and answer.py's dry run. The audit
+  checked it afterwards, applied the hand rule on its own, and reached the same outcome at
+  every step.
+
+### Closing M4 (2026-12-15 on): V's deviations
+
+V's deviations, recorded at 09:03:34Z in `verdict-1/times.txt` by the same audit: the two
+free reads after V (`verdict-1/status-after-v.txt` and `verdict-1/plan-after-v.txt`), made by
+the main session for this record's final money line, are not in the run sheet's V step,
+which says "Exit 6, 4 or 1: report; nothing more". The plan read ran the driver's container
+for a few seconds. By deploy.py's code, every driver start, this one included, rewrites the
+copy of `release.json` in the box's acceptance folder before the driver runs; no box listing
+was made after this read to show it. The plan read after attempt 2
+(`70b-2/plan-after.txt`, started 06:30:54Z) did the same: the box listing of 10:40:56Z
+(`70b-2/look-1/status-pre-look.txt`) shows that file at 2026-12-15T06:30:55. The audit's line
+also says the plan read "rewrote the box's m4-plan-70b.json"; a correction at
+2026-12-16T09:37:15Z in the same file says those words came from the audit and are not
+supported. The correction rests on the record PR's reviewers' reading of the release's code
+and the box listings, told below, and nothing was re-read on the box by the main session.
+deploy.py names a report file for a plan,
+`m4-plan-70b.json`, and passes it to the driver as `--json`, which is why the plan's print
+shows that path. But `cmd_plan` in `m4_acceptance.py` never reads `--json` for a plain
+`plan`; it only prints, and writes no file. The box listings of the acceptance folder made
+after the plan read of 06:30:54Z (at the attempt-2 look 10:40:56Z, at TD 17:23:20Z and at LL
+2026-12-16T08:11:04Z) show no `m4-plan-*.json`; the listing after V, at 08:14:05Z, was made
+before V's plan read at 08:14:54Z. The run sheet's closing report to the user (H-verdict),
+which names the operator EC2's state, was not sent yet at the 09:03:34Z line of
+`verdict-1/times.txt`, because the stop then
+waited for this record PR's fresh review (`close-m4/EC2-STOP-CHECK.md`, condition (1)); the
+stop was made at 09:58:03Z (next paragraph). H-verdict and the one line to the user after the
+stop that the check's "Where to record" asks for were both sent to the user in one message
+at about 2026-12-16T10:17:05Z; that send is recorded in the 10:17:05Z line of
+`verdict-1/times.txt` and of `ec2-stop-1/times.txt`, each written after PR #162's last head
+b67b19b.
+
+### Closing M4 (2026-12-15 on): the operator EC2's stop, read by read
+
+The check's verdict: "SAFE TO STOP once condition (1) holds,
+and then only if (2) holds at the time". Condition (1), by the main session's reading in
+`ec2-stop-1/times.txt` at 09:57:37Z, not the user's words: this record PR's fresh review had
+no finding open (review round 16, three fresh reviewers, each 0 findings on the local head
+cbfbd32 of this branch, not pushed then), and no closing step needs anything only on the EC2
+or only reachable from it (L70, TD, LT, LL and V did not use it; what is left of the closing
+reads nothing on it). The same line gives the main session's reading of the check's "final
+head": cbfbd32 held every closing result but this stop, and "the record's two operator-EC2
+lines can only be filled after the stop, and they get their own fresh review before the push".
+At cbfbd32 those were the two `PENDING-CLOSING` lines for the operator EC2, one in this record
+and one in `CLAUDE.md`. In the event, the stop's text went into four files in commit b15a859:
+this record, `CLAUDE.md`, `docs/PLAN.md` and the spec. The run sheet's line "Never stop or
+start the operator EC2 after this (C3's IP)" is read, by the check and by the main session, as
+guarding the kit's runs, which are over. Condition (2), the reads before (09:57:38Z to
+09:57:49Z), each met its Need but for one gap told below: state and public IP `running
+54.205.174.42` (the IP read at 2026-12-15T04:03:06Z, `70b-2/op-describe.txt`, and written in
+`70b-2/times.txt` at 04:10:03Z); 0 SSM commands in progress; op-busy `[status Success, rc 0]`,
+`BENCH_RUN_PROCS 0`, `OP_PROCS 0`, up 11 days, 24 min; the root volume `in-use gp3 30 True`
+(state, type, GiB, encrypted); type t4g.small with one block device, the EBS root
+vol-0ef6b3230f1c7fa28, DeleteOnTermination `True`; no instance store (`False`); no Elastic IP
+(`0`); stop protection off (`False`). The gap: the check's Need asks that each file's last
+line be `== exit 0 at <UTC>`, and `03-op-busy.txt` has no such line, because the check's own
+command for 03 pipes through `tee` and writes none. The main session took 03's `[status
+Success, rc 0]` in its place. That is its own reading, and `ec2-stop-1/times.txt` (09:58:02Z,
+"each as its Need") does not record the gap. The dry run (09:57:53Z) printed "DryRunOperation"
+("Request would have succeeded, but DryRun flag is set."), exit 254, which the check expects
+of a dry run, and no "UnauthorizedOperation". The stop, a separate call, with no `--force`: at
+09:58:03Z it printed `i-0afd71bb126207128 running stopping`; the polls read `stopping` at
+09:58:09Z and `stopped` at 09:58:25Z.

@@ -23,3 +23,10 @@ moved from 10 ms to 20 ms"; full detail in [phase1-m4-spec.md](../../phase1-m4-s
 The sha256 of each is in `SHA256SUMS` (`sha256sum -c SHA256SUMS`). `.gitattributes` turns
 off line-ending conversion here, so a checkout keeps the bytes. To print a report's figures:
 `python pod_hop.py.txt <report>.json` (read-only; its "miss" line uses 10 ms).
+It prints, for that one report: its RTT term, rule (a)'s bound, the bare estimate, the three
+per-repetition pod-hop figures (numbered 0 to 2) as in the record's table, the user's
+15-or-20 test, the run figure as in the table with its miss against 10 ms, and noise figures
+and a D' interval for that report's own three repetitions (its "sd/sqrt(3)" is one report's,
+not the derivation's 5.726 ms). It does not compute the derivation over the six 8B
+repetitions (their mean 10.886 ms, the standard error 5.726 ms or the estimates), which the
+record's method line recomputes from the table's six 8B figures.
