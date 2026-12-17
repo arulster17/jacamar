@@ -1,6 +1,6 @@
 // The home page's content: links, the per-model tags, the code sample and the lab's
-// figures. Pure (no I/O), so it is unit tested and shared by the server page and the
-// client copy button.
+// figures. Pure (no I/O), so it is unit tested. Only the server side imports it: hero.tsx
+// renders CODE_LINES and hands codeText() to the copy button as a plain string prop.
 
 import type { ModelInfo } from "@/lib/model-catalog";
 import { formatPricePerMillion } from "@/lib/money";
@@ -9,7 +9,8 @@ import { formatPricePerMillion } from "@/lib/money";
 export const REPO_URL = "https://github.com/arulster17/loom";
 export const DOCS_URL = `${REPO_URL}/blob/main/docs/README.md`;
 export const COST_MODEL_URL = `${REPO_URL}/blob/main/docs/cost-model.md`;
-// docs/benchmark-lab.md:477, "## Phase 0 experiments".
+// docs/benchmark-lab.md, heading "## Phase 0 experiments" (content.test.ts checks the
+// file and the heading exist).
 export const RESULTS_URL = `${REPO_URL}/blob/main/docs/benchmark-lab.md#phase-0-experiments`;
 
 /** The id the code sample calls: the model tagged "Preview" below. */
@@ -30,8 +31,10 @@ export interface HomeModelSpec {
 // Tags and hardware for the home page. The owner has not yet confirmed these prices or
 // tags (2026-12-13); prices come from config/models.yaml through listCatalog(), so they
 // always match the dashboard. Hardware: config/models.yaml `hardware` (qwen3-8b 1x L40S;
-// llama-3.3-70b-instruct-fp8 2x H100 SXM, TP=2). The registry marks both rows "preview";
-// the 70B has never run on the platform, so the home page tags it "Soon".
+// llama-3.3-70b-instruct-fp8 2x H100 SXM, TP=2). The registry marks both rows "preview".
+// Today the public API answers from a mock engine; both models ran on real GPUs only in
+// paid test sessions, and the 70B's M4 latency check (C10) failed, so the home page tags
+// the 70B "Soon".
 export const HOME_MODELS: readonly HomeModelSpec[] = [
   {
     id: "qwen3-8b",
@@ -191,10 +194,13 @@ export const LIMITS: readonly [LimitGroup, LimitGroup] = [
   },
 ];
 
-// docs/benchmark-lab.md:891-918 (run 7a8237d0, chat-sharegpt, 1x L40S): fp8-kv8 5.239
-// req/s against bf16 2.213 (2.37x), blended $0.0467 against $0.1032 (45%); its gate was
-// inconclusive on GSM8K. Chat only: on fixed-1k-1k the same run measured 2.25x and 46%,
-// so the page names the chat workload.
+// docs/benchmark-lab.md, "### Qwen3-8B config sweep result (7a8237d0, 2026-10-10)" (run
+// 7a8237d0 on RunPod, chat-sharegpt, 1x L40S): fp8-kv8 5.239 req/s against bf16 2.213
+// (2.37x), blended $0.0467 against $0.1032 (45%); its gate was inconclusive on GSM8K.
+// Chat only: on fixed-1k-1k the same run measured 2.25x and 46%, so the page names the
+// chat workload. The same config on AWS g6e.xlarge (1x L40S, run 95cde129, "### Qwen3-8B
+// on AWS g6e.xlarge result (95cde129, 2026-10-11)") FAILED its gate on IFEval (-2.03 pts
+// against a 2-pt margin), so the page names both verdicts.
 export const METHOD_FIGURES = { loadRatio: "2.4x", costShare: "45%" } as const;
 
 export type GateResult = "pass" | "reference" | "inconclusive";
@@ -212,14 +218,16 @@ export interface ResultRow {
   selected: boolean;
 }
 
-// Row 1: reports/70b-h100-v2/leaderboard.md:13 (run 9f0853d7, fixed-1k-1k, 2 req/s,
-// fails at 4, $0.5464 blended, gate pass). Rows 2 and 3:
-// reports/8b-config-sweep-v1/leaderboard.md:13,41 and docs/benchmark-lab.md:891-918 (run
-// 7a8237d0, chat-sharegpt; GSM8K -0.28 [-1.14, +0.61] against a -1.00 margin).
+// Row 1: reports/70b-h100-v2/leaderboard.md, the fixed-1k-1k row (run 9f0853d7 on RunPod,
+// 2 req/s, fails at 4, $0.5464 blended, gate pass). Rows 2 and 3:
+// reports/8b-config-sweep-v1/leaderboard.md and docs/benchmark-lab.md, "### Qwen3-8B
+// config sweep result (7a8237d0, 2026-10-10)" (run 7a8237d0 on RunPod, chat-sharegpt;
+// GSM8K -0.28 [-1.14, +0.61] against a -1.00 margin). Row 3's AWS rerun (95cde129) failed
+// IFEval: its gate note says so.
 export const RESULT_ROWS: readonly ResultRow[] = [
   {
     name: "Llama 3.3 70B",
-    detail: "FP8 · 2x H100 · 1k in / 1k out",
+    detail: "FP8 · 2x H100 · RunPod · 1k in / 1k out",
     load: "2",
     failsAt: "4",
     cost: "$0.5464",
@@ -228,7 +236,7 @@ export const RESULT_ROWS: readonly ResultRow[] = [
   },
   {
     name: "Qwen3 8B",
-    detail: "BF16 · 1x L40S · chat",
+    detail: "BF16 · 1x L40S · RunPod · chat",
     load: "2.213",
     failsAt: "2.449",
     cost: "$0.1032",
@@ -237,12 +245,12 @@ export const RESULT_ROWS: readonly ResultRow[] = [
   },
   {
     name: "Qwen3 8B",
-    detail: "FP8 weights + FP8 KV cache · 1x L40S · chat",
+    detail: "FP8 weights + FP8 KV cache · 1x L40S · RunPod · chat",
     load: "5.239",
     failsAt: "5.511",
     cost: "$0.0467",
     gate: "inconclusive",
-    gateNote: ["GSM8K −0.28 [−1.14, +0.61],", "margin −1.00"],
+    gateNote: ["GSM8K −0.28 [−1.14, +0.61],", "margin −1.00.", "On AWS: failed IFEval."],
     selected: false,
   },
 ];

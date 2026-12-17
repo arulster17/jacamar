@@ -29,6 +29,19 @@ describe("signup promo", () => {
     expect(signupPromoLabel()).toBe("$2.50");
   });
 
+  it("shows a sub-cent amount exactly, never rounded away from what the approval posts", () => {
+    process.env.LOOM_SIGNUP_PROMO_MICROS = "2505000";
+    expect(signupPromoLabel()).toBe("$2.505");
+    process.env.LOOM_SIGNUP_PROMO_MICROS = "1";
+    expect(signupPromoLabel()).toBe("$0.000001");
+  });
+
+  it("gives no label when the credit is 0", () => {
+    process.env.LOOM_SIGNUP_PROMO_MICROS = "0";
+    expect(signupPromoMicros()).toBe(0n);
+    expect(signupPromoLabel()).toBeNull();
+  });
+
   // docs/phase1-contracts.md §2, LOOM_SIGNUP_PROMO_MICROS: default 5000000 ($5). The
   // approval action (src/app/admin/actions.ts) keeps its own promoMicros(); this pins it
   // to the same variable, rule and default, so the home page cannot drift from it.

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { CODE_LINES, codeText, type CodeToken } from "./content";
 import { CopyButton } from "./copy-button";
 import { ArrowShort } from "./icons";
-import { btnGhost, btnMain, container, mono, textLink } from "./styles";
+import { btnGhost, btnMain, container, focusRingInset, mono, textLink } from "./styles";
 
 const TOKEN_CLASS: Record<NonNullable<CodeToken["kind"]>, string> = {
   kw: "text-home-muted",
@@ -35,25 +35,34 @@ function CodeCard({ apiBase }: { apiBase: string }) {
         >
           <span className="truncate text-home-muted">Python · OpenAI SDK</span>
           <span className="flex h-full shrink-0 items-center">
-            <span className="hidden text-home-gold min-[400px]:inline">Change three lines</span>
+            {/* Below 400 px there is no room to show it, but screen readers still get it. */}
+            <span className="sr-only text-home-gold min-[400px]:not-sr-only min-[400px]:inline">
+              Change three lines
+            </span>
             <span aria-hidden="true" className="ml-4 hidden h-5 w-px bg-home-line min-[400px]:block" />
             <CopyButton text={codeText(apiBase)} />
           </span>
         </figcaption>
+        {/* Focusable and named: on phones the lines scroll sideways, and a keyboard user
+            must be able to reach their ends (Safari does not focus a scroller by itself). */}
         <pre
-          className={`${mono} overflow-x-auto p-4 text-[12.5px] leading-5 text-home-text sm:p-6 sm:text-[14px] sm:leading-[22px]`}
+          tabIndex={0}
+          role="region"
+          aria-label="Code sample"
+          className={`${mono} overflow-x-auto p-4 text-[12.5px] leading-5 text-home-text sm:p-6 sm:text-[14px] sm:leading-[22px] ${focusRingInset}`}
         >
           <code className="block min-w-max">
             {lines.map((line, i) => {
               const nl = i < lines.length - 1 ? "\n" : "";
               return line.highlight ? (
-                <span
+                // <mark>: the three lines to change, marked in the markup, not by colour alone.
+                <mark
                   key={i}
-                  className="-mx-4 block bg-home-raised px-4 shadow-[inset_2px_0_0_#DDB65E] sm:-mx-6 sm:px-6"
+                  className="-mx-4 block bg-home-raised px-4 text-inherit shadow-[inset_2px_0_0_#DDB65E] sm:-mx-6 sm:px-6"
                 >
                   <Tokens tokens={line.tokens} />
                   {nl}
-                </span>
+                </mark>
               ) : (
                 <span key={i}>
                   <Tokens tokens={line.tokens} />
@@ -72,7 +81,7 @@ function CodeCard({ apiBase }: { apiBase: string }) {
   );
 }
 
-export function Hero({ apiBase, promo }: { apiBase: string; promo: string }) {
+export function Hero({ apiBase, promo }: { apiBase: string; promo: string | null }) {
   return (
     <section aria-labelledby="hero-heading">
       <div className={`${container} pt-12 pb-14 lg:pt-20 lg:pb-[72px]`}>
@@ -106,8 +115,14 @@ export function Hero({ apiBase, promo }: { apiBase: string; promo: string }) {
               </a>
             </div>
             <div className="flex flex-col gap-2 text-[14px] text-home-muted">
+              {promo === null ? null : (
+                <p>
+                  Approved accounts start with <span className={`${mono} text-home-text`}>{promo}</span> of free credit.
+                </p>
+              )}
               <p>
-                Approved accounts start with <span className={`${mono} text-home-text`}>{promo}</span> of free credit.
+                Today the public API answers from a mock engine; both models have run on real GPUs in paid test
+                sessions.
               </p>
               <p className="md:hidden">
                 Have an account?{" "}

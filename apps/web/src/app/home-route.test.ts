@@ -1,6 +1,7 @@
 // The "/" route: signed-in users still go to the dashboard (before any catalog read);
 // everyone else gets the home page, with the API base from LOOM_PUBLIC_API_URL, and the
-// page still renders when the registry cannot be read. The title follows LOOM_BRAND_NAME.
+// page still renders when the registry cannot be read. The title and the page header follow
+// LOOM_BRAND_NAME.
 
 import { createElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -21,7 +22,10 @@ vi.mock("@/lib/models", () => ({ listCatalog: mocks.listCatalog }));
 vi.mock("@/app/_home/fonts", () => ({ fontVariables: "" }));
 vi.mock("next/link", async () => {
   const { createElement: h } = await import("react");
-  return { default: ({ href, children }: { href: string; children?: ReactNode }) => h("a", { href }, children) };
+  return {
+    default: ({ href, children, ...rest }: { href: string; children?: ReactNode; [k: string]: unknown }) =>
+      h("a", { href, ...rest }, children),
+  };
 });
 
 import Home, { generateMetadata } from "./page";
@@ -88,6 +92,24 @@ describe("home route", () => {
     const shown = (await renderHome()).replace(/<[^>]+>/g, "");
     expect(shown.match(/start with \$7\.50 of free credit/g)).toHaveLength(2);
     expect(shown).not.toContain("$5 of free credit");
+  });
+
+  it("names LOOM_BRAND_NAME in the page header", async () => {
+    mocks.auth.mockResolvedValue(null);
+    mocks.listCatalog.mockResolvedValue(CATALOG);
+    process.env.LOOM_BRAND_NAME = "Acme Route Brand";
+    const header = (await renderHome()).match(/<header[\s>][\s\S]*?<\/header>/)?.[0] ?? "";
+    expect(header.replace(/<[^>]+>/g, " ")).toContain("Acme Route Brand");
+  });
+
+  it("names no product in the page when LOOM_BRAND_NAME is unset, and labels the home link", async () => {
+    mocks.auth.mockResolvedValue(null);
+    mocks.listCatalog.mockResolvedValue(CATALOG);
+    delete process.env.LOOM_BRAND_NAME;
+    const html = await renderHome();
+    expect(html).not.toMatch(NAME);
+    expect(html).not.toContain("Acme Route Brand");
+    expect(html.match(/<header[\s>][\s\S]*?<\/header>/)?.[0]).toContain('aria-label="Home"');
   });
 
   it("still renders when the registry cannot be read", async () => {

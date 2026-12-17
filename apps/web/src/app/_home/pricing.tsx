@@ -2,6 +2,14 @@ import { COST_MODEL_URL, type HomeModel } from "./content";
 import { container, fieldLabel, h2, mono, tableHead, textLink } from "./styles";
 
 const ERROR_TEXT = "Prices could not be loaded. Try again shortly.";
+/** The registry was read but lists none of the home page's models (all disabled or unpriced). */
+const EMPTY_TEXT = "No models are listed right now.";
+
+/** The text to show in place of rows: null when there are rows to show. */
+function noRowsText(models: HomeModel[] | null): string | null {
+  if (models === null) return ERROR_TEXT;
+  return models.length === 0 ? EMPTY_TEXT : null;
+}
 
 function Pill({ tag }: { tag: HomeModel["tag"] }) {
   const tone =
@@ -52,10 +60,10 @@ function PriceTable({ models }: { models: HomeModel[] | null }) {
           </tr>
         </thead>
         <tbody>
-          {models === null ? (
+          {models === null || models.length === 0 ? (
             <tr>
               <td colSpan={5} className="px-6 py-7 text-[15px] text-home-muted">
-                {ERROR_TEXT}
+                {noRowsText(models)}
               </td>
             </tr>
           ) : (
@@ -96,8 +104,8 @@ function PriceTable({ models }: { models: HomeModel[] | null }) {
 function PriceCards({ models }: { models: HomeModel[] | null }) {
   return (
     <ul className="divide-y divide-home-line rounded-[3px] border border-home-line bg-home-surface lg:hidden">
-      {models === null ? (
-        <li className="p-5 text-[15px] text-home-muted">{ERROR_TEXT}</li>
+      {models === null || models.length === 0 ? (
+        <li className="p-5 text-[15px] text-home-muted">{noRowsText(models)}</li>
       ) : (
         models.map((m) => (
           <li key={m.id} data-model={m.id} className="flex flex-col gap-3 p-5">

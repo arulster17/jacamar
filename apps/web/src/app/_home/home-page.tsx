@@ -13,8 +13,8 @@ import { Architecture, Closing, Results } from "./sections";
 export interface HomePageProps {
   brand?: string;
   apiBase: string;
-  /** The sign-up credit as shown, from LOOM_SIGNUP_PROMO_MICROS (signupPromoLabel()). */
-  promo: string;
+  /** The sign-up credit as shown, from LOOM_SIGNUP_PROMO_MICROS (signupPromoLabel()); null: none. */
+  promo: string | null;
   models: HomeModel[] | null;
 }
 

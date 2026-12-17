@@ -253,8 +253,8 @@ export function Results() {
           <RuleGroup group={LIMITS[1]}>
             A faster config is selected only if it passes the quality gate against BF16. On Qwen3 8B chat, FP8 weights
             with an FP8 KV cache held <span className={figure}>{METHOD_FIGURES.loadRatio}</span> BF16&apos;s load for{" "}
-            <span className={figure}>{METHOD_FIGURES.costShare}</span> of its blended cost. Its gate was inconclusive, so
-            it was not selected.
+            <span className={figure}>{METHOD_FIGURES.costShare}</span> of its blended cost. Its gate was inconclusive on
+            RunPod and failed IFEval on AWS, so it was not selected.
           </RuleGroup>
         </div>
         <div className="flex flex-col gap-4">
@@ -274,8 +274,11 @@ export function Results() {
 
 const STEPS = [
   { title: "Gateway", body: "OpenAI-compatible, with streaming. Keys, rate limits and balance checks." },
-  { title: "Pool manager", body: "Starts GPU pods on demand and stops them when idle." },
-  { title: "GPU pods on RunPod", body: "Mutual TLS to the gateway." },
+  { title: "Pool manager", body: "Starts pods on demand and stops them when idle." },
+  {
+    title: "GPU pods on RunPod",
+    body: "Mutual TLS to the gateway. Used in paid test sessions; mock pods answer the public API today.",
+  },
 ] as const;
 
 export function Architecture() {
@@ -286,7 +289,7 @@ export function Architecture() {
       >
         <div className="flex flex-col gap-4">
           <h2 id="architecture-heading" className={h2Small}>
-            From your client to a GPU.
+            From your client to the engine.
           </h2>
           <p className="text-[15px] text-pretty text-home-muted">
             Around it: prepaid, double-entry billing with Stripe Checkout; a dashboard with keys, usage and a playground;
@@ -311,7 +314,7 @@ export function Architecture() {
 
 // ---------------------------------------------------------------------------
 
-export function Closing({ promo }: { promo: string }) {
+export function Closing({ promo }: { promo: string | null }) {
   return (
     <section aria-labelledby="access-heading" className="border-y border-home-line bg-home-surface">
       <div
@@ -335,10 +338,14 @@ export function Closing({ promo }: { promo: string }) {
             </li>
             <li className="flex gap-0">
               <span className={`${mono} w-6 shrink-0 text-[14px] text-home-emerald`}>3</span>
-              <span>
-                Approved accounts start with <span className={`${mono} text-home-text`}>{promo}</span> of free credit. Create
-                a key in the dashboard.
-              </span>
+              {promo === null ? (
+                <span>Once approved, create a key in the dashboard.</span>
+              ) : (
+                <span>
+                  Approved accounts start with <span className={`${mono} text-home-text`}>{promo}</span> of free credit.
+                  Create a key in the dashboard.
+                </span>
+              )}
             </li>
           </ol>
         </div>

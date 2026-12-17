@@ -1,7 +1,7 @@
 // The home page's content: model tags joined with the registry catalog (prices always
 // the dashboard's), and the code sample that is both shown and copied.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import yaml from "js-yaml";
@@ -10,9 +10,20 @@ import { describe, expect, it } from "vitest";
 import { catalogFromRegistry, type ModelInfo } from "@/lib/model-catalog";
 import { formatPricePerMillion } from "@/lib/money";
 
-import { CODE_LINES, HOME_MODELS, SAMPLE_MODEL_ID, codeText, homeModels } from "./content";
+import {
+  CODE_LINES,
+  COST_MODEL_URL,
+  DOCS_URL,
+  HOME_MODELS,
+  REPO_URL,
+  RESULTS_URL,
+  SAMPLE_MODEL_ID,
+  codeText,
+  homeModels,
+} from "./content";
 
-const doc = yaml.load(readFileSync(path.resolve(__dirname, "../../../../../config/models.yaml"), "utf8"));
+const REPO_ROOT = path.resolve(__dirname, "../../../../..");
+const doc = yaml.load(readFileSync(path.join(REPO_ROOT, "config/models.yaml"), "utf8"));
 const catalog = catalogFromRegistry(doc);
 
 describe("HOME_MODELS", () => {
@@ -82,5 +93,35 @@ describe("code sample", () => {
     const preview = HOME_MODELS.filter((m) => m.tag === "Preview").map((m) => m.id);
     expect(preview).toEqual([SAMPLE_MODEL_ID]);
     expect(code).toContain(`model="${SAMPLE_MODEL_ID}"`);
+  });
+});
+
+describe("docs links", () => {
+  const prefix = `${REPO_URL}/blob/main/`;
+
+  /** GitHub's anchor for a Markdown heading: lower case, punctuation dropped, spaces to "-". */
+  const slug = (heading: string) =>
+    heading
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+      .replace(/\s/g, "-");
+
+  it("point at files that exist in this repository", () => {
+    for (const url of [DOCS_URL, COST_MODEL_URL, RESULTS_URL]) {
+      expect(url.startsWith(prefix), url).toBe(true);
+      const file = url.slice(prefix.length).split("#")[0];
+      expect(existsSync(path.join(REPO_ROOT, file)), file).toBe(true);
+    }
+  });
+
+  it("send Results to a heading that exists", () => {
+    const [file, fragment] = RESULTS_URL.slice(prefix.length).split("#");
+    expect(fragment).toBeTruthy();
+    const headings = readFileSync(path.join(REPO_ROOT, file), "utf8")
+      .split("\n")
+      .filter((l) => /^#{1,6} /.test(l))
+      .map((l) => slug(l.replace(/^#+ /, "")));
+    expect(headings).toContain(fragment);
   });
 });

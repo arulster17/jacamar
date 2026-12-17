@@ -23,13 +23,19 @@ vi.mock("next/link", async () => {
   };
 });
 vi.mock("@/app/_home/fonts", () => ({ fontVariables: "" }));
+// The real CopyButton is a client component: static markup never shows its `text` prop.
+// This stub puts the prop in the markup, so the test can compare it with the shown code.
+vi.mock("./copy-button", async () => {
+  const { createElement: h } = await import("react");
+  return { CopyButton: ({ text }: { text: string }) => h("button", { type: "button", "data-copy": text }, "Copy") };
+});
 
 const NAME = /(?<![A-Za-z0-9_-])Loom(?![A-Za-z0-9_])/;
 const API = "https://api.example.test/v1";
 const doc = yaml.load(readFileSync(path.resolve(__dirname, "../../../../../config/models.yaml"), "utf8"));
 const MODELS = homeModels(catalogFromRegistry(doc));
 
-function render(brand: string | undefined, models: HomeModel[] | null = MODELS, promo = "$5"): string {
+function render(brand: string | undefined, models: HomeModel[] | null = MODELS, promo: string | null = "$5"): string {
   return renderToStaticMarkup(createElement(HomePage, { brand, apiBase: API, promo, models }));
 }
 
@@ -119,7 +125,51 @@ describe("home page with a brand", () => {
 
   it("shows exactly the text the copy button copies", () => {
     const pre = part(html, "pre");
-    expect(decode(pre.replace(/<[^>]+>/g, ""))).toBe(codeText(API));
+    const shown = decode(pre.replace(/<[^>]+>/g, ""));
+    expect(shown).toBe(codeText(API));
+    const copies = [...html.matchAll(/data-copy="([^"]*)"/g)].map((m) => decode(m[1]));
+    expect(copies).toEqual([shown]);
+  });
+
+  it("lets a keyboard reach the code sample's scroller, and names it", () => {
+    const open = html.match(/<pre[^>]*>/)![0];
+    expect(open).toContain('tabindex="0"');
+    expect(open).toContain('role="region"');
+    expect(open).toContain('aria-label="Code sample"');
+    expect(open).toContain("focus-visible:outline");
+  });
+
+  it("marks the three lines to change in the markup, not by colour alone", () => {
+    const marks = [...part(html, "pre").matchAll(/<mark[^>]*>([\s\S]*?)<\/mark>/g)].map((m) => decode(m[1].replace(/<[^>]+>/g, "")).trim());
+    expect(marks).toEqual([`base_url="${API}",`, 'api_key=os.environ["LOOM_API_KEY"],', 'model="qwen3-8b",']);
+    // The hint is visible from 400 px and read by screen readers below it.
+    const hint = html.match(/<span class="([^"]*)">\s*Change three lines\s*<\/span>/);
+    expect(hint, "no hint").not.toBeNull();
+    expect(hint![1].split(" ")).toContain("sr-only");
+    expect(hint![1].split(" ")).not.toContain("hidden");
+  });
+
+  it("says the public API answers from a mock engine today, beside the invitation", () => {
+    const start = html.indexOf('aria-labelledby="hero-heading"');
+    expect(start).toBeGreaterThan(-1);
+    const hero = text(html.slice(start, html.indexOf('id="pricing"')));
+    expect(hero).toContain(
+      "Today the public API answers from a mock engine; both models have run on real GPUs in paid test sessions.",
+    );
+  });
+
+  it("does not present the GPU path as what serves the public API today", () => {
+    const start = html.indexOf('aria-labelledby="architecture-heading"');
+    expect(start).toBeGreaterThan(-1);
+    const arch = text(html.slice(start, html.indexOf('aria-labelledby="access-heading"')));
+    expect(arch).not.toContain("to a GPU");
+    expect(arch).toContain("Used in paid test sessions; mock pods answer the public API today.");
+  });
+
+  it("names both recorded gate verdicts for FP8 weights with an FP8 KV cache", () => {
+    const results = text(byId(html, "results"));
+    expect(results).toContain("Its gate was inconclusive on RunPod and failed IFEval on AWS, so it was not selected.");
+    expect(results).toContain("On AWS: failed IFEval.");
   });
 
   it("tags Qwen3 8B Preview and the 70B Soon", () => {
@@ -162,7 +212,7 @@ describe("home page with a brand", () => {
 
   it("captions the results table, with no scroll region, and names the section once", () => {
     expect(html).toMatch(/<caption id="results-caption"/);
-    expect(html).not.toContain('role="region"');
+    expect(byId(html, "results")).not.toContain('role="region"');
     expect(html.match(/aria-labelledby="results-heading"/g)).toHaveLength(1);
   });
 
@@ -224,6 +274,23 @@ describe("what the page never says", () => {
     expect(all).not.toMatch(/\bLive\b/);
     expect(all).not.toMatch(/\bship(s|ped|ping)?\b/i); // lab vocabulary that reads as availability
     expect(all).not.toMatch(/\[[A-Z][A-Z ]+\]/);
+  });
+});
+
+describe("the sign-up credit", () => {
+  it("is not mentioned when the setting gives none", () => {
+    const shown = text(render("Acme Test", MODELS, null));
+    expect(shown).not.toContain("free credit");
+    expect(shown).toContain("Once approved, create a key in the dashboard.");
+  });
+});
+
+describe("when the registry lists none of the home page's models", () => {
+  it("says so in the table and the cards, and shows no price", () => {
+    const pricing = byId(render("Acme Test", []), "pricing");
+    expect(pricing.match(/No models are listed right now\./g)).toHaveLength(2);
+    expect(text(pricing)).not.toContain("$0.");
+    expect(pricing).not.toContain("Prices could not be loaded.");
   });
 });
 
