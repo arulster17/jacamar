@@ -8,3 +8,32 @@
 body {
   @apply bg-zinc-50 text-zinc-900;
 }
+
+/* The home page's dark palette and fonts (src/app/_home). They only add utilities
+   (bg-home-ground, font-display, ...), so no other page changes. The font variables
+   are defined only on the home page's wrapper, by next/font (src/app/_home/fonts.ts). */
+@theme {
+  --color-home-ground: #0a1411;
+  --color-home-surface: #11201b;
+  --color-home-raised: #172a24;
+  --color-home-line: #27403a;
+  --color-home-text: #f4f0e6;
+  --color-home-muted: #a3b5ab;
+  --color-home-emerald: #34c491;
+  --color-home-emerald-deep: #0f7d5c;
+  --color-home-gold: #ddb65e;
+  --color-home-rufous: #e0722f;
+  --color-home-rufous-hover: #ec8a4b;
+  --color-home-ink: #1b0e05;
+}
+
+@theme inline {
+  --font-display: var(--font-home-display), "Segoe UI", system-ui, sans-serif;
+  --font-body: var(--font-home-body), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-code: var(--font-home-code), ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* Overscroll on the home page shows its ground, not the app's light body. */
+body:has([data-landing]) {
+  background: #0a1411;
+}
