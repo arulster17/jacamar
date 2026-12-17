@@ -27,21 +27,25 @@ for chunk in stream:
         print(chunk.choices[0].delta.content, end="")
 ```
 
-Today the public API answers from a mock engine, not a real model; real GPUs have served only in paid test sessions. To get a key, sign in at [jacamar.dev](https://jacamar.dev) with an email link, and a person reviews each request ([using the API](docs/api.md)).
+Today the public API answers from a mock engine, not a real model; real GPUs have served only in paid test sessions.
+
+To get a key, sign in at [jacamar.dev](https://jacamar.dev) with an email link; a person reviews each request. More: [using the API](docs/api.md).
 
 ## Results
 
-Measured on RunPod GPUs ([all results](docs/benchmark-lab.md#headline-results), [cost model](docs/cost-model.md), [quality gate](docs/quality-gate.md)). Load held is the highest tested rate at which the upper end of the 95% CI of TTFT p95 stays at or under 1 s, and of TPOT p95 at or under 50 ms.
+Measured on RunPod GPUs. Load held is the highest tested request rate that stayed within the latency target (1 s to first token, 50 ms per token, p95).
 
-| Setup | Load held at the latency target | Blended cost per 1M tokens | Quality gate vs BF16 |
+[All results](docs/benchmark-lab.md#headline-results) · how it is measured: [cost model](docs/cost-model.md), [quality gate](docs/quality-gate.md)
+
+| Setup | Load held | Cost per 1M tokens | Quality gate vs BF16 |
 |---|---|---|---|
-| Llama 3.3 70B, FP8, 2x H100 (1k in, 1k out) | 2 req/s (fails at 4) | $0.5464 | pass on every task |
-| Qwen3-8B, BF16, 1x L40S (chat) | 2.213 req/s (fails at 2.449) | $0.1032 | the reference |
-| Qwen3-8B, FP8 + FP8 KV cache, 1x L40S (chat) | 5.239 req/s (fails at 5.511) | $0.0467 | inconclusive on RunPod, failed IFEval on AWS; not shipped |
+| Llama 3.3 70B, FP8, 2x H100 (1k in, 1k out) | 2 req/s (fails at 4) | $0.5464 | pass |
+| Qwen3-8B, BF16, 1x L40S (chat) | 2.213 req/s (fails at 2.449) | $0.1032 | reference |
+| Qwen3-8B, FP8 + FP8 KV cache, 1x L40S (chat) | 5.239 req/s (fails at 5.511) | $0.0467 | not shipped: inconclusive (RunPod), failed IFEval (AWS) |
 
 ![Qwen3-8B config sweep: goodput and cost per config, gate verdict marked](docs/img/8b-config-sweep.png)
 
-The quality gate caught two engines breaking strict tool calling on Qwen3-8B: [SGLang 0.5.21](docs/benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12) (11.11 points below vLLM) and TensorRT-LLM in BF16 (13.83 points below vLLM BF16). The TensorRT-LLM parser bug was reported as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903) and a fix was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906) ([TensorRT-LLM archive](docs/archive/tensorrt-llm.md)).
+The quality gate caught two engines breaking strict tool calling on Qwen3-8B: SGLang 0.5.21 (11.11 points below vLLM) and TensorRT-LLM in BF16 (13.83 below vLLM BF16). The TensorRT-LLM bug was reported upstream ([#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903)) with a fix submitted ([PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906)); details in the [TensorRT-LLM archive](docs/archive/tensorrt-llm.md).
 
 ## How it works
 
