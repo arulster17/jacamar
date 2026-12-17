@@ -3,7 +3,7 @@
 Plan `phase1-runpod-plan.md` §13 row M4-1; M3 spec §7 ("Rollover outage", "M4
 prerequisite"). Status: spec, 2026-11-30; review fixes the same day; option A implemented
 the same day. The user chose A on 2026-12-06 and scheduled B for M5 (below; B is not
-built yet: [issue #80](https://github.com/arulster17/loom/issues/80)).
+built yet: [issue #80](https://github.com/arulster17/jacamar/issues/80)).
 
 ## Goal and scope
 
@@ -26,7 +26,7 @@ phase/milestone so it happens (B)". A is what M4 runs and C19 checks (M4 spec §
 failed request passes only as a 503 `model_unavailable` inside a measured manager-restart
 window, with a `Retry-After` of 1-240 s). B is a planned M5 item ([PLAN.md](PLAN.md),
 Decisions, "C19 / M4-1 option (2026-12-06)"; [issue
-#80](https://github.com/arulster17/loom/issues/80)); once B ships, the rollover check
+#80](https://github.com/arulster17/jacamar/issues/80)); once B ships, the rollover check
 allows no failed request.
 
 - **A (this spec)**: trust-safe rollover; each step has the usual manager-restart gap.

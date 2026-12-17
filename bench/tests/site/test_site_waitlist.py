@@ -92,7 +92,7 @@ def test_repo_site_config_has_no_endpoint():
     cfg = load_site_config()
     assert cfg.waitlist.action_url is None and not cfg.waitlist.enabled
     assert cfg.waitlist.method == "POST" and cfg.waitlist.field == "email"
-    assert cfg.repo == "https://github.com/arulster17/loom"
+    assert cfg.repo == "https://github.com/arulster17/jacamar"
 
 
 def test_waitlist_config_validation():

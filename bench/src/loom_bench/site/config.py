@@ -71,7 +71,7 @@ class SiteConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     title: str = "Loom"
-    repo_url: HttpUrl = HttpUrl("https://github.com/arulster17/loom")
+    repo_url: HttpUrl = HttpUrl("https://github.com/arulster17/jacamar")
     waitlist: WaitlistConfig = Field(default_factory=WaitlistConfig)
     publish: PublishConfig = Field(default_factory=PublishConfig)
 

@@ -6,7 +6,7 @@ import type { ModelInfo } from "@/lib/model-catalog";
 import { formatPricePerMillion } from "@/lib/money";
 
 /** The public repository (Apache-2.0). Docs links point into it: the app has no docs pages. */
-export const REPO_URL = "https://github.com/arulster17/loom";
+export const REPO_URL = "https://github.com/arulster17/jacamar";
 export const DOCS_URL = `${REPO_URL}/blob/main/docs/README.md`;
 export const COST_MODEL_URL = `${REPO_URL}/blob/main/docs/cost-model.md`;
 // docs/benchmark-lab.md, heading "## Phase 0 experiments" (content.test.ts checks the

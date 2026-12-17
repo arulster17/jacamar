@@ -143,10 +143,14 @@ locals {
   # and images.yml, the only workflow naming it, runs on workflow_dispatch only (§5.6).
   #
   # The repository uses GitHub's immutable OIDC subject (`use_immutable_subject`,
-  # repos/arulster17/loom/actions/oidc/customization/sub): owner and repository are named
-  # with their numeric ids, so a renamed or re-created `arulster17/loom` cannot assume the
-  # role. The name-only form was refused at Stage B (2026-12-02).
-  github_subject = "repo:arulster17@43119840/loom@1405157455:environment:platform-images"
+  # repos/arulster17/jacamar/actions/oidc/customization/sub): owner and repository are
+  # named and also given by their numeric ids, so another repository that takes the name
+  # (different id) cannot assume the role. The name-only form was refused at Stage B
+  # (2026-12-02). The subject also holds the current names: the repository was renamed
+  # from `loom` to `jacamar` (2026-12-17), which changes the name part of the subject and
+  # not the ids, so this trust must change in step with a rename (the images build fails
+  # between the rename and the apply of this change).
+  github_subject = "repo:arulster17@43119840/jacamar@1405157455:environment:platform-images"
 }
 
 resource "aws_iam_role" "github_images" {
