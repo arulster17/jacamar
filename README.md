@@ -1,11 +1,11 @@
 <p align="center"><img src="docs/img/jacamar-logo.svg" width="96" alt="Jacamar logo, a pixel bird"></p>
 <h1 align="center">Jacamar</h1>
-<p align="center">Open-weight LLMs behind an OpenAI-compatible API, each setup benchmarked before it ships.</p>
+<p align="center">An OpenAI-compatible inference API for open-weight LLMs, backed by a benchmark lab.</p>
 <p align="center"><a href="https://jacamar.dev">jacamar.dev</a> · <a href="docs/README.md">Docs</a> · <a href="docs/benchmark-lab.md#headline-results">Results</a> · <a href="docs/status.md">Status</a></p>
 
-Jacamar is an OpenAI-compatible API for open-weight LLMs, with prepaid billing. Every serving setup behind it is first measured in a benchmark lab for the load it holds at a latency target, its cost per 1M tokens and its quality against BF16, and a faster setup that fails the quality gate does not ship.
+Jacamar is an OpenAI-compatible API for open-weight LLMs, with prepaid billing. A benchmark lab measures each serving setup for goodput at a latency target, cost per 1M tokens and quality against BF16, and a faster setup is cleared to serve only if it passes the quality gate.
 
-## Try it
+## Quickstart
 
 ```python
 import os
@@ -27,36 +27,36 @@ for chunk in stream:
         print(chunk.choices[0].delta.content, end="")
 ```
 
-Today the public API answers from a mock engine, not a real model; real GPUs have served only in paid test sessions.
+> **Note:** The public API currently answers from a mock engine, not a real model. Real GPUs have served only in paid test sessions.
 
-To get a key, sign in at [jacamar.dev](https://jacamar.dev) with an email link; a person reviews each request. More: [using the API](docs/api.md).
+Create an API key in the dashboard at [jacamar.dev](https://jacamar.dev) after signing in with an email link; new accounts are approved by hand. See [Using the API](docs/api.md) for models, prices and usage.
 
-## Results
+## Benchmark results
 
-Measured on RunPod GPUs. Load held is the highest tested request rate that stayed within the latency target (1 s to first token, 50 ms per token, p95).
+Measured on RunPod GPUs. Goodput is the highest tested request rate that met the latency target (p95 time to first token at most 1 s, p95 time per output token at most 50 ms); the bracket shows the next rate tested, which missed it.
 
-[All results](docs/benchmark-lab.md#headline-results) · how it is measured: [cost model](docs/cost-model.md), [quality gate](docs/quality-gate.md)
+[All results](docs/benchmark-lab.md#headline-results) · Method: [cost model](docs/cost-model.md), [quality gate](docs/quality-gate.md)
 
-| Setup | Load held | Cost per 1M tokens | Quality gate vs BF16 |
-|---|---|---|---|
-| Llama 3.3 70B, FP8, 2x H100 (1k in, 1k out) | 2 req/s (fails at 4) | $0.5464 | pass |
-| Qwen3-8B, BF16, 1x L40S (chat) | 2.213 req/s (fails at 2.449) | $0.1032 | reference |
-| Qwen3-8B, FP8 + FP8 KV cache, 1x L40S (chat) | 5.239 req/s (fails at 5.511) | $0.0467 | not shipped: inconclusive (RunPod), failed IFEval (AWS) |
+| Setup | Goodput | Cost per 1M tokens | Quality gate vs BF16 | Verdict |
+|---|---|---|---|---|
+| Llama 3.3 70B, FP8, 2x H100 (1k in, 1k out) | 2 req/s (4 missed) | $0.5464 | pass | cleared to serve (FP8) |
+| Qwen3-8B, BF16, 1x L40S (chat) | 2.213 req/s (2.449 missed) | $0.1032 | reference | cleared to serve (BF16) |
+| Qwen3-8B, FP8 + FP8 KV cache, 1x L40S (chat) | 5.239 req/s (5.511 missed) | $0.0467 | inconclusive (RunPod), failed IFEval (AWS) | not cleared to serve |
 
 ![Qwen3-8B config sweep: goodput and cost per config, gate verdict marked](docs/img/8b-config-sweep.png)
 
-The quality gate caught two engines breaking strict tool calling on Qwen3-8B: SGLang 0.5.21 (11.11 points below vLLM) and TensorRT-LLM in BF16 (13.83 below vLLM BF16). The TensorRT-LLM bug was reported upstream ([#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903)) with a fix submitted ([PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906)); details in the [TensorRT-LLM archive](docs/archive/tensorrt-llm.md).
+The quality gate also caught two engines breaking strict tool calling on Qwen3-8B: SGLang 0.5.21 scored 11.11 points below vLLM, and TensorRT-LLM in BF16 13.83 points below vLLM BF16. The TensorRT-LLM bug was reported upstream as [#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), and a fix was submitted in [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906); see the [TensorRT-LLM archive](docs/archive/tensorrt-llm.md).
 
-## How it works
+## Architecture
 
-- Gateway: the OpenAI-compatible API, with keys, rate limits and a balance reserve; it reaches GPU pods over mutual TLS.
-- Billing: prepaid credit on a double-entry ledger in Postgres, with Stripe in test mode.
-- Pool manager: starts pods on demand, issues their certificates and stops idle ones.
-- Benchmark lab: sweeps engines (vLLM, SGLang), precisions and GPUs on RunPod and AWS, and prices each setup per 1M tokens.
+- **Gateway**: the OpenAI-compatible API, with API keys, rate limits and balance reservation; it connects to GPU pods over mutual TLS (mTLS).
+- **Billing**: prepaid credit on a double-entry ledger in Postgres, with Stripe in test mode.
+- **Pool manager**: starts GPU pods on demand, issues their certificates and stops idle pods.
+- **Benchmark lab**: sweeps engines (vLLM, SGLang), precisions and GPUs on RunPod and AWS, and prices each setup per 1M tokens.
 
-The platform runs on one AWS box with Postgres on RDS, defined in Terraform. The code name in this repo is Loom; packages and commands keep it.
+The platform runs on a single AWS instance with Postgres on RDS, provisioned with Terraform. Packages and commands use the internal code name, Loom.
 
-Code lives in `bench/`, `services/` and `apps/web/`; Terraform and deploy tooling in `infra/aws/` and `deploy/` ([where things run](docs/phase1-runpod-plan.md#3-where-things-run)).
+Layout: `bench/` (benchmark lab), `services/` (gateway, billing, pool manager, pod proxy), `apps/web/` (dashboard), `infra/aws/` and `deploy/` (Terraform, deploy tooling). See [where things run](docs/phase1-runpod-plan.md#3-where-things-run).
 
 <details>
 <summary>Architecture diagram</summary>
@@ -99,9 +99,9 @@ flowchart LR
 
 </details>
 
-## Run it locally
+## Run locally
 
-Free, no GPU. Needs [uv](https://docs.astral.sh/uv/), which installs the pinned Python 3.12.
+Runs at no cost and needs no GPU. Requires [uv](https://docs.astral.sh/uv/), which installs the pinned Python 3.12.
 
 ```bash
 uv sync
@@ -111,15 +111,15 @@ uv run bench run bench/experiments/mock-smoke.yaml
 uv run bench report                                   # reports/leaderboard.{md,html,csv}
 ```
 
-You get 24 completed runs on a simulated GPU, a small quality gate and simulated spend that never counts toward the lab's real-money cap. The whole platform with Docker, tests, Windows and paid GPU runs: [docs/local-dev.md](docs/local-dev.md).
+This completes 24 runs on a simulated GPU and a small quality gate; its simulated spend never counts toward the lab's real-money cap. For the full platform in Docker, the test suite, Windows notes and paid GPU runs, see [docs/local-dev.md](docs/local-dev.md).
 
-## Status
+## Project status
 
-Live at [jacamar.dev](https://jacamar.dev) since 2026-12-02. Real-GPU acceptance (milestone M4) was closed as not passed on 2026-12-16: the Llama 3.3 70B failed its latency-under-load check.
+[jacamar.dev](https://jacamar.dev) has been live since 2026-12-02. Milestone M4, acceptance on real GPUs, was closed as not passed on 2026-12-16 because Llama 3.3 70B failed its latency-under-load check.
 
-For Qwen3-8B the test driver passed every item, with two checks only partly made. What is built, what is not, and what it costs: [docs/status.md](docs/status.md).
+For Qwen3-8B, the test driver passed every item, with two checks only partly made. See [docs/status.md](docs/status.md) for what is built, what is not, and what it costs.
 
-## Docs
+## Documentation
 
 - Results: [headline results](docs/benchmark-lab.md#headline-results), [run notes](docs/benchmark-lab.md), [reports](reports/) (config hashes and image digests)
 - Write-ups: [70B FP8 on H100](docs/writeups/70b-fp8-on-h100.md), [roofline and profiling](docs/perf/roofline-and-profiling.md), [speculative decoding](docs/perf/speculative-decoding.md), [TensorRT-LLM (archived)](docs/archive/tensorrt-llm.md)

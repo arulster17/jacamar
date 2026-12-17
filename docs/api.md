@@ -16,14 +16,14 @@ curl https://api.jacamar.dev/v1/chat/completions \
   -d '{"model": "qwen3-8b", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-The README has the same call as a streaming Python sample.
+The README shows the same call as a streaming Python sample.
 
 ## Models
 
 - `qwen3-8b` and `llama-3.3-70b-instruct-fp8`.
 - Today every reply an outside API key gets comes from a mock engine, not a real model.
 - In paid test sessions the models run on real GPUs (`qwen3-8b` on one L40S, the 70B on two H100s), but only the test driver's own account can call them then.
-- Before each acceptance session we revoke every other account's API keys, so a key you made earlier stops working and you make a new one afterwards ([spec](phase1-m4-spec.md), §4, the preflight item C0, and §8).
+- Before each acceptance session, every other account's API keys are revoked: a key made earlier stops working, and a new one is needed afterwards ([spec](phase1-m4-spec.md), §4, the preflight item C0, and §8).
 
 ## Prices, status and cold starts
 

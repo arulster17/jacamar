@@ -97,15 +97,15 @@ Exceptions are named in each line and under [Not done](#not-done).
 
 - Stripe webhook retries: partly done. The retry schedule is measured for one failing delivery; the resend limit and a second failing delivery are not yet ([record](phase1-m3-acceptance.md)).
 - The RunPod client that the lab and the pool manager share moved to RunPod's REST API v2 after the old API went away.
-- The lab's paid smoke run has not yet passed end to end on it, and some v2 checks have never been seen live ([spec](runpod-v2-migration-spec.md), §9).
+- The lab's paid smoke run has not yet passed end to end on v2, and some v2 checks have never been seen live ([spec](runpod-v2-migration-spec.md), §9).
 - Re-running the headline findings by id: not possible. The database of the first 41 experiments was lost; their config hashes and image digests stay in [reports/](../reports/) ([bench/budget.yaml](../bench/budget.yaml)).
 - The reports' `bench reproduce` lines name runs from that lost database.
 - Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval ([write-up](perf/speculative-decoding.md)).
-- Settling it needs more IFEval-like items or a second host, and has not been done.
+- Settling that verdict needs more IFEval-like items or a second host, and has not been done.
 - A separate static benchmark-results site (not the jacamar.dev web app) and its waitlist form: built, not published; no waitlist backend ([site.md](site.md), [record](phase0-acceptance.md)).
 - Live payments: payments run in Stripe test mode, so no real money changes hands ([record](phase1-m3-acceptance.md)).
-- Google sign-in: not open yet. Sign in with an email link instead.
-- Its consent screen is recorded in Google's testing mode, which admits only listed test users ([AWS deployment record](phase1-m3-acceptance.md), the secrets row, B4; [AWS deployment spec](phase1-m3-spec.md), the Google OAuth client row).
+- Google sign-in: not open yet; sign in with an email link instead.
+- The Google consent screen is recorded in Google's testing mode, which admits only listed test users ([AWS deployment record](phase1-m3-acceptance.md), the secrets row, B4; [AWS deployment spec](phase1-m3-spec.md), the Google OAuth client row).
 
 ## What it costs
 
