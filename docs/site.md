@@ -131,8 +131,9 @@ holds exactly the experiments pinned under `publish.experiments` in `site/config
 **Source: GitHub Actions**, then add the repository variable `LOOM_PAGES_ENABLED=true`
 (Settings → Secrets and variables → Actions → Variables). Until then the workflow only
 builds the site. The site is then served at
-`https://arulster17.github.io/loom/`; all links are relative, so the `/loom/` base path
-needs no configuration.
+`https://arulster17.github.io/<repository name>/` (`/jacamar/` once the rename planned for
+2026-12-17 is made; `/loom/` before it); all links are relative, so the base path needs no
+configuration.
 
 ## Waitlist endpoint
 

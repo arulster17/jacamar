@@ -15,7 +15,7 @@
 <li>
 <p>Clone the repository and install the workspace.</p>
 <pre class="code" tabindex="0"><code>git clone {{ config.repo }}.git
-cd loom
+cd {{ config.repo.rsplit("/", 1)[-1] }}
 uv sync</code></pre>
 </li>
 <li>
