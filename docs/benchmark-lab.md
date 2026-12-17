@@ -474,6 +474,49 @@ experiments pinned in `site/config.yaml`); pass `-e <id>` to report one. An expe
 or carries the name of a shipped spec that does (`experiment.is_smoke`), so runpod-smoke
 runs recorded before the flag existed stay out too.
 
+## Headline results
+
+The main configs measured so far, in one table (moved here from the repository's
+README). The first row of each run links its report, its run notes or its write-up; the
+paragraph under the table says where each finding is told in full.
+
+SLO for every row: TTFT p95 ≤ 1 s and TPOT p95 ≤ 50 ms, judged on the upper bound of the
+95% CI over 3 repetitions per load. Goodput is searched on a grid, so it is a bracket: at
+least the load shown, below the load that failed. Costs are on-demand list prices
+including storage; "blended" is the replica's hourly cost over all tokens at the
+workload's own input:output mix.
+
+| Run | Config | Goodput at SLO | $/1M tokens, blended [95% CI] | Quality gate vs reference | Ships? |
+|---|---|---|---|---|---|
+| [9f0853d7](../reports/70b-h100-v2/leaderboard.md) | Llama 3.3 70B **BF16**, 2x H100 SXM, TP=2, fixed-1k-1k | 0.5 req/s (fails at 0.59) | $2.37 [1.97, 2.84] | reference | reference row; **untrusted** (TTFT p95 varies 21.8% across repetitions) |
+| 9f0853d7 + [9e5f7866](#70b-fp8-gate-on-tool-calling-data-version-2-9e5f7866-2026-10-09) | Llama 3.3 70B **FP8**, same pod | 2 req/s (fails at 4) | $0.546 [0.532, 0.561] | **PASS** on every task | **yes** |
+| [cf4d1614](writeups/70b-fp8-on-h100.md) | Llama 3.3 70B BF16, 4x L40S, TP=4 (GPUs split across CPU sockets) | none: TPOT p95 62.2 ms at the lowest load tested, 0.0625 req/s | n/a | n/a | no ([why](writeups/70b-fp8-on-h100.md)) |
+| [7a8237d0](../reports/8b-config-sweep-v1/leaderboard.md) | Qwen3-8B **BF16**, 1x L40S, RunPod, chat | 2.213 req/s (fails at 2.449) | $0.1032 [0.0967, 0.1099] | reference | **yes** |
+| 7a8237d0 | Qwen3-8B **FP8 weights + FP8 KV cache**, same GPU | 5.239 req/s (fails at 5.511) | $0.0467 [0.0418, 0.0522] | **INCONCLUSIVE** (GSM8K −0.28 pts [−1.14, +0.61] vs a 1-pt margin) | **no** |
+| [95cde129](../reports/8b-aws-g6e-v1/leaderboard.md) | Qwen3-8B BF16, AWS g6e.xlarge (1x L40S), chat | 2.213 req/s (fails at 2.449) | $0.1765 [0.1654, 0.1880] | reference | AWS reference row (serving runs on RunPod) |
+| 95cde129 | Qwen3-8B FP8 + FP8 KV, AWS g6e.xlarge | 5.239 req/s (fails at 5.511) | $0.0799 [0.0714, 0.0893] | **FAIL** (IFEval −2.03 pts vs a 2-pt margin) | **no** |
+| [fccf9ed3](../reports/8b-aws-engines-v1/leaderboard.md) | Qwen3-8B BF16 on **SGLang 0.5.21** vs vLLM 0.30.0, AWS g6e.xlarge | 1.633 req/s (fails at 2) | $0.2453 [0.2019, 0.2980] | **FAIL** (strict tool calling −11.11 pts [−16.30, −5.93]) | **no** |
+| [53e4c107](../reports/8b-specdec-v1/leaderboard.md) | Qwen3-8B vLLM 0.30.0 BF16, AWS g6e.xlarge, chat, no speculation (reference for the next row; its own host and day) | 2 req/s (fails at 3) | $0.2047 [0.1746, 0.2390] | reference | reference row; **untrusted** (throughput CV 10.8%) |
+| 53e4c107 | Qwen3-8B vLLM BF16 + **EAGLE3** speculative decoding | ≥3 req/s (none failed) | ≤$0.1336 [0.1150, 0.1548] | **INCONCLUSIVE** (IFEval −0.49 pts [−2.16, +1.11] vs a 2-pt margin) | **no**; **untrusted** (TTFT p95 CV 13.2%) |
+
+Where each finding is told in full: the 70B rows and the 4x L40S dead end in
+[writeups/70b-fp8-on-h100.md](writeups/70b-fp8-on-h100.md); the 8B sweep in
+[its result](#qwen3-8b-config-sweep-result-7a8237d0-2026-10-10); RunPod against AWS in
+[the g6e.xlarge result](#qwen3-8b-on-aws-g6exlarge-result-95cde129-2026-10-11); vLLM
+against SGLang in [its result](#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12);
+why FP8 + FP8 KV gave 2.4x in [perf/roofline-and-profiling.md](perf/roofline-and-profiling.md);
+EAGLE3 and n-gram in [perf/speculative-decoding.md](perf/speculative-decoding.md); the
+TensorRT-LLM runs in [archive/tensorrt-llm.md](archive/tensorrt-llm.md).
+
+**SGLang 0.5.21 fails strict tool calling (−11.11 pts).** Its Qwen3 tool parser (`Qwen25Detector`) forces the prefix `<tool_call>\n{"name":"` where Qwen3's chat template writes `{"name": "`: the same kind of whitespace mismatch that made TensorRT-LLM fail strict tool calling. A plausible cause, not a tested one.
+
+![Llama 3.3 70B on 2x H100: TPOT p95 against load, BF16 vs FP8, with the 50 ms SLO](img/70b-h100-tpot.png)
+
+Charts are drawn by [scripts/readme_charts.py](../scripts/readme_charts.py) from the
+committed report CSVs and a per-load extract of 9f0853d7
+([img/data](img/data/70b-h100-9f0853d7-load-sweep.csv)). On fixed-1k-1k, BF16
+fails at 0.59 and 0.71 req/s on TTFT, not TPOT.
+
 ## Phase 0 experiments
 
 The real runs are on RunPod Secure Cloud on-demand, since the AWS GPU spot quota is 0

@@ -7,10 +7,39 @@ row; that rule (b), c2, (r) and the error limits stay as they are; that the Lab 
 each arm's reading against it are information only; and that sessions without a bare arm
 are NOT RUN, never a pass. The allowances, B's validity numbers and classes, and the
 bounding rule for an incomplete B below are the package of 2026-12-12, approved by the
-owner on 2026-12-13T03:39:01Z (M4 spec §9 item 28; the package's full texts, sha256
-d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf, in the repository as
-docs/m4-c10-bare-arm-package.md with the record PR): fixed before any bare-arm data,
-never moved after a run. Their values live in one block below.
+owner on 2026-12-13T03:39:01Z (M4 spec §9 item 28; the sha256 of the approved text,
+d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf, is of the operator's
+kit file `m4ops/m4-2bf3a65/evidence/decisions/bare-arm-rule/PACKAGE-FULL-TEXTS.md`, on the
+operator's PC, not in the repository; the repository's copy,
+docs/m4-c10-bare-arm-package.md, fills that text's date and answer placeholders and so has
+another sha256): fixed before any bare-arm data, never moved after a run, except by the
+owner's own decision by name. One such decision: the owner's decision A of
+2026-12-14T00:44:10.460Z moved the TTFT allowance of (a) and (c) from 10 ms to 20 ms
+(`BARE_TTFT_ALLOWANCE_MS`, `TTFT_ALLOWANCE_DECIDED_ON`). Their values live in one block
+below.
+
+The noise rule (`noise_ms`, `term_inconclusive`; the owner's decision B, item 1, of
+2026-12-14T00:44:10.460Z, exact: "1. A C10 miss smaller than the run's own measured noise
+is INCONCLUSIVE, not FAIL, and may be measured again on the same release. A pass still
+needs a run under the limit."). The owner's words give no formula; the formula below was
+the operator's proposal, approved by the owner's yes of 2026-12-14T04:28:36.556Z
+(`NOISE_RULE_APPROVED_ON`; exact: "Yes to A and B as written in your message and in
+WORDING.md, with your readings and your five choices as they are. B7: agreed, not in this
+release."; M4 spec §9 item 30). Only the TTFT and TPOT terms of rules (a), (b), (c) and
+c2: for each, d_i is the term's left figure minus its right figure in repetition i (the
+rule's fixed additions left out; (a)'s TTFT reads D'_i, (b) D as measured, and with B
+incomplete B_i are the figures of the B the miss stands on); the noise is the sample
+standard deviation (n - 1) of d_1 to d_3 over the square root of 3, from the unrounded
+per-repetition figures; a missing repetition figure gives no noise figure (the miss is a
+miss). A term's miss (its combined left figure, as recorded, minus its bound) is
+inconclusive only when it is smaller than the noise and smaller than the term's own fixed
+allowance (`noise_cap`); equal is not smaller. Never an error limit, (r), tok/s or a
+product event. A term whose rule has any flagged input is never inconclusive: the stricter
+reading, the operator's, of the approved "never ... anything NOT RUN or invalid"
+(`noise_state`; for (b) and c2 an invalid input or one that only makes them easier, for (a)
+and (c) an invalid input of the path, B's test-client causes or B's other reasons but those
+that only say B is incomplete, and for every rule an attempt-level invalid reason); such a
+miss stays what it was before the noise rule.
 
 An attempt is 3 repetitions on each of three arms, on the same pod, interleaved so that
 each repetition's arms send the same requests at the same times (`m4_items_load.C10_ORDER`):
@@ -97,16 +126,21 @@ measured times and its tokens count, and it stays a class (2) reason on its own.
 replaces the Lab terms of (a) and (c) for every C10 the driver judges, on any release: a
 paid session without a bare arm has (a) and (c) NOT RUN.
 
-Verdict (`verdict`, §9 Q11: "A miss is a fail", the user, 2026-12-05). Each rule is
-judged on its own inputs:
+Verdict (`verdict`, §9 Q11: "A miss is a fail", the user, 2026-12-05; with the noise rule
+above, approved by the owner's yes of 2026-12-14T04:28:36.556Z). Each rule is judged on its own
+inputs:
 
 1. Product events are misses whatever else was measured (`product`): the gateway at its
    CPU limit ("gateway CPU-bound"), the gateway restarted or reloaded its client
    certificate in a window, the gateway did not answer its metrics page, the ready pod
    changed or was missing (on any arm), gateway 5xx answers over 1%, a stall or compile
    sign in a bare window.
-2. A rule whose inputs are valid and that missed is a miss, whatever is invalid elsewhere;
-   no bare-arm reason turns a miss into anything else.
+2. A rule whose inputs are valid and that missed is a miss, whatever is invalid elsewhere,
+   unless every one of its misses is an inconclusive term miss and none of its inputs is
+   flagged (the noise rule above); no bare-arm reason turns a miss into anything else.
+2b. Otherwise, a rule whose every miss is an inconclusive term miss on valid inputs, none
+   of them flagged, makes the attempt "inconclusive" (C10 INCONCLUSIVE: never a pass,
+   never a FAIL, never re-run in the session), whatever is invalid or not run elsewhere.
 3. Otherwise, any invalid input of any rule makes the attempt invalid (the only kind that
    is re-run, once): the test client fell behind (client_saturated_count, send lag), the
    `acceptance` container at its CPU limit, a missing measurement (a docker-stats sample,
@@ -127,7 +161,9 @@ connections): the miss is then more certain, not less. So a pass needs every rul
 on valid inputs and no product event: everything the old rule needed on the same data,
 but for the Lab-row terms of (a) and (c), which the owner replaced by the bare arm, and
 (a)'s new-connection term (D' in place of D in (a)'s TTFT), which the owner asked for at
-2026-12-12T23:41:01Z.
+2026-12-12T23:41:01Z, and the TTFT allowance of (a) and (c), which the owner's decision A
+moved from 10 ms to 20 ms on 2026-12-14. An inconclusive attempt is never a pass either:
+"A pass still needs a run under the limit." (the owner, 2026-12-14T00:44:10.460Z).
 
 Nothing here infers a cause. `observations` states measured differences only.
 """
@@ -137,6 +173,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -178,10 +215,15 @@ GEN_CPU_RUN = 3
 # rules (a) and (c) are judged against it plus an allowance). Every allowance and validity
 # number of the arm lives here and nowhere else.
 # APPROVED by the owner on 2026-12-13T03:39:01Z with the package of 2026-12-12 (M4 spec §9
-# item 28; the package's full texts, sha256
-# d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf, in the repository as
-# docs/m4-c10-bare-arm-package.md with the record PR): fixed before any bare-arm data,
-# never moved after a run (the trial pod's run included).
+# item 28; d9e080408e6815126b7aeeb01581c354ca6775555466dfc115b22826f9be26bf is the sha256
+# of the approved text, the operator's kit file
+# `m4ops/m4-2bf3a65/evidence/decisions/bare-arm-rule/PACKAGE-FULL-TEXTS.md` on the
+# operator's PC, not of the repository's copy docs/m4-c10-bare-arm-package.md, which fills
+# that text's date and answer placeholders): fixed before any bare-arm data,
+# never moved after a run (the trial pod's run included), except by the owner's own
+# decision by name: the TTFT allowance below moved from 10 ms to 20 ms by the owner's
+# decision A of 2026-12-14T00:44:10.460Z (`TTFT_ALLOWANCE_DECIDED_ON`). Every other number
+# of this block is the package's, as approved.
 # The package also has it that after the trial pod this block, `bare_validity` and
 # `m4_c10_bare` change only to fix a plumbing fault the trial found, each named in the
 # record with its evidence, never because of the trial's TTFT, TPOT or tok/s figures.
@@ -205,11 +247,31 @@ APPROVED_ON = "2026-12-13T03:39:01Z"
 BARE_CLIENT_AGREE_MS = 0.5
 #
 # The allowances of rules (a) and (c) against B (the package's §2, A1-A3), read by
-# `judge_attempt` (approved 2026-12-13, §9 item 28).
-# A1, TTFT, in (a) and in (c): copied from §9 Q3's 10 ms gateway budget (the value of
-# GATEWAY_BUDGET_MS; a name of its own, so moving one never moves the other). (c) keeps
-# its own GATEWAY_BUDGET_MS on top, and both rules keep their RTT terms.
-BARE_TTFT_ALLOWANCE_MS = 10.0
+# `judge_attempt` (approved 2026-12-13, §9 item 28; A1 changed by the owner on 2026-12-14).
+# A1, TTFT, in (a) and in (c): 20 ms, the owner's decision A, by name, at
+# 2026-12-14T00:44:10.460Z, exact: "Decision A (mine, by name): the pod-hop TTFT allowance
+# in C10 rules (a) and (c) changes from 10 ms. Reason: 10 was copied from the gateway
+# budget and never derived for a pod hop; today's run measured the hop at about 10.1 ms,
+# on the line and inside noise. New value: 15 ms if the pod-hop figure (direct D' minus
+# bare minus the RTT term) is at most 12 ms in each of today's three repetitions,
+# otherwise 20 ms. Today's FAIL stays recorded as a FAIL under the old number. One more 8B
+# runs on the new release."
+# Who needs the number: the owner, and every C10 judged from this release on. Where it
+# comes from: the owner's test on the counting 8B of 2026-12-13/14 on release f6ed82b. Its
+# pod-hop figure per repetition, D'_i - B_i - R (R the run's one RTT term of rule (a),
+# 32.124 ms; D' 451.341, 460.489, 456.272 ms and B 421.266, 407.661, 412.474 ms, the
+# report's per-repetition figures, MEASURED), is -2.049, 20.704 and 11.674 ms (COMPUTED);
+# the second is over 12 ms, so the value is 20 ms. It is no longer copied from the gateway
+# budget: GATEWAY_BUDGET_MS stays 10.0 and stays (c)'s own extra term on top of this one,
+# and both rules keep their RTT terms. One constant for (a) and (c), the 8B and the 70B
+# (the operator's reading of "the pod-hop TTFT allowance in C10 rules (a) and (c)"). The
+# f6ed82b run is never re-judged by this code: its FAIL stands under 10 ms, and nothing
+# here reads a stored report.
+BARE_TTFT_ALLOWANCE_MS = 20.0
+# The time of the owner's decision A, recorded beside the allowances in each attempt
+# (`gates.bare.allowances.ttft_decided_on`); APPROVED_ON stays the package's own yes, for
+# its other numbers.
+TTFT_ALLOWANCE_DECIDED_ON = "2026-12-14T00:44:10.460Z"
 # A2, TPOT on both paths: the operator's choice of about 4 x 0.237 ms (0.237 ms: the
 # same-pod noise between two arms in a 3-repetition difference, computed from 2026-12-10's
 # and 2026-12-12's per-repetition G - D); the factor chosen so that a 0.3 ms shift fails
@@ -372,6 +434,285 @@ A_TTFT_LABEL = "D' TTFT p95 (the client's own handshake round trips out)"
 # 5 s).
 BARE_WINDOW_WAIT_SLICE_S = 1.0
 
+# ---------------------------------------------------------------------------- the noise rule
+# The owner's decision B, item 1, at 2026-12-14T00:44:10.460Z, exact: "1. A C10 miss smaller
+# than the run's own measured noise is INCONCLUSIVE, not FAIL, and may be measured again on
+# the same release. A pass still needs a run under the limit." The owner's words give no
+# formula: everything below (the terms, the noise figure, the allowance cap, the verdict
+# order) was the operator's proposal (the CLAUDE.md bullet "M4 C10 noise", items (1) to
+# (7), shown to the owner on 2026-12-14), approved by the owner's yes of
+# 2026-12-14T04:28:36.556Z, exact: "Yes to A and B as written in your message and in
+# WORDING.md, with your readings and your five choices as they are. B7: agreed, not in this
+# release." (M4 spec §9 item 30).
+#
+# The time of that yes, recorded with the noise figures in each attempt
+# (`gates.noise.approved_on`). A test (`test_the_noise_rule_waits_for_the_owner_s_yes`)
+# pins its form, a UTC time as the record of the owner's words gives it.
+NOISE_RULE_APPROVED_ON = "2026-12-14T04:28:36.556Z"
+# A C10 attempt's verdict, and a rule's state, when its only misses are inconclusive term
+# misses (`term_inconclusive`): never a pass, never a FAIL, never re-run in the session.
+INCONCLUSIVE = "inconclusive"
+# The number of repetitions a term's noise needs (the proposal's "d_1 to d_3", "divided by
+# the square root of 3"): C10's three repetitions (`m4_items_load.C10_ORDER` has three
+# slots; a test pins the two equal). Fewer figures (a repetition missing, or the
+# rehearsal's one pair) give no noise figure, so a miss stays a miss. Not a choice: the
+# proposal's own number.
+NOISE_REPETITIONS = 3
+# The terms the rule covers, each with the fixed allowance that caps an inconclusive miss
+# (the proposal's item (3): "smaller than the noise and also smaller than the term's own
+# fixed allowance"; the cap is the operator's addition, stricter than the owner's words:
+# without it, one wild repetition widens the noise and hides its own miss, as the 308.969 ms
+# miss of rule (b) on 2026-12-10, noise 632.113 ms, COMPUTED, would have been hidden).
+# Keys: (rule, gate key). Not new numbers: each is the rule's own allowance, read from its
+# one place (`noise_cap`): (a) TTFT the pod-hop allowance; (c) TTFT the pod-hop allowance
+# plus (c)'s own gateway budget; TPOT on (a) and (c) its allowance; (b) and c2 the gateway
+# budget. tok/s, the error limits, (r) and product events are not terms: never inconclusive.
+NOISE_TERMS = (
+    ("a", "ttft_p95_ms"),
+    ("a", "tpot_p95_ms"),
+    ("c", "ttft_p95_ms"),
+    ("c", "tpot_p95_ms"),
+    ("b", "ttft_p95_ms"),
+    ("c2", "out_of_pod_p95_ms"),
+)
+
+
+def noise_cap(rule: str, key: str) -> float:
+    """The fixed allowance of a noise term (`NOISE_TERMS`), read from the constants each
+    rule's bound uses, so moving an allowance moves its cap with it."""
+    if (rule, key) == ("a", "ttft_p95_ms"):
+        return BARE_TTFT_ALLOWANCE_MS
+    if (rule, key) == ("c", "ttft_p95_ms"):
+        return BARE_TTFT_ALLOWANCE_MS + GATEWAY_BUDGET_MS
+    if key == "tpot_p95_ms" and rule in ("a", "c"):
+        return BARE_TPOT_ALLOWANCE_MS
+    if (rule, key) in (("b", "ttft_p95_ms"), ("c2", "out_of_pod_p95_ms")):
+        return GATEWAY_BUDGET_MS
+    raise ValueError(f"not a noise term: ({rule}, {key})")
+
+
+def noise_ms(d: Sequence[float | None]) -> float | None:
+    """A term's noise: the standard error of its per-repetition differences d_1 to d_3,
+    their sample standard deviation (n - 1) divided by the square root of 3. None (no noise
+    figure, so a miss stays a miss) when any figure is missing or not finite, or there are
+    not exactly `NOISE_REPETITIONS` of them."""
+    if len(d) != NOISE_REPETITIONS or not all(_fin(x) for x in d):
+        return None
+    vals = [float(x) for x in d if x is not None]
+    mean = sum(vals) / len(vals)
+    var = sum((x - mean) ** 2 for x in vals) / (len(vals) - 1)
+    return math.sqrt(var) / math.sqrt(len(vals))
+
+
+# "Smaller" in `term_inconclusive` is decided on the difference rounded to 9 decimals and
+# strictly above 0. Why 9: the miss and the cap are figures at a 0.001 ms step, but the miss
+# is computed in binary floats (515.478 - 505.478 = 9.999999999999943), so a 3-decimal miss
+# equal to its cap, or to its noise, can come out a few 1e-14 ms smaller; 9 decimals is far
+# below the figures' 0.001 ms step and far above double rounding error at these magnitudes
+# (about 1e-13 ms at 500 ms). It is not a pass rule's number of its own: it makes the
+# approved "equal is not smaller" true in binary arithmetic, and it can only turn a
+# would-be inconclusive miss into a miss (the strict direction), never the other way. The
+# noise itself stays unrounded, as approved.
+_SMALLER_DECIMALS = 9
+
+
+def term_inconclusive(miss: float | None, noise: float | None, cap: float) -> bool:
+    """A term's miss (its combined left figure minus its bound; > 0 is a miss) is
+    inconclusive only when it is smaller than the noise and smaller than the term's own
+    fixed allowance `cap`; equal is not smaller (each difference rounded to
+    `_SMALLER_DECIMALS` and strictly above 0), and no noise figure is never inconclusive."""
+    if miss is None or noise is None or not miss > 0:
+        return False
+    return round(noise - miss, _SMALLER_DECIMALS) > 0 and round(cap - miss, _SMALLER_DECIMALS) > 0
+
+
+def noise_state(
+    state: str,
+    missed: Sequence[str],
+    inconclusive: Sequence[str],
+    flagged: Sequence[str] = (),
+) -> str:
+    """A rule's state with the noise rule: a "miss" whose every miss text (`missed`) is an
+    inconclusive term miss (`inconclusive`) is INCONCLUSIVE, but only when none of the
+    rule's inputs carries a flagged reason (`flagged`: an invalid input of the rule, an
+    input that only makes it easier, B's test-client causes or B's other reasons for (a)
+    and (c), an attempt-level invalid reason; B incomplete alone is not one). Any other
+    miss in it (another term on valid inputs, an error limit, tok/s, (r)), or any flagged
+    input, keeps it a miss; every other state is unchanged (a miss on invalid inputs is
+    "invalid", never inconclusive). The flagged-input condition is the stricter reading,
+    the operator's, of the approved "never ... anything NOT RUN or invalid": a miss with
+    such an input stays what it was before the noise rule."""
+    if flagged:
+        return state
+    if state == "miss" and missed and all(m in inconclusive for m in missed):
+        return INCONCLUSIVE
+    return state
+
+
+def noise_term(
+    rule: str,
+    key: str,
+    d: Sequence[float | None],
+    value: float | None,
+    bound: float | None,
+    *,
+    missed: bool,
+    why: str | None = None,
+) -> dict[str, Any]:
+    """One term's record for the report (`gates.noise.terms`): its per-repetition
+    differences, its noise, its combined value and bound, the miss (value - bound: a
+    positive figure is a miss, a negative one the margin), its cap, and whether the miss is
+    under its noise and its cap (`under_noise_and_cap`; `missed`: the rule counted the miss;
+    a term not gated, as (b) and c2 in the rehearsal, never is). `inconclusive` here is the
+    term alone; `judge_attempt` sets it again from the rule's final state (`rule_state`):
+    true only when the rule ended INCONCLUSIVE."""
+    noise = noise_ms(d)
+    miss = None if value is None or bound is None else float(value) - float(bound)
+    cap = noise_cap(rule, key)
+    under = bool(missed) and term_inconclusive(miss, noise, cap)
+    rec: dict[str, Any] = {
+        "d_ms": [None if x is None else float(x) for x in d],
+        "noise_ms": noise,
+        "value": value,
+        "bound": bound,
+        "miss_ms": miss,
+        "cap_ms": cap,
+        "under_noise_and_cap": under,
+        "inconclusive": under,
+    }
+    if noise is None:
+        rec["no_noise"] = why or (
+            f"not {NOISE_REPETITIONS} per-repetition figures: no noise figure (a miss is a miss)"
+        )
+    return rec
+
+
+# The form of the owner's yes for the noise rule: a UTC time as the record of the owner's
+# words gives it (YYYY-MM-DDTHH:MM:SS, optional fraction, Z).
+_UTC_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$")
+
+
+def noise_rule_approved() -> bool:
+    """Whether `NOISE_RULE_APPROVED_ON` holds the time of the owner's yes (a UTC time), not
+    the "PENDING-OWNER-YES" placeholder. Read for the report's label only: the code judges
+    the same way either way (it is merged only after the yes)."""
+    return bool(_UTC_TIME.match(NOISE_RULE_APPROVED_ON))
+
+
+def _per_rep_summaries(
+    records: Sequence[Mapping[str, Any]], summaries: Sequence[RunSummary]
+) -> dict[int, RunSummary]:
+    """A path's summaries by repetition number: the driver appends a path's records and its
+    summaries in the same order (`m4_items_load.run_attempt`), so they pair one to one when
+    their counts agree; when they do not (a repetition without a summary), the pairing is
+    not known and every repetition's figure is missing ({}), so no noise figure."""
+    if len(records) != len(summaries):
+        return {}
+    return {int(r["rep"]): s for r, s in zip(records, summaries, strict=True)}
+
+
+def _p95(s: RunSummary | None, key: str) -> float | None:
+    if s is None:
+        return None
+    v = s.ttft_ms.p95 if key == "ttft_p95_ms" else s.tpot_ms.p95
+    return float(v) if v is not None and _fin(v) else None
+
+
+def _minus(x: float | None, y: float | None) -> float | None:
+    return None if x is None or y is None else x - y
+
+
+def noise_terms(
+    *,
+    reps: Sequence[Mapping[str, Any]],
+    gws: Mapping[int, Mapping[str, Any]],
+    directs: Mapping[int, Mapping[str, Any]],
+    gw_summaries: Sequence[RunSummary],
+    direct_summaries: Sequence[RunSummary],
+    bare: BareArm | None,
+    rep_bounds: Mapping[int, Mapping[str, Any]],
+    b_fig: Mapping[str, Any],
+    gates: Mapping[str, Any],
+    plus: Mapping[tuple[str, str], float],
+    a_reads_d_prime: bool,
+    bound_b: float | None,
+    bound_c2: float | None,
+    missed: Mapping[tuple[str, str], bool],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Every noise term's record (`noise_term`) from the attempt's own figures, with no new
+    measurement: G_i and D_i from each repetition's summary (unrounded), D'_i from each
+    direct repetition's `a_ttft` record when rule (a) read D' (`a_reads_d_prime`; else D_i,
+    the figure (a) read), B_i from B's summaries as read or, when the miss stands on B with
+    its lost requests counted (`b_fig` "bounded" and that bound the larger, so the smaller
+    miss), from `bare_rep_bound`'s records (`rep_bounds`); c2's G2_i and D2_i from each
+    repetition's out-of-pod record (the judge's own figures, made to 0.001 ms where they are
+    made). A term's bound is the one its rule judged: for (a) and (c) B's combined figure +
+    `plus`; for (b) and c2 the bound `judge_attempt` used. `missed`: the rule counted the
+    term's miss."""
+    g_by = _per_rep_summaries([r for r in reps if r["path"] == "gateway"], gw_summaries)
+    d_by = _per_rep_summaries([r for r in reps if r["path"] == "direct"], direct_summaries)
+    paths = sorted(set(gws) | set(directs))
+    with_b = sorted(set(paths) | (set(bare.planned) if bare is not None else set()))
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    as_read = b_fig.get("as_read")
+    read: Mapping[str, Any] = as_read if isinstance(as_read, Mapping) else b_fig
+    for rule in ("a", "c"):
+        for key in ("ttft_p95_ms", "tpot_p95_ms"):
+            rule_gates = gates.get(rule)
+            gate = rule_gates.get(key) if isinstance(rule_gates, Mapping) else None
+            value = gate.get("value") if isinstance(gate, Mapping) else None
+            b, br = _f(b_fig.get(key)), _f(read.get(key))
+            bound = None
+            source = None
+            if bare is not None and b is not None and br is not None:
+                bounded = b_fig.get("source") == "bounded" and b >= br
+                bound = (b if bounded else br) + plus[(rule, key)]
+                source = "bounded" if bounded else "as read"
+            d: list[float | None] = []
+            for n in with_b:
+                if rule == "a":
+                    left = _p95(d_by.get(n), key)
+                    if key == "ttft_p95_ms" and a_reads_d_prime:
+                        rec = (directs.get(n) or {}).get("a_ttft")
+                        left = _f(rec.get("p95_ms")) if isinstance(rec, Mapping) else None
+                else:
+                    left = _p95(g_by.get(n), key)
+                if source == "bounded":
+                    right = _f((rep_bounds.get(n) or {}).get(key))
+                else:
+                    right = _p95(bare.summaries.get(n), key) if bare is not None else None
+                d.append(_minus(left, right))
+            why = None if bound is not None else "the term was not judged against B"
+            rec_t = noise_term(rule, key, d, value, bound, missed=missed[(rule, key)], why=why)
+            rec_t["b_figure"] = source
+            out[(rule, key)] = rec_t
+    gate_b = gates.get("b")
+    d_b = [_minus(_p95(g_by.get(n), "ttft_p95_ms"), _p95(d_by.get(n), "ttft_p95_ms"))
+           for n in paths]  # fmt: skip
+    out[("b", "ttft_p95_ms")] = noise_term(
+        "b", "ttft_p95_ms", d_b,
+        gate_b.get("value") if isinstance(gate_b, Mapping) else None, bound_b,
+        missed=missed[("b", "ttft_p95_ms")],
+        why=None if bound_b is not None else "(b) has no figure on a path",
+    )  # fmt: skip
+
+    def oop(r: Mapping[str, Any] | None) -> float | None:
+        o = (r or {}).get("out_of_pod")
+        if not isinstance(o, Mapping) or o.get("not_measured"):
+            return None
+        return _f((o.get("ms") or {}).get("p95"))
+
+    gate_c2 = gates.get("c2")
+    d_c2 = [_minus(oop(gws.get(n)), oop(directs.get(n))) for n in paths]
+    out[("c2", "out_of_pod_p95_ms")] = noise_term(
+        "c2", "out_of_pod_p95_ms", d_c2,
+        gate_c2.get("value") if isinstance(gate_c2, Mapping) else None, bound_c2,
+        missed=missed[("c2", "out_of_pod_p95_ms")],
+        why=None if bound_c2 is not None else "c2 not run",
+    )  # fmt: skip
+    return out
+
+
 KNOWN_DIFFERENCES = (
     "known configuration differences, not measured causes:",
     "(a) adds mTLS, the pod proxy and the network round trip to the bare arm's loopback on"
@@ -382,19 +723,33 @@ KNOWN_DIFFERENCES = (
 )
 
 _APPROVED = " (approved 2026-12-13, §9 item 28)"
+# Rules (a) and (c): the package approved 2026-12-13, and their TTFT allowance moved by the
+# owner's decision A (`TTFT_ALLOWANCE_DECIDED_ON`); the label says both, so a report never
+# reads 20 ms as part of the 2026-12-13 package.
+_APPROVED_A = (
+    " (approved 2026-12-13, §9 item 28; the TTFT allowance 20 ms by the owner's decision A,"
+    f" {TTFT_ALLOWANCE_DECIDED_ON})"
+)
+# The noise rule's label: the owner's yes (`NOISE_RULE_APPROVED_ON`); the first form was the
+# label while the placeholder stood, before the yes.
+_NOISE_LABEL = (
+    " (the operator's proposal, not yet the owner's rule)"
+    if NOISE_RULE_APPROVED_ON == "PENDING-OWNER-YES"
+    else f" (the owner's yes, {NOISE_RULE_APPROVED_ON})"
+)
 RULES = {
     "c": f"gateway TTFT p95 <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (the"
     " smaller of the gateway histogram's interpolated p95 and the log's raw p95 or the"
     f" bucket's lower edge) + {GATEWAY_BUDGET_MS:g} ms; gateway TPOT p95 <= bare TPOT p95 +"
     f" {BARE_TPOT_ALLOWANCE_MS:g} ms; gateway tok/s >= {BARE_TOK_S_FRACTION:g} x bare tok/s;"
-    " gateway errors <= 1%; the Lab row information only" + _APPROVED,
+    " gateway errors <= 1%; the Lab row information only" + _APPROVED_A,
     "a": "direct TTFT p95 with the direct client's own handshake round trips out"
     f" ({HANDSHAKE_ROUND_TRIPS} x min_rtt on each request that had to open its own"
     " connection, §9 item 28)"
     f" <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (raw"
     " min_rtt, exact, the smaller of per request and per connection); direct TPOT p95 <="
     f" bare TPOT p95 + {BARE_TPOT_ALLOWANCE_MS:g} ms; direct tok/s >= {BARE_TOK_S_FRACTION:g}"
-    " x bare tok/s; direct errors <= 1%; the Lab row information only" + _APPROVED,
+    " x bare tok/s; direct errors <= 1%; the Lab row information only" + _APPROVED_A,
     "bare": "B, the same-pod bare arm, each figure the geometric mean of its 3 repetitions;"
     " (1) its test client fell behind or failed (saturated; send lag p99 over"
     f" {BARE_SEND_LAG_P99_MS:g} ms or no sample; its CPU at {BARE_CPU_AT_LIMIT_PCT:g}% for"
@@ -444,12 +799,30 @@ RULES = {
     " metrics page unanswered, pod changed or missing, gateway 5xx > 1%, a stall or"
     " compile sign in a bare window) = miss; a rule missed on valid inputs = miss (a miss"
     " of (a) or (c): on B's figures as read and, with B incomplete, with B's lost requests"
-    " counted as never answered); any invalid input (test client: fell behind, send lag,"
+    " counted as never answered), unless its every miss is an inconclusive term miss (the"
+    " noise rule) and no input of the rule is flagged; else such an inconclusive miss ="
+    " inconclusive, never re-run, C10"
+    " INCONCLUSIVE (never a pass); any invalid input (test client: fell behind, send lag,"
     " acceptance at its CPU limit; missing measurement: stats sample, send lag, generator"
     " CPU slices, direct figures; direct-path like-for-like; B's test-client causes) ="
     " invalid, re-run once; c2 not run (its per-request data missing), or (a) and (c) not"
     " measured for a bare-arm reason = not run, never re-run, C10 NOT RUN; else pass. A"
-    " miss is a fail (§9 Q11)",
+    " miss is a fail (§9 Q11), but for the noise rule's inconclusive one",
+    "noise": "only the TTFT and TPOT terms of (a), (b), (c) and c2: d_i = the term's left"
+    " figure minus its right figure in repetition i, the rule's fixed additions left out"
+    " ((a) TTFT: D'_i - B_i; (a) TPOT: D_i - B_i; (c): G_i - B_i; (b): G_i - D_i, D as"
+    " measured; c2: G2_i - D2_i; with B incomplete, B_i of the B figure the miss stands"
+    " on); noise = the sample standard deviation (n - 1) of d_1 to d_3 / sqrt(3), from the"
+    " unrounded per-repetition figures; a repetition's figure missing = no noise figure,"
+    " a miss is a miss; a term's miss (its combined figure as recorded minus its bound) is"
+    " inconclusive only when smaller than the noise and smaller than the term's own fixed"
+    f" allowance ((a) TTFT {BARE_TTFT_ALLOWANCE_MS:g} ms, (c) TTFT"
+    f" {BARE_TTFT_ALLOWANCE_MS + GATEWAY_BUDGET_MS:g} ms, TPOT {BARE_TPOT_ALLOWANCE_MS:g} ms,"
+    f" (b) and c2 {GATEWAY_BUDGET_MS:g} ms); equal is not smaller; never an error limit,"
+    " (r), tok/s or a product event; a term whose rule has any flagged input (an invalid"
+    " input, an input that only makes it easier, B's test-client causes, B's other reasons"
+    " but B incomplete, an attempt-level invalid reason) is never inconclusive (the"
+    " stricter reading, the operator's)" + _NOISE_LABEL,
 }
 
 
@@ -1035,15 +1408,20 @@ def rule_labels(
 
 
 def verdict(*, product: Sequence[str], rules: dict[str, str]) -> str:
-    """§9 Q11: a product event is a miss; a rule missed on valid inputs is a miss; else
-    any invalid input makes the attempt invalid; else a rule not run (c2 without its
-    per-request data, (a) and (c) not measured for a bare-arm reason) makes it not run
-    (never a pass, never re-run); else pass."""
+    """§9 Q11: a product event is a miss; a rule missed on valid inputs is a miss (its
+    state "miss": a miss that is not, as a whole, inconclusive, `noise_state`); else a rule
+    whose misses are all inconclusive makes the attempt inconclusive (the noise rule:
+    never a pass, never re-run, whatever is invalid or not run elsewhere); else any invalid
+    input makes the attempt invalid; else a rule not run (c2 without its per-request data,
+    (a) and (c) not measured for a bare-arm reason) makes it not run (never a pass, never
+    re-run); else pass."""
     if product:
         return "miss"
     states = set(rules.values())
     if "miss" in states:
         return "miss"
+    if INCONCLUSIVE in states:
+        return INCONCLUSIVE
     if "invalid" in states:
         return "invalid"
     if NOT_RUN in states:
@@ -1394,13 +1772,19 @@ def bare_validity(
     """B's validity, in the package's three classes (approved 2026-12-13), and B's
     figures for the bounds (`bare_figures`). Returns {"client": class (1) reasons (an
     invalid input), "other": class (2) reasons ((a) and (c) not measured where they would
-    pass), "product": class (3) and the pod missing (product events), "figures", "reps"}.
+    pass), "incomplete": those of "other" that only say a repetition's measured requests
+    failed or are missing (B incomplete), "product": class (3) and the pod missing (product
+    events), "figures", "reps"}.
     `directs` are the direct path's repetition records by repetition (the pairs);
     `path_reps` the gateway path's repetition numbers. A repetition of either path with no
     B repetition planned is one B did not run (class (1)), so B's mean never stands on
     fewer repetitions than G's and D's (`m4_items_load.bare_inputs` plans them all)."""
     client: list[str] = []
     other: list[str] = []
+    # The class (2) reasons that only say B is incomplete (failed or missing measured
+    # requests), also in `other`: the noise rule's one B reason that is not a flagged input,
+    # since its approved wording defines B_i "With B incomplete".
+    incomplete: list[str] = []
     product: list[str] = []
     figures, per = bare_figures(bare)
     records = []
@@ -1438,10 +1822,12 @@ def bare_validity(
             records.append({"rep": rep_no, "bound": bound})
             continue
         if bound["incomplete"]:
-            other.append(
+            why_incomplete = (
                 f"{tag}: {bound['incomplete']} of {bound['planned']} measured requests failed"
                 " or missing"
             )
+            other.append(why_incomplete)
+            incomplete.append(why_incomplete)
         if bound["short"]:
             other.append(
                 f"{tag}: {bound['short']} of {bound['planned']} measured requests short of"
@@ -1545,9 +1931,13 @@ def bare_validity(
     return {
         "client": client,
         "other": other,
+        "incomplete": incomplete,
         "product": product,
         "figures": figures,
         "reps": records,
+        # `bare_rep_bound`'s record of every planned repetition, by repetition (the noise
+        # rule's B_i when the miss stands on B with its lost requests counted).
+        "rep_bounds": {int(p["rep"]): p for p in per},
     }
 
 
@@ -1595,13 +1985,15 @@ def against_b(
     b_fig: dict[str, Any],
     rtt_and_more_ms: float,
     labels: Mapping[str, str] | None = None,
+    by_key: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """A path's three comparisons against B (rules (a) and (c)): TTFT p95 <= B's +
     `BARE_TTFT_ALLOWANCE_MS` + `rtt_and_more_ms` (the rule's RTT term, and (c)'s own
     10 ms); TPOT p95 <= B's + `BARE_TPOT_ALLOWANCE_MS`; output tok/s >=
     `BARE_TOK_S_FRACTION` x B's; each against B's figures as read and as bounded
     (`_bare_check`). `labels` replaces a comparison's label in its miss text (rule (a)'s
-    TTFT when it reads D', `A_TTFT_LABEL`). Returns the gates and the misses."""
+    TTFT when it reads D', `A_TTFT_LABEL`). Returns the gates and the misses; `by_key`,
+    when given, receives each miss text by its gate key (the noise rule's terms)."""
     gates: dict[str, Any] = {"against": "bare"}
     misses: list[str] = []
     as_read = b_fig.get("as_read")
@@ -1618,6 +2010,8 @@ def against_b(
         )  # fmt: skip
         if miss:
             misses.append(miss)
+            if by_key is not None:
+                by_key[key] = miss
     return gates, misses
 
 
@@ -1679,8 +2073,15 @@ def judge_attempt(
             "tok_s_fraction": BARE_TOK_S_FRACTION,
             "approved": True,
             "approved_on": APPROVED_ON,
+            # The owner's decision A: the TTFT allowance's own time (20 ms since then).
+            "ttft_decided_on": TTFT_ALLOWANCE_DECIDED_ON,
         },
     }
+    a_by_key: dict[str, str] = {}
+    c_by_key: dict[str, str] = {}
+    a_note: str | None = "(a) not judged against B"
+    bound_b: float | None = None
+    bound_c2: float | None = None
     # Inputs of each rule that are invalid (unknown verdict) or only make it easier.
     c_invalid = [i for r in gws.values() for i in r.get("invalid") or []]
     d_invalid: list[str] = []
@@ -1704,7 +2105,9 @@ def judge_attempt(
     }
     bounds: dict[str, Any] = {}
     if b_fig["source"] is not None:
-        gates["c"], found = against_b("", g, b_fig, rtt_hist_p95_ms + GATEWAY_BUDGET_MS)
+        gates["c"], found = against_b(
+            "", g, b_fig, rtt_hist_p95_ms + GATEWAY_BUDGET_MS, by_key=c_by_key
+        )
         c_misses += found
         bounds["c"] = {
             "ttft_p95_ms_max": gates["c"]["ttft_p95_ms"]["bound"],
@@ -1747,6 +2150,7 @@ def judge_attempt(
             gates["a"], found = against_b(
                 "(a) direct ", {**d, "ttft_p95_ms": d_a}, b_fig, r_term or 0.0,
                 labels=None if a_note is not None else {"ttft_p95_ms": A_TTFT_LABEL},
+                by_key=a_by_key,
             )  # fmt: skip
             gates["a"]["d_ttft_p95_ms"] = {
                 "as_measured": d["ttft_p95_ms"],
@@ -1843,6 +2247,92 @@ def judge_attempt(
             else NOT_RUN
         ),
     }
+    # The noise rule (approved by the owner's yes, NOISE_RULE_APPROVED_ON):
+    # every TTFT and TPOT term of (a), (b), (c) and c2 recorded with its inputs, missed or
+    # not; a rule whose every miss is an inconclusive term miss becomes INCONCLUSIVE.
+    terms = noise_terms(
+        reps=reps,
+        gws=gws,
+        directs=directs,
+        gw_summaries=gw_summaries,
+        direct_summaries=direct_summaries,
+        bare=bare if bv is not None else None,
+        rep_bounds=bv["rep_bounds"] if bv is not None else {},
+        b_fig=b_fig,
+        gates=gates,
+        plus={
+            ("a", "ttft_p95_ms"): BARE_TTFT_ALLOWANCE_MS + (raw_rtt.get("p95_ms") or 0.0),
+            ("c", "ttft_p95_ms"): BARE_TTFT_ALLOWANCE_MS + rtt_hist_p95_ms + GATEWAY_BUDGET_MS,
+            ("a", "tpot_p95_ms"): BARE_TPOT_ALLOWANCE_MS,
+            ("c", "tpot_p95_ms"): BARE_TPOT_ALLOWANCE_MS,
+        },
+        a_reads_d_prime=a_note is None,
+        bound_b=bound_b,
+        bound_c2=bound_c2,
+        missed={
+            ("a", "ttft_p95_ms"): "ttft_p95_ms" in a_by_key,
+            ("a", "tpot_p95_ms"): "tpot_p95_ms" in a_by_key,
+            ("c", "ttft_p95_ms"): "ttft_p95_ms" in c_by_key,
+            ("c", "tpot_p95_ms"): "tpot_p95_ms" in c_by_key,
+            ("b", "ttft_p95_ms"): bool(b_misses),
+            ("c2", "out_of_pod_p95_ms"): bool(c2_misses),
+        },
+    )
+    texts = {
+        ("a", "ttft_p95_ms"): a_by_key.get("ttft_p95_ms"),
+        ("a", "tpot_p95_ms"): a_by_key.get("tpot_p95_ms"),
+        ("c", "ttft_p95_ms"): c_by_key.get("ttft_p95_ms"),
+        ("c", "tpot_p95_ms"): c_by_key.get("tpot_p95_ms"),
+        ("b", "ttft_p95_ms"): b_misses[0] if b_misses else None,
+        ("c2", "out_of_pod_p95_ms"): c2_misses[0] if c2_misses else None,
+    }
+    # A rule's flagged inputs: a term of it is never inconclusive while any is there (the
+    # stricter reading, the operator's, of the approved "never ... anything NOT RUN or
+    # invalid"; `noise_state`): its own invalid inputs (which already make a miss invalid),
+    # the inputs that only make (b) and c2 easier (before the noise rule such a miss stood:
+    # "the miss is then more certain, not less"), for (a) and (c) B's test-client causes and
+    # B's other reasons but those that only say B is incomplete (the approved wording
+    # defines B_i "With B incomplete"), and an attempt-level invalid reason. Such a miss stays
+    # what it was before the noise rule: a miss, or invalid.
+    attempt_invalid = [str(x) for x in attempt.get("invalid_attempt") or []]
+    b_incomplete = set(bv["incomplete"]) if bv is not None else set()
+    b_flagged = b_client + [x for x in b_other if x not in b_incomplete]
+    b_inputs = b_invalid + c_invalid + d_unknown_b + b_easier + d_easier_b
+    flagged = {
+        "c": c_invalid + b_flagged + attempt_invalid,
+        "a": d_invalid + b_flagged + attempt_invalid,
+        "b": b_inputs + attempt_invalid,
+        "c2": b_inputs + attempt_invalid,
+    }
+    inconclusive_texts: dict[str, list[str]] = {}
+    inconclusive_lines: list[str] = []
+    for (rule, key), rec in terms.items():
+        text = texts[(rule, key)]
+        if rec["under_noise_and_cap"] and text is not None:
+            inconclusive_texts.setdefault(rule, []).append(text)
+    for key, found in (("c", c_misses), ("a", a_misses), ("b", b_misses), ("c2", c2_misses)):
+        rules[key] = noise_state(rules[key], found, inconclusive_texts.get(key, []), flagged[key])
+        if rules[key] == INCONCLUSIVE:
+            for (rule, k), rec in terms.items():
+                text = texts[(rule, k)]
+                if rule == key and rec["under_noise_and_cap"] and text is not None:
+                    inconclusive_lines.append(
+                        f"{text}: inconclusive (miss {rec['miss_ms']:.3f} ms < noise"
+                        f" {rec['noise_ms']:.3f} ms and < its allowance {rec['cap_ms']:g} ms;"
+                        " never a pass)"
+                    )
+    # Each term's record: its rule's final state (before the report's labels) and its
+    # flagged inputs; "inconclusive" only when the rule ended INCONCLUSIVE.
+    for (rule, _k), rec in terms.items():
+        rec["rule_state"] = rules[rule]
+        rec["flagged_inputs"] = sorted(set(flagged[rule]))
+        rec["inconclusive"] = bool(rec["under_noise_and_cap"]) and rules[rule] == INCONCLUSIVE
+    gates["noise"] = {
+        "rule": "the operator's proposal" if not noise_rule_approved() else "the owner's rule",
+        "approved_on": NOISE_RULE_APPROVED_ON,
+        "repetitions": NOISE_REPETITIONS,
+        "terms": {f"{rule}.{key}": rec for (rule, key), rec in terms.items()},
+    }
     misses = list(product)
     for key, found in (
         ("c", c_misses), ("r", r_misses), ("a", a_misses), ("b", b_misses), ("c2", c2_misses),
@@ -1850,13 +2340,18 @@ def judge_attempt(
         if rules[key] == "miss":
             misses += found
     invalid = c_invalid + d_invalid + r_invalid + b_invalid
-    invalid += [x for key, xs in (("r", r_easier), ("b", b_easier)) if rules[key] != "miss"
-                for x in xs]  # fmt: skip
+    # Inputs that only make (b) or (r) easier are invalid reasons only where the rule did
+    # not miss: a miss with them stands (an inconclusive (b) never has one: such an input is
+    # a flagged input of (b), which keeps its miss a miss).
+    invalid += [x for key, xs in (("r", r_easier), ("b", b_easier))
+                if rules[key] not in ("miss", INCONCLUSIVE) for x in xs]  # fmt: skip
     invalid += b_client  # B's test client: a would-be pass (or not run) is invalid
     invalid += list(attempt.get("invalid_attempt") or [])
     if bounds:
         attempt["bounds"] = {
-            "against": "the bare arm B on the same pod (allowances approved 2026-12-13)",
+            "against": "the bare arm B on the same pod (allowances approved 2026-12-13; the"
+            f" TTFT allowance {BARE_TTFT_ALLOWANCE_MS:g} ms by the owner's decision A,"
+            f" {TTFT_ALLOWANCE_DECIDED_ON})",
             "b_source": b_fig["source"],
             **bounds,
             "error_rate_max": MAX_ERROR_RATE,
@@ -1875,6 +2370,7 @@ def judge_attempt(
         ),
         invalid_reasons=sorted(set(invalid)),
         misses=misses,
+        inconclusive=inconclusive_lines,
     )
     attempt["verdict"] = verdict(product=product, rules=rules)
     if attempt["verdict"] in ("pass", NOT_RUN) and invalid:
@@ -1900,6 +2396,7 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
     if attempt.get("verdict") == "pass":
         return []
     out: list[str] = list(attempt.get("misses") or [])
+    out += list(attempt.get("inconclusive") or [])
     gates = attempt.get("gates") or {}
     a = (gates.get("a") or {}).get("ttft_p95_ms")
     if a and a["pass"] is False and a["value"] is not None and a["bound"] is not None:
@@ -1967,7 +2464,7 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
                 **mean
             )
         )
-    if attempt.get("misses"):
+    if attempt.get("misses") or attempt.get("inconclusive"):
         out.extend(KNOWN_DIFFERENCES)
     return out
 

@@ -1,6 +1,7 @@
 """M4 acceptance items on the pod itself: C7, C9 (a companion of C10), C12, C13, C14 and
 its renewal half (a companion of C10), C16 (docs/phase1-m4-spec.md §4, §5; C18 is in
-`m4_c18`).
+`m4_c18`); and D's read of the pod sampler's lines right after the wake (`cgroup_check`,
+not an item; §3 stop rules, "No cgroup counter after the wake (D)").
 
 Everything that needs the manager's SSH key, a pod token, its client certificate, the
 RunPod key or the lease writer's credentials runs in the poolmgr container through
@@ -343,6 +344,376 @@ def c7(ctx: SessionCtx, res: ItemResult) -> None:
         routable is not None and routable <= ctx.timing.bootstrap_timeout_s,
         f"create to routable {routable} s > bootstrap_timeout_s {ctx.timing.bootstrap_timeout_s}",
     )
+
+
+# ---------------------------------------------------------------------------- D, after the wake
+
+# D (the owner's rule of 2026-12-13T09:51:27.958Z; M4 spec §3 stop rules, "No cgroup counter
+# after the wake (D)"; §9 item 29). Not an item and not a step: the driver calls
+# `cgroup_check` right after C7 in the 8B and the 70B session (`m4_acceptance.run_session`)
+# and right after the wake of the probe's bare trial (`m4_probe.run_probe`), through
+# `m4_acceptance.after_wake_cgroup_check`, which records the result and makes the stop.
+#
+# The pod script reads the pod sampler's files (`podstats.jsonl.1`, then `podstats.jsonl`;
+# regular files only, never through a link): the last `start` line (its keys in
+# `CGROUP_START_KEEP`) and every `s` line after it. Only a file that does not exist (ENOENT)
+# is absent. Every other name in its place is counted in `unreadable` and makes the outcome
+# "not_read", never "no_sampler_lines" (a failed read is never a missing file): one the open
+# refuses (a link: ELOOP under O_NOFOLLOW; EACCES, ENOTDIR, ENXIO for a socket, EIO), one
+# that opens but whose fstat is not a regular file (a directory, a FIFO: O_NONBLOCK keeps
+# its open from waiting for a writer), and one whose fstat or read fails. Its descriptor is
+# closed on every path. A last line with no newline yet is a line still being written: set
+# aside (`partial`), never parsed or counted. A complete `start` or `s` line that does not
+# parse (json's ValueError, or its RecursionError on a line nested too deep) is counted in
+# `bad_lines` and makes the outcome "not_read", never a stop. It prints only counts, the
+# `t` of the first and last `s` line, the last `nr_throttled`, and the start line's kept
+# keys.
+CGROUP_CHECK_END = "LOOM-CGROUP-CHECK-END"
+CGROUP_START_KEEP = (
+    "kind",
+    "t",
+    "version",
+    "engine_pid",
+    "uid",
+    "cgroup",
+    "cpu_quota",
+    "cgroup_facts",
+)
+CGROUP_CHECK_PY = (
+    r"""import json, os, stat, sys
+D = sys.argv[1]
+KEEP = """
+    + repr(CGROUP_START_KEEP)
+    + r"""
+START = b'{"kind":"start"'
+S = b'{"kind":"s"'
+files = partial = unreadable = 0
+start = None
+s_lines = with_counter = bad = 0
+first_t = last_t = last_nr = None
+
+
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+for name in ("podstats.jsonl.1", "podstats.jsonl"):
+    try:
+        fd = os.open(os.path.join(D, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        continue
+    except OSError:
+        unreadable += 1
+        continue
+    data = None
+    # fstat on the descriptor before any read: a directory or a FIFO opens read-only.
+    # 1048576 is only the size of one read, not a bound. Any size reads the whole file;
+    # 1 MiB means at most 32 reads for the sampler's 32 MiB MAX_BYTES file.
+    try:
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            parts = []
+            while True:
+                b = os.read(fd, 1048576)
+                if not b:
+                    break
+                parts.append(b)
+            data = b"".join(parts)
+            del parts
+    except OSError:
+        data = None
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    if data is None:
+        unreadable += 1
+        continue
+    files += 1
+    lines = data.split(b"\n")
+    del data
+    if lines.pop():
+        partial += 1
+    for line in lines:
+        if line.startswith(START):
+            s_lines = with_counter = bad = 0
+            first_t = last_t = last_nr = None
+            try:
+                d = json.loads(line)
+            except (ValueError, RecursionError):
+                d = None
+            if isinstance(d, dict):
+                start = d
+            else:
+                start = "unparsable"
+                bad += 1
+        elif line.startswith(S):
+            try:
+                d = json.loads(line)
+            except (ValueError, RecursionError):
+                d = None
+            if not isinstance(d, dict):
+                bad += 1
+                continue
+            s_lines += 1
+            t = d.get("t")
+            if isinstance(t, (int, float)) and not isinstance(t, bool):
+                if first_t is None:
+                    first_t = t
+                last_t = t
+            cg = d.get("cg_cpu")
+            v = cg.get("nr_throttled") if isinstance(cg, dict) else None
+            if is_int(v):
+                with_counter += 1
+                last_nr = v
+
+
+def show(v):
+    return "none" if v is None else json.dumps(v)
+
+
+out = sys.stdout
+out.write("files %d\n" % files)
+out.write("unreadable %d\n" % unreadable)
+if start is None:
+    out.write("start none\n")
+elif start == "unparsable":
+    out.write("start unparsable\n")
+else:
+    kept = {k: start[k] for k in KEEP if k in start}
+    out.write("start " + json.dumps(kept, separators=(",", ":"), ensure_ascii=True) + "\n")
+out.write("s_lines %d\n" % s_lines)
+out.write("with_counter %d\n" % with_counter)
+out.write("bad_lines %d\n" % bad)
+out.write("partial %d\n" % partial)
+out.write("first_t %s\n" % show(first_t))
+out.write("last_t %s\n" % show(last_t))
+out.write("last_nr_throttled %s\n" % show(last_nr))
+out.write("""
+    + repr(CGROUP_CHECK_END + "\n")
+    + r""")
+"""
+)
+CGROUP_LOG_DIR = "/var/log/loom/podstats"  # serve_bootstrap's LOG_DIR + the sampler's own
+# How long the check waits for the sampler's first lines, and how often it reads again:
+# when the read worked but found no sampler file, no start line, or no `s` line after it, it
+# reads again every CGROUP_CHECK_EVERY_S until a read that started at least
+# CGROUP_CHECK_WAIT_S after its first one (the last sleep is cut short to land on it; a read
+# that started before then and ended after it is followed by one more at once), so a
+# "no_sampler_lines" stop always rests on a read made 60 s or more after the wake. Who needs
+# them: D's check. Where they come from: the sampler writes its start line at most
+# SMI_PROBE_TIMEOUT_S (30 s) after it starts, then an `s` line every EVERY_S (1 s)
+# (pod_sampler.py), doubled: bounds of this build's choosing, not rule numbers (the 60 s is
+# the one the owner's answer below names). One SSH call takes at most
+# CGROUP_CHECK_SSH_TIMEOUT_S + 60 s (pod_sh's exec margin), so the check takes about 240 s at
+# worst (COMPUTED: 60 + 90 + 90 s, a read of 90 s that started just before the 60 s, then
+# one more of 90 s); a failed call is not retried (it is not "no counter"). No time box,
+# plan or cap number changes for it.
+CGROUP_CHECK_WAIT_S = 60.0
+CGROUP_CHECK_EVERY_S = 5.0
+CGROUP_CHECK_SSH_TIMEOUT_S = 30.0
+# D's no-line case (P1). The operator's question, as sent at 2026-12-13T14:20:29.946Z (the
+# operator's words, not the owner's): "Should a pod sampler that wrote no line at all within 60 s
+# after the wake stop the session as a D stop?" The owner's answer, typed at
+# 2026-12-13T14:39:32.669Z (exact): "Yes: a sampler that wrote no line within 60 s after the wake
+# stops the session as a D stop. Your four design choices stand." So a read that worked and found no
+# sampler line after the check's wait ("no_sampler_lines") is a D stop.
+NO_LINES_STOPS: bool = True
+CGROUP_OUTCOMES = ("counter_found", "no_counter", "no_sampler_lines", "not_read")
+_COUNTS = ("files", "unreadable", "s_lines", "with_counter", "bad_lines", "partial")
+
+
+def cgroup_check_script() -> str:
+    """`CGROUP_CHECK_PY` on the pod, wrapped as `m4_pod_checks.bare_window_script` wraps
+    its script: python3 from PATH (else it prints `no-python3`), isolated, the script on
+    stdin."""
+    return (
+        "set -u\n"
+        "py=$(command -v python3 || true)\n"
+        '[ -n "$py" ] || { echo "no-python3"; exit 0; }\n'
+        f"\"$py\" -I - {CGROUP_LOG_DIR} <<'LOOM_CGROUP_CHECK_PY'\n"
+        + CGROUP_CHECK_PY
+        + "LOOM_CGROUP_CHECK_PY\n"
+    )
+
+
+def quota_flag(cpu_quota: Any) -> str:
+    """Reading 3's flag from the start line's `cpu_quota` (the engine cgroup's own quota
+    texts): "max" when `cpu.max`'s first field is `max` or `cfs_quota` is -1; "set" when
+    either is a positive integer; "not read" otherwise (no quota file found, unparsable)."""
+    if not isinstance(cpu_quota, dict):
+        return "not read"
+    cpu_max = cpu_quota.get("cpu.max")
+    first_field = cpu_max.split()[0] if isinstance(cpu_max, str) and cpu_max.split() else None
+    cfs = cpu_quota.get("cfs_quota")
+    cfs = cfs.strip() if isinstance(cfs, str) else None
+    if first_field == "max" or cfs == "-1":
+        return "max"
+    for v in (first_field, cfs):
+        if v is not None and v.isdigit() and int(v) > 0:
+            return "set"
+    return "not read"
+
+
+def _tell_owner(flag: str, facts: Any) -> str:
+    """Reading 3's note when a counter is read but the engine cgroup's own quota is not
+    set (no stop, no item change; the operator tells the owner)."""
+    facts = facts if isinstance(facts, dict) else {}
+    nearest = facts.get("quota_nearest_set")
+    if isinstance(nearest, dict):
+        where = (
+            f"{nearest.get('text')} at {nearest.get('dir')}, {nearest.get('levels_up')} level(s) up"
+        )
+    else:
+        above = facts.get("quota_above")
+        where = f"none at any visible level ({above if above is not None else 'not recorded'})"
+    return (
+        f"the engine cgroup's own CPU quota is {flag} while its nr_throttled is read: a"
+        f" counter that may never rise; the nearest CPU quota that is set: {where}; reading 3"
+        " of 2026-12-13: no stop; tell the owner"
+    )
+
+
+def _not_read(why: str) -> dict[str, Any]:
+    return {"outcome": "not_read", "why": why}
+
+
+def parse_cgroup_check(stdout: str) -> dict[str, Any]:
+    """`CGROUP_CHECK_PY`'s output -> the check's record (reading 3's test, as the judge
+    reads the counter: an integer `cg_cpu.nr_throttled`):
+
+    - "counter_found": at least one `s` line after the last start line holds one;
+    - "no_counter": the read worked, a parsed start line, at least one parsed `s` line
+      after it, none with the counter, and no unparsable line: the stop;
+    - "no_sampler_lines": the read worked and found no sampler file, no start line, or no
+      `s` line after the start line (`cgroup_check` reads again while it waits; after the
+      wait it is a D stop, `NO_LINES_STOPS`, the owner's answer of
+      2026-12-13T14:39:32.669Z);
+    - "not_read", with its cause: no python3, no end line (output cut or the script died),
+      output that does not parse, a sampler file that exists but could not be read
+      (`unreadable`, even beside a counter: the file not read may hold the last start
+      line), an unparsable start line or unparsable sampler lines with no counter, or `s`
+      lines with no start line before them, or counts that contradict each other (lines
+      counted from no file, `s` line times or a counter with no `s` line or no counter
+      counted). A read that failed is never "no counter found" and never "no sampler
+      file"."""
+    lines = [ln.strip() for ln in stdout.splitlines()]
+    if "no-python3" in lines:
+        return _not_read("no python3 on the pod")
+    if CGROUP_CHECK_END not in lines:
+        return _not_read("no end line: the output was cut or the script died")
+    f = fields(stdout)
+    rec: dict[str, Any] = {}
+    start: Any = None
+    try:
+        for key in (*_COUNTS, "start", "first_t", "last_t", "last_nr_throttled"):
+            values = f.get(key) or []
+            if len(values) != 1:
+                raise ValueError(f"{key} given {len(values)} times")
+        for key in _COUNTS:
+            rec[key] = int(f[key][0])
+            if rec[key] < 0:
+                raise ValueError(f"{key} {rec[key]}")
+        for key in ("first_t", "last_t"):
+            v = f[key][0]
+            rec[key] = None if v == "none" else float(v)
+        nr = f["last_nr_throttled"][0]
+        rec["last_nr_throttled"] = None if nr == "none" else int(nr)
+        raw = f["start"][0]
+        if raw in ("none", "unparsable"):
+            start = None if raw == "none" else raw
+        else:
+            start = json.loads(raw)
+            if not isinstance(start, dict):
+                raise ValueError("the start line's keys are not an object")
+        if rec["with_counter"] > rec["s_lines"]:
+            raise ValueError("more lines with a counter than s lines")
+        # Counts the script cannot print together: never read as a missing line or counter.
+        if rec["files"] == 0 and (
+            start is not None or rec["s_lines"] or rec["bad_lines"] or rec["partial"]
+        ):
+            raise ValueError("lines counted from no file")
+        if rec["s_lines"] == 0 and (rec["first_t"] is not None or rec["last_t"] is not None):
+            raise ValueError("s line times with no s line")
+        if rec["with_counter"] == 0 and rec["last_nr_throttled"] is not None:
+            raise ValueError("a counter value with no line holding it")
+    except (ValueError, TypeError) as e:
+        return _not_read(f"output that does not parse: {type(e).__name__}: {e}"[:300])
+    if isinstance(start, dict):
+        rec.update(
+            sampler_version=start.get("version"),
+            cgroup=start.get("cgroup"),
+            cpu_quota=start.get("cpu_quota"),
+            cgroup_facts=start.get("cgroup_facts"),
+        )
+    rec["quota_flag"] = quota_flag(rec.get("cpu_quota"))
+    if rec["unreadable"] > 0:
+        why = f"{rec['unreadable']} sampler file(s) exist but could not be read"
+        return {**rec, "outcome": "not_read", "why": why}
+    if rec["with_counter"] >= 1:
+        rec.update(outcome="counter_found", why=f"{rec['with_counter']} s line(s) hold it")
+        if rec["quota_flag"] != "set":
+            rec["tell_owner"] = _tell_owner(rec["quota_flag"], rec.get("cgroup_facts"))
+        return rec
+    if start == "unparsable":
+        why = "the sampler's last start line does not parse"
+        return {**rec, "outcome": "not_read", "why": why}
+    if rec["bad_lines"] > 0:
+        why = f"unparsable sampler lines ({rec['bad_lines']}) and no counter"
+        return {**rec, "outcome": "not_read", "why": why}
+    if start is None and rec["s_lines"] > 0:
+        why = f"{rec['s_lines']} s line(s) with no start line before them"
+        return {**rec, "outcome": "not_read", "why": why}
+    if rec["files"] == 0:
+        return {**rec, "outcome": "no_sampler_lines", "why": "no pod sampler file"}
+    if start is None:
+        return {**rec, "outcome": "no_sampler_lines", "why": "no start line in the sampler's files"}
+    if rec["s_lines"] == 0:
+        why = "no s line after the sampler's start line"
+        return {**rec, "outcome": "no_sampler_lines", "why": why}
+    why = f"{rec['s_lines']} s line(s) after the start line, none with an integer nr_throttled"
+    return {**rec, "outcome": "no_counter", "why": why}
+
+
+def cgroup_check(ctx: SessionCtx) -> dict[str, Any]:
+    """D's read of the wake pod's sampler lines (`parse_cgroup_check` gives the outcome):
+    one SSH call as root over the manager's pinned SSH (`pod_sh`); while the outcome is
+    "no_sampler_lines" it reads again every `CGROUP_CHECK_EVERY_S` until a read that
+    started at least `CGROUP_CHECK_WAIT_S` after its first (the last sleep cut short to
+    land on it), so "no_sampler_lines" is returned only from such a read (`last_read_s`).
+    A failed call is not retried: the outcome is "not_read" with its cause, at once (it is
+    not "no counter found"). Lets a `SessionStop` (a signal, the time box during its
+    sleeps) through. The stop itself is made by `m4_acceptance.after_wake_cgroup_check`:
+    "no_counter", and "no_sampler_lines" by the owner's answer of 2026-12-13T14:39:32.669Z
+    (`NO_LINES_STOPS`)."""
+    row = ctx.ready_pod()
+    script = cgroup_check_script()
+    t0 = ctx.clock.monotonic()
+    reads = 0
+    last_read_s = 0.0
+    while True:
+        reads += 1
+        last_read_s = ctx.clock.monotonic() - t0
+        try:
+            out = pod_sh(ctx, row, script, timeout_s=CGROUP_CHECK_SSH_TIMEOUT_S)
+        except SessionStop:
+            raise
+        except Exception as e:
+            rec = _not_read(f"the read over SSH failed: {type(e).__name__}: {e}"[:300])
+            break
+        rec = parse_cgroup_check(out)
+        if rec["outcome"] != "no_sampler_lines" or last_read_s >= CGROUP_CHECK_WAIT_S:
+            break
+        left = CGROUP_CHECK_WAIT_S - (ctx.clock.monotonic() - t0)
+        if left > 0:
+            ctx.sleep(min(CGROUP_CHECK_EVERY_S, left))
+        else:  # this read started before the wait's end and ended after it: one more now
+            ctx.checkpoint()
+    waited = round(ctx.clock.monotonic() - t0, 1)
+    if rec["outcome"] == "no_sampler_lines":
+        rec["why"] = f"{rec['why']} after {waited} s ({reads} reads)"
+    rec.update(pod_id=row.pod_id, reads=reads, waited_s=waited, last_read_s=round(last_read_s, 1))
+    return rec
 
 
 # ---------------------------------------------------------------------------- C9

@@ -85,6 +85,7 @@ def test_the_trial_runs_its_steps_and_says_it_is_no_verdict(tmp_path: Path) -> N
         setup=lambda c: None,
         finish=lambda c: None,
         steps={n: step(n) for n in (*probe.STEPS, *probe.TRIAL_STEPS)},
+        cgroup_check=lambda c: {"outcome": "counter_found", "why": "fake"},
     )
     path = tmp_path / "acceptance" / "m4-probe-20261212T000000Z.json"
     report = probe.new_report(ctx, plan)

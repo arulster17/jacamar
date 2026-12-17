@@ -70,6 +70,8 @@ class Recorder:
             companions={c: self._item(c) for c in ("c3", "c8", "c9", m4.RENEWAL)},
             c4_open=self._item("c4_open"),
             c4_close=self._item("c4_close"),
+            # D's check after the wake finds a counter (not an item: not in `calls`).
+            cgroup_check=lambda ctx: {"outcome": "counter_found", "why": "fake"},
         )
 
     def _c0(self, ctx: SessionCtx, res: ItemResult) -> None:

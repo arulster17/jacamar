@@ -270,7 +270,9 @@ def usd(micros: int) -> str:
 class SessionStop(AcceptanceError):
     """Ends the session: the driver stops the model, waits for no live pod, runs C18,
     writes the report and exits non-zero. `reason` is one of: budget, time_box,
-    bootstrap_failed, bootstrap_timeout, no_capacity, hold, signal, preflight, error."""
+    bootstrap_failed, bootstrap_timeout, no_capacity, hold, signal, preflight, error,
+    no_cgroup_counter (`CGROUP_STOP`: D's stop right after the wake, NOT RUN, exit 4 when
+    its cleanup held, `not_run_stop`)."""
 
     def __init__(self, reason: str, detail: str) -> None:
         super().__init__(f"{reason}: {detail}")
@@ -284,6 +286,43 @@ class StopRequested(SessionStop):
     def __init__(self, signal_name: str) -> None:
         super().__init__("signal", signal_name)
         self.signal_name = signal_name
+
+
+# D (the owner's rule of 2026-12-13T09:51:27.958Z, M4 spec §3 stop rules, "No cgroup
+# counter after the wake (D)", §9 item 29): right after the wake the driver checks that the
+# pod sampler reads the engine cgroup's `nr_throttled` (`m4_items_pod.cgroup_check`), and
+# with no counter it stops the session with this reason. By the owner's answer of
+# 2026-12-13T14:39:32.669Z the same reason is used when the sampler wrote no line within 60 s
+# after the wake (`cgroup_check` outcome "no_sampler_lines"). Such a session never started
+# measuring: NOT RUN, not a pass and not a FAIL; nothing of it counts for any item (reading
+# 1); its money counts in M4's total; a new session may start once C0's money check allows
+# (reading 2). The probe's bare trial stops the same way (`exit_reason`).
+CGROUP_STOP = "no_cgroup_counter"
+NOT_RUN_STOPS = frozenset({CGROUP_STOP})
+# "after two such stops in a row, stop and ask me" (the owner, 2026-12-13T09:51:27.958Z):
+# C0 of a paid session and the probe's preflight count the D stops in a row from the
+# session and probe reports in the acceptance directory (`m4_acceptance.cgroup_row`). Who
+# needs the number: the owner, whose money each stop costs. Where it comes from: the
+# owner's "two". Only a check that found a counter, or the owner's word given at the
+# MANUAL step `CGROUP_REOPEN` (kept in `CGROUP_REOPENS_FILE`; absent: no reopen, the strict
+# case), ends a row.
+CGROUP_STOPS_IN_ROW_MAX = 2
+CGROUP_REOPEN = "cgroup-reopen"
+CGROUP_REOPENS_FILE = "m4-cgroup-reopens.json"
+CGROUP_REOPENS_FORMAT = "loom-m4-cgroup-reopens/1"
+
+
+def not_run_stop(doc: Mapping[str, Any]) -> bool:
+    """A session report (its JSON) stopped by D right after the wake: `stop.reason` is one
+    of `NOT_RUN_STOPS`, or its `session.cgroup_check` record says the check made the stop
+    (`stops` true: a report saved before the stop by a driver that was then killed holds
+    the record but no `stop`). Never a pass and never a FAIL (reading 1)."""
+    stop = doc.get("stop")
+    if isinstance(stop, Mapping) and stop.get("reason") in NOT_RUN_STOPS:
+        return True
+    session = doc.get("session")
+    record = session.get("cgroup_check") if isinstance(session, Mapping) else None
+    return isinstance(record, Mapping) and record.get("stops") is True
 
 
 class NotRun(Exception):
@@ -302,6 +341,30 @@ PENDING = "PENDING"
 
 class Pending(Exception):
     """Raised by an item whose verdict waits for a later step (status `PENDING`)."""
+
+
+# C10's noise rule (the owner's decision B, item 1, at 2026-12-14T00:44:10.460Z, exact: "1. A
+# C10 miss smaller than the run's own measured noise is INCONCLUSIVE, not FAIL, and may be
+# measured again on the same release. A pass still needs a run under the limit."; its
+# formula, `m4_c10_judge.term_inconclusive`, approved by the owner's yes of
+# 2026-12-14T04:28:36.556Z, `m4_c10_judge.NOISE_RULE_APPROVED_ON`):
+# C10's status when its verdict is "inconclusive". Never a pass and never a FAIL: the
+# session cannot pass (`M4Report.passed`) and exits `EXIT_INCONCLUSIVE` when nothing failed
+# and no stop fired. The two-in-a-row stop on one release is counted by the operator's kit
+# from the release's reports, not by this driver.
+INCONCLUSIVE = "INCONCLUSIVE"
+# The session's and the verdict script's exit code for it. Who needs it: the operator's kit
+# (its report check) and the operator, to tell an INCONCLUSIVE session from one that failed
+# (1) or is incomplete (4, a NOT RUN or C18 waiting for its look). Where it comes from: the
+# first code neither the driver nor the verdict script used (they use 0 to 4; the kit's
+# report check uses 5 for a D stop), the operator's choice, a B3 constant (it changes no
+# verdict: the item status does).
+EXIT_INCONCLUSIVE = 6
+
+
+class Inconclusive(Exception):
+    """Raised by C10 when its verdict is inconclusive (status `INCONCLUSIVE`): a miss
+    smaller than the run's own noise and than the term's allowance, and no other miss."""
 
 
 # ---------------------------------------------------------------------------- the clock
@@ -1348,6 +1411,11 @@ class M4Report(Report):
         return [i.item for i in self.items if i.status == PENDING]
 
     @property
+    def inconclusive(self) -> list[str]:
+        """Items recorded INCONCLUSIVE (C10's noise rule): never a pass, never a FAIL."""
+        return [i.item for i in self.items if i.status == INCONCLUSIVE]
+
+    @property
     def missing(self) -> list[str]:
         """Items of the phase the report does not hold at all (an `--only` run, a stop)."""
         got = {i.item for i in self.items}
@@ -1358,32 +1426,82 @@ class M4Report(Report):
         return not self.missing and not self.not_run and not self.pending
 
     @property
+    def not_run_stop(self) -> bool:
+        """Stopped by D right after the wake (`not_run_stop`): NOT RUN, whatever an item
+        recorded (reading 1)."""
+        return not_run_stop({"stop": self.stop, "session": self.session})
+
+    @property
+    def d_stop_problems(self) -> list[str]:
+        """A D stop whose own cleanup failed (empty unless `not_run_stop`): its C18 not
+        PASS or PENDING (a FAIL, a NOT RUN, or no C18 at all: a driver killed before it),
+        a stop of another reason (a signal during the save before the stop: its C18 is NOT
+        RUN and `teardown-money` is owed), pods still live after the stop, or the pod rows
+        unreadable at the stop's end. Such a stop exits 1 ("stop and look", not a
+        restart); it is still not an item FAIL."""
+        if not self.not_run_stop:
+            return []
+        out: list[str] = []
+        c18 = [i for i in self.items if i.item == "c18"]
+        for i in c18:
+            if i.status not in ("PASS", PENDING):
+                out.append(f"C18 {i.status}: {i.notes[0] if i.notes else '(no note)'}")
+        if not c18:
+            out.append("C18 not recorded: M4's money was not checked after the stop")
+        stop = self.stop
+        if isinstance(stop, dict) and stop.get("reason") not in NOT_RUN_STOPS:
+            out.append(
+                f"the run ended as a {stop.get('reason')} stop, not D's own:"
+                f" {str(stop.get('detail') or '')[:200]}"
+            )
+        stopping = self.stopping
+        if isinstance(stopping, dict) and "still_live" in stopping:
+            live = stopping["still_live"]
+            if live is None:
+                out.append("the pod rows could not be read at the end of the stop")
+            elif isinstance(live, list) and live:
+                out.append(f"pods still live after the stop: {live}")
+        return out
+
+    @property
     def failed(self) -> bool:
-        """An item FAILed or a stop rule fired."""
+        """An item FAILed or a stop rule fired. Never for a D stop (`not_run_stop`): the
+        session never started measuring, so it is NOT RUN, not a FAIL, whatever an item
+        recorded, and its cleanup problems are not an item FAIL either (reading 1)."""
+        if self.not_run_stop:
+            return False
         return self.stop is not None or any(i.status == "FAIL" for i in self.items)
 
     @property
     def passed(self) -> bool:
         """Every item of the phase PASS (or N/A where the plan skips it, `PLANNED_NA`), no
         other status anywhere, and no stop. NOT RUN, a missing item and an `--only` run
-        never pass (§3, §9 Q11)."""
+        never pass (§3, §9 Q11), and neither does a D stop (`not_run_stop`)."""
         return (
             bool(self.items)
             and self.stop is None
+            and not self.not_run_stop
             and self.complete
             and all(self._ok(i) for i in self.items)
         )
 
     @property
     def exit_code(self) -> int:
-        """0 passed; 1 an item failed or a stop rule fired; 4 incomplete (an item NOT
-        RUN, PENDING, an unplanned N/A or missing, and nothing failed)."""
+        """0 passed; 1 an item failed or a stop rule fired; 6 (`EXIT_INCONCLUSIVE`) C10
+        INCONCLUSIVE and nothing failed and no stop fired, decided before 4; 4 incomplete
+        (an item NOT RUN, PENDING, an unplanned N/A or missing, and nothing failed). A D
+        stop (`not_run_stop`) exits 4 when its cleanup held, 1 when it failed
+        (`d_stop_problems`: stop and look, not a restart), whatever an item recorded."""
         if self.passed:
             return 0
+        if self.not_run_stop:
+            return 1 if self.d_stop_problems else 4
         if self.failed or not all(
-            self._ok(i) or i.status in ("NOT RUN", "N/A", PENDING) for i in self.items
+            self._ok(i) or i.status in ("NOT RUN", "N/A", PENDING, INCONCLUSIVE) for i in self.items
         ):
             return 1
+        if self.inconclusive:
+            return EXIT_INCONCLUSIVE
         return 4
 
     def to_json(self) -> dict[str, Any]:
@@ -1405,26 +1523,35 @@ class M4Report(Report):
             complete=self.complete,
             not_run=self.not_run,
             pending=self.pending,
+            inconclusive=self.inconclusive,
             missing=self.missing,
+            not_run_stop=self.not_run_stop,
+            d_stop_problems=self.d_stop_problems,
         )
         return doc
 
     @classmethod
     def judged(cls, doc: dict[str, Any]) -> M4Report:
-        """A written report's phase, items and stop read back, for its verdict (`passed`,
-        `complete`, `not_run`, `pending`, `missing`, `exit_code`): `c18-look` rewrites a
-        report and recomputes these from its items, never from the stored values."""
+        """A written report's phase, items, stop, stopping and session read back, for its
+        verdict (`passed`, `complete`, `not_run`, `pending`, `inconclusive`, `missing`,
+        `not_run_stop`, `d_stop_problems`, `exit_code`): `c18-look` rewrites a report and
+        recomputes these from its items, never from the stored values."""
         r = cls(str(doc.get("phase")), str(doc.get("model")))
         r.items = [
             ItemResult(
                 item=str(i.get("item")),
                 title=str(i.get("title") or ""),
                 status=str(i.get("status")),
+                notes=[str(n) for n in i.get("notes") or [] if isinstance(n, str)],
             )
             for i in doc.get("items") or []
             if isinstance(i, dict)
         ]
         r.stop = doc.get("stop")
+        stopping = doc.get("stopping")
+        r.stopping = stopping if isinstance(stopping, dict) else None
+        session = doc.get("session")
+        r.session = session if isinstance(session, dict) else {}
         return r
 
 

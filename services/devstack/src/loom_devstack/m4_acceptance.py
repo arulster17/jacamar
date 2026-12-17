@@ -37,12 +37,20 @@ log follow), and on the operator's laptop for C3's other-IP probe (`--external`)
         --client-cert <base64>
 
 Exit codes: 0 every item of the phase passed (C15 on the 70B is the one planned N/A) and
-no stop rule fired; 1 an item failed or a stop rule fired; 2 a usage error (an `--only`
-that leaves out a dependency, a missing argument); 3 `plan` refused (§6, "Bounds": never a
-higher cap; the reaper's tail sets the estimate on both models, so fewer steps cannot lower
-it: stop and go to the user); 4 incomplete: nothing failed, but an item was NOT RUN (a
-MANUAL step's timeout, C19 left mid-rollover, C3 without the other-IP host's report) or is
-missing (an `--only` run): that never passes (§9 Q11, the user's rule of 2026-12-05).
+no stop rule fired; 1 an item failed or a stop rule fired (the D stop exits 4 when it
+cleaned up, 1 when its cleanup failed, it ended as another stop such as a signal, or its
+record is not on disk), or the report path already holds a D-stopped report (`run`
+refuses to write over it); 2 a usage error (an
+`--only` that leaves out a dependency, a missing argument); 3 `plan` refused (§6,
+"Bounds": never a higher cap; the reaper's tail sets the estimate on both models, so fewer
+steps cannot lower it: stop and go to the user); 4 incomplete: nothing failed, but an item
+was NOT RUN (a MANUAL step's timeout, C19 left mid-rollover, C3 without the other-IP host's
+report) or is missing (an `--only` run), or the session was stopped right after the wake
+by D (`no_cgroup_counter`: no cgroup counter found, or, by the owner's answer of
+2026-12-13T14:39:32.669Z, the pod sampler wrote no line within 60 s after the wake; NOT
+RUN, not a pass and not a FAIL; §3 stop rules): that never passes (§9 Q11, the user's
+rule of 2026-12-05); 6 (`EXIT_INCONCLUSIVE`) C10 INCONCLUSIVE (the noise rule, §9 item 30),
+no item failed and no stop fired, decided before 4: never a pass (`verdict` exits 6 too).
 The teardown is two runs (§9 Q17, D9): `teardown-money` while the box is still in an M4
 mode (the money step; refused by `loom-deploy` in mode m3), then `teardown` after the switch
 (`teardown` in mode m4 exits 1 by design: C18 checks the mode m3). M4 passes only when
@@ -105,8 +113,15 @@ from loom_devstack import (
 from loom_devstack.acceptance import AcceptanceError, ItemResult, say
 from loom_devstack.m4_session import (
     ACCEPTANCE_DIR,
+    CGROUP_REOPEN,
+    CGROUP_REOPENS_FILE,
+    CGROUP_REOPENS_FORMAT,
+    CGROUP_STOP,
+    CGROUP_STOPS_IN_ROW_MAX,
+    EXIT_INCONCLUSIVE,
     FALLBACK_SETTLE_S,
     FP8_SMOKE_CAP_USD,
+    INCONCLUSIVE,
     ITEMS,
     M4_CAP_REASON,
     M4_CAP_USD,
@@ -114,6 +129,7 @@ from loom_devstack.m4_session import (
     MAX_SMOKE_RUNS,
     MODEL_OF,
     PAID_ITEMS,
+    PAID_PHASES,
     PENDING,
     PLANNED_NA,
     POLL_S,
@@ -127,6 +143,7 @@ from loom_devstack.m4_session import (
     SIGNAL_SETTLE_S,
     START_FILE,
     TIME_BOX_S,
+    Inconclusive,
     Lead,
     M4Report,
     M4Start,
@@ -144,6 +161,7 @@ from loom_devstack.m4_session import (
     companion_join_s,
     expected_items,
     m4_to_date_micros,
+    not_run_stop,
     open_cap_micros,
     redact,
     smoke_run_json,
@@ -360,12 +378,14 @@ CompanionFn = Callable[[SessionCtx, ItemResult, Lead], None]
 @dataclass
 class ItemTable:
     """Where each item's code lives. `default_table()` maps them to the four item
-    modules; tests pass fakes."""
+    modules; tests pass fakes. `cgroup_check` is D's read right after the wake (not an
+    item: `after_wake_cgroup_check`)."""
 
     items: dict[str, ItemFn]
     companions: dict[str, CompanionFn]
     c4_open: Callable[[SessionCtx, ItemResult], Any]
     c4_close: Callable[[SessionCtx, ItemResult, Any], None]
+    cgroup_check: Callable[[SessionCtx], dict[str, Any]] = m4_items_pod.cgroup_check
 
 
 def default_table() -> ItemTable:
@@ -1129,11 +1149,34 @@ def public_gateway(domain: str | None) -> str:
 def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], list[str]]:
     """A report's items recomputed from its `items` (never its stored `passed`): (failures,
     incomplete). Failures: an item FAIL or of an unknown status, a stop. Incomplete: an item
-    of the phase missing, NOT RUN, or N/A where the plan does not skip it (`PLANNED_NA`)."""
+    of the phase missing, NOT RUN, or N/A where the plan does not skip it (`PLANNED_NA`),
+    PENDING, or INCONCLUSIVE (C10's noise rule; its line says whether C10 may be measured
+    again on the same release or, with a FAIL in the session, "Re-runs after a FAIL"
+    applies).
+    A session stopped by D right after the wake (`not_run_stop`) is incomplete whatever its
+    items hold, never a pass and never a FAIL (reading 1), with its cleanup problems named
+    (`M4Report.d_stop_problems`, recomputed from the report)."""
+    if not_run_stop(doc):
+        session = doc.get("session")
+        record = session.get("cgroup_check") if isinstance(session, dict) else None
+        text = (
+            f"stopped right after the wake, {d_stop_what(record)}: NOT RUN, not a pass and"
+            " not a FAIL; nothing of it counts (reading 1); incomplete"
+        )
+        problems = M4Report.judged(doc).d_stop_problems
+        if problems:
+            text += f"; the stop's cleanup failed: {'; '.join(problems)}"
+        return [], [text]
     fails: list[str] = []
     incomplete: list[str] = []
     items = [i for i in doc.get("items") or [] if isinstance(i, dict)]
     status = {str(i.get("item")): i.get("status") for i in items}
+    # C10's noise rule, the approved bullet (6): C10 INCONCLUSIVE may be measured again in a
+    # new session on the same release only when no other item of that session is FAIL; a
+    # session with any FAIL (an item FAIL or of an unknown status, or a stop) follows
+    # "Re-runs after a FAIL".
+    ok_statuses = ("PASS", "N/A", "NOT RUN", PENDING, INCONCLUSIVE)
+    has_fail = bool(doc.get("stop")) or any(i.get("status") not in ok_statuses for i in items)
     for i in items:
         name, st = str(i.get("item")), i.get("status")
         if st == "PASS" or (st == "N/A" and name in PLANNED_NA.get(phase, {})):
@@ -1145,6 +1188,17 @@ def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], l
             incomplete.append(
                 f"{name} {st} (its verdict waits for the console look: `loom-m4-acceptance"
                 f" c18-look --phase {phase}`{late})"
+            )
+        elif st == INCONCLUSIVE and has_fail:  # another item FAILed: "Re-runs after a FAIL"
+            incomplete.append(
+                f"{name} {st} (a miss smaller than the run's own noise: not a pass and not a"
+                ' FAIL for C10; another item of the session FAILed, so "Re-runs after a'
+                ' FAIL" applies to the next session, not a new session on the same release)'
+            )
+        elif st == INCONCLUSIVE:  # C10's noise rule: never a pass, never a FAIL
+            incomplete.append(
+                f"{name} {st} (a miss smaller than the run's own noise: not a pass and not a"
+                " FAIL; C10 may be measured again in a new session on the same release)"
             )
         else:
             fails.append(f"{name} {st}")
@@ -1176,13 +1230,25 @@ def check_session_report(
         out.append(
             f"{label} is for release {str(doc.get('release'))[:12]}, not {str(release)[:12]}"
         )
+    if not_run_stop(doc):
+        # D's stop (reading 1): incomplete, never a FAIL; it never measured C5b, so no C5b
+        # problem is added (one would read as a FAIL in `m4_verdict`).
+        _, incomplete = report_items_problems(doc, phase)
+        out.append(
+            f"{label}: the session is incomplete: {'; '.join(incomplete)}: rerun the session"
+        )
+        return out
     fails, incomplete = report_items_problems(doc, phase)
     if doc.get("passed") is not True and not fails and not incomplete:
         fails.append("the report does not record a pass")
     if fails:
         out.append(f"{label}: the session did not pass: {'; '.join(fails)}")
     if incomplete:
-        rerun = any(PENDING not in i for i in incomplete)
+        # A C10 INCONCLUSIVE beside a FAIL follows "Re-runs after a FAIL" (the approved
+        # bullet (6)): it asks for no rerun of the session on the same release.
+        rerun = any(
+            PENDING not in i and not (fails and f" {INCONCLUSIVE} (" in i) for i in incomplete
+        )
         out.append(
             f"{label}: the session is incomplete: {'; '.join(incomplete)}"
             + (": rerun the session" if rerun else "")
@@ -1427,6 +1493,10 @@ def c0(ctx: SessionCtx, res: ItemResult) -> None:
         open_cap_usd=usd(plan.open_cap_micros),
         memory=memory_numbers(),
     )
+    if paid:
+        # D's two-in-a-row limit (§3 stop rules, "No cgroup counter after the wake (D)"):
+        # the owner's word is asked for only when nothing else refuses this start.
+        problems += cgroup_row_problems(ctx, res.numbers, ask=not problems)
     if problems:
         res.notes.extend(problems)
         raise AcceptanceError(f"preflight refused: {len(problems)} problem(s)")
@@ -1538,6 +1608,192 @@ def start_balance_from_reports(
     return None if best is None else (best[1], best[2])
 
 
+def _iso_time(value: Any) -> dt.datetime | None:
+    """An ISO 8601 time (naive read as UTC), or None when it does not parse."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=dt.UTC)
+
+
+# The reports D's two-in-a-row count reads (`cgroup_row`): the session reports (`--only`
+# ones and the copies loom-deploy moves aside, `<stem>.<UTC>[-n].json`, included) and the
+# probe's reports (each run gets a new `m4-probe-<UTC>.json`). `CGROUP_REOPENS_FILE` matches
+# none of them.
+CGROUP_ROW_GLOBS = ("m4-8b*.json", "m4-70b*.json", "m4-probe-*.json")
+
+
+def _row_problem(name: str, why: str) -> str:
+    return (
+        f"{name} {why}: the two-in-a-row count cannot be read (repair it by hand; C0 refuses"
+        " until then)"
+    )
+
+
+def _reopens(acceptance_dir: Path) -> tuple[list[dict[str, Any]], str | None]:
+    """The owner's reopen words kept in `CGROUP_REOPENS_FILE`: (the reopens, a problem).
+    Absent means no reopen (the strict case: it can only make the count higher)."""
+    path = acceptance_dir / CGROUP_REOPENS_FILE
+    try:
+        doc = json.loads(path.read_text())
+    except FileNotFoundError:
+        return [], None
+    except (OSError, ValueError) as e:
+        return [], _row_problem(CGROUP_REOPENS_FILE, f"does not parse ({type(e).__name__})")
+    reopens = doc.get("reopens") if isinstance(doc, dict) else None
+    if (
+        not isinstance(doc, dict)
+        or doc.get("format") != CGROUP_REOPENS_FORMAT
+        or not isinstance(reopens, list)
+        or not all(isinstance(r, dict) and _iso_time(r.get("at")) for r in reopens)
+    ):
+        return [], _row_problem(
+            CGROUP_REOPENS_FILE, f"is not of the format {CGROUP_REOPENS_FORMAT}"
+        )
+    return reopens, None
+
+
+def cgroup_row(acceptance_dir: Path) -> tuple[int, list[dict[str, Any]], list[str]]:
+    """D's two-in-a-row count (the owner's rule, `m4_session.CGROUP_STOPS_IN_ROW_MAX`),
+    from the reports themselves (no separate ledger that could be lost): every
+    session report of the 8B and the 70B and every probe report in `acceptance_dir`
+    (`CGROUP_ROW_GLOBS`, moved-aside copies included), in one row across the 8B, the 70B
+    and the trial pod (the operator's reading of reading 4). A report's event: "stop" when
+    its check's record says it made the stop (`stops`, written at check time), or its stop
+    reason (a probe's `exit_reason`) is `CGROUP_STOP`; "found" when its record's outcome is
+    "counter_found"; every other record ("not_read", "skipped", a "no_sampler_lines" that
+    did not stop) and a report with no record (a run that ended before the check, every
+    report of an older release) is no event: it neither counts nor ends a row. Only a
+    check that found a counter, or the owner's word (`CGROUP_REOPENS_FILE`), ends a row.
+    A session never writes over a D-stopped report (`holds_d_stop`: `run` refuses), so a
+    session run without loom-deploy's move aside cannot lose a stop from the count.
+    Returns (the stops in the row, the row's stop events in time order, problems: a report
+    or the reopens file that does not parse, an event with no time)."""
+    from loom_devstack.m4_probe import DRIVER as PROBE_DRIVER  # it imports this module
+
+    problems: list[str] = []
+    events: list[tuple[dt.datetime, str, str]] = []
+    paths = sorted({p for pattern in CGROUP_ROW_GLOBS for p in acceptance_dir.glob(pattern)})
+    for path in paths:
+        try:
+            doc = json.loads(path.read_text())
+        except (OSError, ValueError) as e:
+            problems.append(_row_problem(path.name, f"does not parse ({type(e).__name__})"))
+            continue
+        if not isinstance(doc, dict):
+            problems.append(_row_problem(path.name, "does not parse (not an object)"))
+            continue
+        stop = doc.get("stop")
+        reasons = {stop.get("reason") if isinstance(stop, dict) else None}
+        if doc.get("driver") == "loom-m4-acceptance" and doc.get("phase") in PAID_PHASES:
+            session = doc.get("session")
+            record = session.get("cgroup_check") if isinstance(session, dict) else None
+        elif doc.get("driver") == PROBE_DRIVER:
+            record = doc.get("cgroup_check")
+            reasons.add(doc.get("exit_reason"))
+        else:
+            continue
+        record = record if isinstance(record, dict) else None
+        if (record is not None and record.get("stops") is True) or CGROUP_STOP in reasons:
+            kind = "stop"
+        elif record is not None and record.get("outcome") == "counter_found":
+            kind = "found"
+        else:
+            continue
+        at = _iso_time((record or {}).get("checked_at")) or _iso_time(doc.get("started_at"))
+        if at is None:
+            problems.append(_row_problem(path.name, f"holds a D {kind} with no time"))
+            continue
+        events.append((at, kind, path.name))
+    reopens, problem = _reopens(acceptance_dir)
+    if problem:
+        problems.append(problem)
+    events.sort()
+    cuts = [t for t, kind, _ in events if kind == "found"]
+    cuts += [t for r in reopens if (t := _iso_time(r.get("at"))) is not None]
+    cut = max(cuts) if cuts else None
+    row = [
+        {"report": name, "at": t.isoformat()}
+        for t, kind, name in events
+        if kind == "stop" and (cut is None or t > cut)
+    ]
+    return len(row), row, problems
+
+
+def cgroup_row_problems(ctx: SessionCtx, numbers: dict[str, Any], *, ask: bool) -> list[str]:
+    """D's two-in-a-row limit at a paid start (C0 of `run --phase 8b|70b`, the probe's
+    preflight in both modes): the count's problems refuse the start; under
+    `CGROUP_STOPS_IN_ROW_MAX` stops in a row it goes on; at it, when `ask` (nothing else
+    refuses the start), the operator gives the owner's word at the MANUAL step
+    `CGROUP_REOPEN` (the words, exact, and their time, after the last stop and not later
+    than the driver's clock), which is
+    appended to `CGROUP_REOPENS_FILE` and ends the row. No answer, a refused answer or a
+    failed write keeps the refusal (the next start asks again)."""
+    n, row, problems = cgroup_row(ctx.acceptance_dir)
+    if problems:
+        return problems
+    numbers["cgroup_stops_in_row"] = n
+    numbers["cgroup_row_evidence"] = row[-10:]
+    if n < CGROUP_STOPS_IN_ROW_MAX:
+        return []
+    refusal = (
+        "two D stops in a row: stop and ask the owner; C0 refuses until the owner's word is"
+        f" given at the MANUAL step {CGROUP_REOPEN}"
+    )
+    if not ask:
+        return [refusal]
+    prompt = (
+        "two paid starts in a row stopped right after the wake by D (no cgroup counter found,"
+        " or the pod sampler wrote no line within 60 s after the wake)."
+        " The owner's rule (2026-12-13T09:51:27.958Z): 'after two such stops in a row, stop"
+        ' and ask me\'. Answer only with the owner\'s word to go on: {"owner_words": "<the'
+        ' owner\'s words, exact>", "owner_words_at": "<their time, ISO 8601 UTC>"}'
+    )
+    try:
+        answer = ctx.manual(CGROUP_REOPEN, prompt)
+    except NotRun as e:
+        return [f"{refusal} ({e})"]
+    words = answer.get("owner_words")
+    words_at = _iso_time(answer.get("owner_words_at"))
+    last = _iso_time(row[-1]["at"])
+    if not isinstance(words, str) or not words.strip():
+        return [f"{refusal} (the answer holds no owner_words)"]
+    if words_at is None or last is None or words_at <= last:
+        return [
+            f"{refusal} (owner_words_at {answer.get('owner_words_at')!r} is not a time after"
+            f" the last stop, {row[-1]['at']})"
+        ]
+    now = ctx.clock.now()
+    if words_at > now:
+        return [
+            f"{refusal} (owner_words_at {answer.get('owner_words_at')!r} is later than now,"
+            f" {now.isoformat()}: the owner's time cannot be in the future)"
+        ]
+    reopen = {
+        "at": now.isoformat(),
+        "owner_words": words,
+        "owner_words_at": words_at.isoformat(),
+        "after_stops": n,
+        "last_stop": row[-1]["report"],
+    }
+    path = ctx.acceptance_dir / CGROUP_REOPENS_FILE
+    try:
+        kept, problem = _reopens(ctx.acceptance_dir)
+        if problem:
+            return [f"{refusal} ({problem})"]
+        tmp = path.with_suffix(".tmp")
+        doc = {"format": CGROUP_REOPENS_FORMAT, "reopens": [*kept, reopen]}
+        tmp.write_text(json.dumps(doc, indent=2) + "\n")
+        tmp.replace(path)
+    except OSError as e:
+        return [f"{refusal} (the reopen could not be written to {path.name}: {e})"[:500]]
+    numbers["cgroup_reopen"] = reopen
+    return []
+
+
 def manual_confirmation(
     ctx: SessionCtx, plan: PlanVerdict, *, ask_start_balance: bool = False
 ) -> dict[str, Any]:
@@ -1631,7 +1887,8 @@ def run_item(
     ctx: SessionCtx, key: str, fn: Callable[..., Any], *extra: Any, record: bool = True
 ) -> ItemResult:
     """Run one item: time it, record its window, catch its failure (the session goes on),
-    `NotRun` (status NOT RUN), and let a `SessionStop` through after recording it."""
+    `NotRun` (status NOT RUN), `Pending` (PENDING), `Inconclusive` (INCONCLUSIVE, C10's
+    noise rule), and let a `SessionStop` through after recording it."""
     res = ItemResult(key, TITLES[key])
     say(f"\n== {key}: {res.title}")
     start = ctx.clock.now()
@@ -1643,6 +1900,9 @@ def run_item(
         res.notes.append(str(e))
     except Pending as e:  # C18's verdict waits for the console look (`c18-look`)
         res.status = PENDING
+        res.notes.append(str(e))
+    except Inconclusive as e:  # C10's noise rule: never a pass, never a FAIL
+        res.status = INCONCLUSIVE
         res.notes.append(str(e))
     except SessionStop as e:
         res.status = "FAIL"
@@ -1726,6 +1986,107 @@ def run_step(ctx: SessionCtx, step: Step, table: ItemTable) -> None:
             run_item(ctx, step.key, table.items[step.key])
     if step.key == "c5b" and "c5b" in ctx.shared:
         ctx.report.session["c5b"] = ctx.shared["c5b"]
+
+
+# The record's `rule` (D, M4 spec §3 stop rules and §9 item 29).
+CGROUP_RULE = (
+    "D, the owner's rule of 2026-12-13T09:51:27.958Z (M4 spec §3 stop rules, 'No cgroup"
+    " counter after the wake (D)', §9 item 29), with the owner's answer of"
+    " 2026-12-13T14:39:32.669Z (a pod sampler that wrote no line within 60 s after the wake"
+    " is a D stop): a stop is NOT RUN, not a pass and not a FAIL"
+)
+_D_RULE_AT = "the owner's rule of 2026-12-13T09:51:27.958Z"
+_D_NO_LINES_AT = "the owner's answer of 2026-12-13T14:39:32.669Z"
+
+
+def d_stop_what(record: Any) -> str:
+    """What a D stop found, by its check's record (both outcomes stop with the one reason
+    `no_cgroup_counter`; the outcome tells them apart in every text for the owner)."""
+    outcome = record.get("outcome") if isinstance(record, dict) else None
+    if outcome == "no_counter":
+        return f"no cgroup counter found (no_counter; D, {_D_RULE_AT})"
+    if outcome == "no_sampler_lines":
+        why = record.get("why") or "no sampler line (its why not recorded)"
+        return (
+            "a read for the pod sampler's lines that started 60 s or more after the check's"
+            f" first read found {why} (no_sampler_lines; D, {_D_RULE_AT}, and {_D_NO_LINES_AT})"
+        )
+    if outcome is None:
+        return f"its check's outcome not recorded ({outcome!r}; D, {_D_RULE_AT})"
+    return f"its check's record holds no stop outcome ({outcome!r}; D, {_D_RULE_AT})"
+
+
+# The record a session with no pod sampler writes in place of D's check.
+CGROUP_SKIPPED = {
+    "outcome": "skipped",
+    "why": (
+        "rehearse: mock pods run no pod sampler (D applies to the 8B, the 70B and the trial pod)"
+    ),
+}
+
+
+def after_wake_cgroup_check(
+    ctx: SessionCtx,
+    run: str,
+    fn: Callable[[SessionCtx], dict[str, Any]],
+    into: dict[str, Any],
+    save: Callable[[], None],
+) -> dict[str, Any]:
+    """D right after the wake (the 8B's and the 70B's C7, `run_session`; the probe's bare
+    trial, `m4_probe.run_probe`; `run` is "8b", "70b" or "trial"): `fn` reads the wake
+    pod's sampler lines (`m4_items_pod.cgroup_check`); its record goes to
+    `into["cgroup_check"]` with `checked_at` and `stops`. The stop outcomes: "no_counter",
+    and "no_sampler_lines" (no line in a read that started 60 s or more after the check's
+    first read), by the owner's answer of
+    2026-12-13T14:39:32.669Z (`m4_items_pod.NO_LINES_STOPS`, True). On a stop the
+    record is saved first (`save`: on disk before the pod is stopped, so a driver killed
+    during the stop's wait still leaves it for the two-in-a-row count), then
+    `SessionStop(CGROUP_STOP)` is raised; the loop's exit path stops the model, waits for
+    no live pod and (sessions) runs C18. Any other outcome is recorded and the run goes
+    on. An exception from `fn` other than `SessionStop` (a signal, the time box) is outcome
+    "not_read": a driver bug never becomes a stop or a crash, and a failed read is never
+    "no counter found"."""
+    say(f"\n== cgroup check after the wake ({run}): the pod sampler's lines (D)")
+    try:
+        got: Any = fn(ctx)
+    except SessionStop:
+        raise
+    except Exception as e:
+        got = {"outcome": "not_read", "why": f"the check raised {type(e).__name__}: {e}"}
+    if not isinstance(got, dict) or got.get("outcome") not in m4_items_pod.CGROUP_OUTCOMES:
+        shown = got.get("outcome") if isinstance(got, dict) else type(got).__name__
+        got = {"outcome": "not_read", "why": f"the check gave no known outcome ({shown!r})"}
+    record = dict(got)
+    record["why"] = redact(str(record.get("why") or ""))[:500]
+    outcome = record["outcome"]
+    stops = outcome == "no_counter" or (
+        outcome == "no_sampler_lines" and m4_items_pod.NO_LINES_STOPS is True
+    )
+    record.update(checked_at=ctx.clock.now().isoformat(), stops=stops, rule=CGROUP_RULE)
+    into["cgroup_check"] = record
+    say(
+        f"== cgroup check after the wake: {outcome} ({record['why']}); pod"
+        f" {record.get('pod_id')}, {'STOP' if stops else 'go on'}"
+    )
+    if record.get("tell_owner"):
+        say(f"   NOTE for the owner (reading 3): {record['tell_owner']}")
+    if not stops:
+        return record
+    try:
+        save()
+    except SessionStop:  # a signal during the save: that stop goes on (the record stays)
+        raise
+    except Exception as e:  # the stop still happens; the on-disk check then exits 1
+        say(f"   the report could not be saved before the stop: {type(e).__name__}: {e}")
+    pod = record.get("pod_id") or "the wake pod"
+    if outcome == "no_counter":
+        what = (
+            f"the pod sampler's {record.get('s_lines')} s lines after its start line hold no"
+            f" integer cg_cpu.nr_throttled (no_counter; D, {_D_RULE_AT})"
+        )
+    else:
+        what = d_stop_what(record)
+    raise SessionStop(CGROUP_STOP, f"{pod}: {what}")
 
 
 def _not_run(why: str) -> None:
@@ -1826,6 +2187,14 @@ def run_session(
             ctx.require_budget(step.key, step.planned_s, creates=step.creates)
             ctx.woke = True
             run_step(ctx, step, table)
+            if step.key == "c7":
+                # D (§3 stop rules): the wake pod's sampler, before C13 and the trickle.
+                if ctx.phase in PAID_PHASES:
+                    after_wake_cgroup_check(
+                        ctx, ctx.phase, table.cgroup_check, ctx.report.session, lambda: save(ctx)
+                    )
+                else:
+                    ctx.report.session["cgroup_check"] = dict(CGROUP_SKIPPED)
             if step.key == "c7" and ctx.trickle is not None and not ctx.trickle.stopped:
                 ctx.trickle.start()
             ctx.report.steps.append({"step": step.key, "ended_at": ctx.clock.now().isoformat()})
@@ -2078,11 +2447,73 @@ def summary(ctx: SessionCtx) -> None:
     if ctx.report.stop:
         say(f"stopped: {ctx.report.stop['reason']}: {ctx.report.stop['detail']}")
     r = ctx.report
-    if not r.passed and not r.failed:
+    if r.not_run_stop:
+        problems = r.d_stop_problems
+        if problems:
+            say(
+                f"NOT RUN, and the D stop's cleanup failed (exit 1): {'; '.join(problems)}:"
+                " not a restart; read the report and C18; nothing of this session counts for"
+                " any item (reading 1)"
+            )
+        else:
+            say(
+                "NOT RUN (exit 4): stopped right after the wake,"
+                f" {d_stop_what(r.session.get('cgroup_check'))}: not a pass and not a FAIL;"
+                " nothing of this session counts for any item; its money counts in M4's"
+                " total; a new session may start on this release once C0's money check"
+                " allows; after two such stops in a row, stop and ask the owner"
+            )
+        for i in r.items:
+            if i.status == "FAIL":
+                say(f"{i.item} recorded FAIL: does not count (reading 1)")
+    elif r.exit_code == EXIT_INCONCLUSIVE:
+        say(
+            f"C10 INCONCLUSIVE (exit {EXIT_INCONCLUSIVE}): {', '.join(r.inconclusive)}: a miss"
+            " smaller than the run's own noise; not a pass and not a FAIL; nothing failed;"
+            " C10 may be measured again in a new session on the same release (the kit"
+            f" counts such sessions in a row); not run {r.not_run or '-'}, pending"
+            f" {r.pending or '-'}, missing {r.missing or '-'}"
+        )
+    elif not r.passed and not r.failed:
         say(
             f"incomplete (exit 4): not run {r.not_run or '-'}, pending {r.pending or '-'},"
             f" missing {r.missing or '-'}: the session does not pass"
         )
+
+
+def d_stop_on_disk_problem(path: Path, acceptance_dir: Path, *, probe: bool) -> str | None:
+    """After a D stop (`cmd_run`, `m4_probe.cmd_probe`): None when its report is on disk
+    where `cgroup_row` reads it (in the acceptance directory, under a name it reads, parsed,
+    holding the stop's record), else why not."""
+    if path.parent.resolve() != acceptance_dir.resolve():
+        return f"{path} is not in the acceptance directory {acceptance_dir}"
+    if not any(path.match(pattern) for pattern in CGROUP_ROW_GLOBS):
+        return f"{path.name} is not a name the count reads ({', '.join(CGROUP_ROW_GLOBS)})"
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        return f"{path.name} cannot be read back: {type(e).__name__}"
+    if not isinstance(doc, dict):
+        return f"{path.name} is not a report object"
+    holder = doc if probe else doc.get("session")
+    record = holder.get("cgroup_check") if isinstance(holder, dict) else None
+    if not isinstance(record, dict) or record.get("stops") is not True:
+        return f"{path.name} holds no record of the stop"
+    return None
+
+
+def holds_d_stop(path: Path) -> bool:
+    """Before a session's first save (`_session`): the report path already holds a D-stopped
+    report (`not_run_stop`). Writing over it would lose that stop from the two-in-a-row
+    count (`cgroup_row` counts only what is on disk; loom-deploy moves an earlier report
+    aside before a run, a run without it does not). A file that cannot be read is not
+    taken as one: in the acceptance directory C0's count refuses it, outside it the count
+    never reads it."""
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and not_run_stop(doc)
 
 
 # ---------------------------------------------------------------------------- commands
@@ -2273,6 +2704,15 @@ def local_clear_refused(ctx: SessionCtx) -> str | None:
 
 def _session(args: argparse.Namespace, phase: str, table: ItemTable | None) -> int:
     selected = select_items(phase, args.only)
+    path = report_path(args, phase)
+    if holds_d_stop(path):
+        say(
+            f"refused: {path} holds a D-stopped report; this run's first save would write over"
+            " it and lose that stop from the two-in-a-row count: move it aside first"
+            " (`loom-deploy acceptance` does), keeping a name the count reads"
+            f" ({', '.join(CGROUP_ROW_GLOBS)})"
+        )
+        return 1
     ctx = box_ctx(args, phase)
     if phase == "rehearse" and getattr(args, "local", False):
         local_prepare(ctx)
@@ -2290,7 +2730,6 @@ def _session(args: argparse.Namespace, phase: str, table: ItemTable | None) -> i
         if not v.ok:
             say("refused: the plan does not fit M4's open cap (exit 3)")
             return 3
-    path = report_path(args, phase)
     restore = install_signals(ctx)
     try:
         run_session(
@@ -2304,6 +2743,14 @@ def _session(args: argparse.Namespace, phase: str, table: ItemTable | None) -> i
     finally:
         restore()
     summary(ctx)
+    if ctx.report.not_run_stop:
+        why = d_stop_on_disk_problem(path, Path(args.acceptance_dir), probe=False)
+        if why is not None:
+            say(
+                f"the D stop is not on disk where the two-in-a-row count reads it ({why}):"
+                " stop and ask the owner before another paid start"
+            )
+            return 1
     return ctx.report.exit_code
 
 
@@ -2394,10 +2841,13 @@ def m4_verdict(
     rehearsal, the 8B's and the 70B's own reports (each recomputed from its items,
     `check_session_report`), all of one release, the last teardown (C18 PASS in mode m3),
     and m4-start.json (M4's start, the FP8 smoke recorded as passed before the 70B).
-    Returns (the verdict document, the exit code: 0 passed, 1 something failed, 4
-    incomplete: a report missing or holding a NOT RUN). M4 passes only on exit 0."""
+    Returns (the verdict document, the exit code: 0 passed, 1 something failed, 6
+    (`EXIT_INCONCLUSIVE`) nothing failed and an 8B or 70B report's C10 is INCONCLUSIVE
+    (decided before 4), 4 incomplete: a report missing or holding a NOT RUN). M4 passes
+    only on exit 0."""
     fails: list[str] = []
     incomplete: list[str] = []
+    inconclusive: list[str] = []
     docs = {
         phase: read_json(acceptance_dir / f"m4-{phase}.json")
         for phase in ("rehearse", "8b", "70b", "teardown")
@@ -2424,6 +2874,13 @@ def m4_verdict(
         judge(check_rehearsal(docs["rehearse"], release, domain))
     for phase in ("8b", "70b"):
         judge(check_session_report(docs[phase], phase, release))
+        doc_p = docs[phase]
+        if doc_p is not None and not not_run_stop(doc_p):
+            inconclusive += [
+                f"m4-{phase}.json: {i.get('item')} {INCONCLUSIVE}"
+                for i in doc_p.get("items") or []
+                if isinstance(i, dict) and i.get("status") == INCONCLUSIVE
+            ]
     try:
         start = M4Start.load(acceptance_dir / START_FILE)
     except (OSError, ValueError, KeyError) as e:
@@ -2456,7 +2913,12 @@ def m4_verdict(
         )
     incomplete += [f"{START_FILE}: {p}" for p in start.start_problems()]
     incomplete += [f"{START_FILE}: {p}" for p in start.order_problems()]
-    code = 1 if fails else (4 if incomplete else 0)
+    if fails:
+        code = 1
+    elif inconclusive:
+        code = EXIT_INCONCLUSIVE
+    else:
+        code = 4 if incomplete else 0
     doc = {
         "driver": "loom-m4-acceptance",
         "command": "verdict",
@@ -2468,6 +2930,7 @@ def m4_verdict(
         "exit_code": code,
         "failures": fails,
         "incomplete": incomplete,
+        "inconclusive": inconclusive,
     }
     return doc, code
 
@@ -2482,7 +2945,12 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     except OSError as e:
         say(f"verdict not written to {path}: {e}")
     say(json.dumps(doc, indent=2))
-    say(f"M4 {'PASSED' if code == 0 else 'FAILED' if code == 1 else 'INCOMPLETE'} (exit {code})")
+    if code == EXIT_INCONCLUSIVE:
+        say(f"M4 NOT PASSED: C10 INCONCLUSIVE (exit {code})")
+    else:
+        say(
+            f"M4 {'PASSED' if code == 0 else 'FAILED' if code == 1 else 'INCOMPLETE'} (exit {code})"
+        )
     return code
 
 
@@ -2498,8 +2966,10 @@ def cmd_c18_look(args: argparse.Namespace, clock: Any = None) -> int:
     "refused": an incomplete answer; look again later). `--kind late` (the teardown only):
     M4's late re-read, `manual/teardown-c18-late.json`, judged by `m4_c18.judge_late`; the
     teardown's C18 passes only when a look and the late re-read both passed. Every look is
-    kept in C18's `looks` or `late_reads`. Exits with the report's code (0 passed, 1
-    failed, 4 incomplete); 2 when the report cannot take the look. One driver at a time."""
+    kept in C18's `looks` or `late_reads`. Exits with the rewritten report's code (0
+    passed, 1 failed, 4 incomplete, 6 C10 INCONCLUSIVE and nothing failed); 4 when no answer
+    came, whatever the report's code; 2 when the report cannot take the look. One driver at
+    a time."""
     from loom_devstack.m4_session import SystemClock
 
     try:
