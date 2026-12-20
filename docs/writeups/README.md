@@ -27,5 +27,6 @@ pages say what passed, what failed and what was only partly checked.
 ## Benchmark lab
 
 - [Llama 3.3 70B under a 50 ms TPOT SLO](./70b-fp8-on-h100.md): 4x L40S could not meet
-  the SLO; FP8 on 2x H100 SXM held 4x BF16's load at $0.546 per 1M tokens blended.
+  the SLO; FP8 on 2x H100 SXM held 2 req/s at $0.546 per 1M tokens blended and passed
+  the quality gate.
   Not part of M4.
