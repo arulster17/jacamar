@@ -159,7 +159,11 @@ AWS_KEY_ID = re.compile(r"^[A-Z0-9]{16,128}$")
 # the words after `--`.
 M4_COMMANDS = (
     "plan", "rehearse", "run", "teardown-money", "teardown", "verdict", "c18-look", "probe",
+    "record-deposit",
 )  # fmt: skip
+# `record-deposit` (the new work, 2026-12-20): keeps one deposit to the RunPod serving
+# account in the acceptance directory's `new-work-start.json`, in any serving mode; it
+# spends nothing and writes its record to `m4-record-deposit.json`.
 M4_PHASES = ("8b", "70b")
 # `probe` (loom_devstack.m4_probe): one 8B pod, a diagnostic run with no verdict, in serving
 # mode m4-8b only; its report is `m4-probe-<UTC>.json`, never a session's.
@@ -2704,7 +2708,7 @@ M4_STOP_TIMEOUT_S = 720
 M4_SET_OPTIONS = ("--json", "--release", "--domain", "--elastic-ip")
 # The driver's options for the dev stack, never the box's (refused after `--`): `--local`
 # (the dev compose stack; it also moves the one-driver lock), `--acceptance-dir` (moves
-# m4-start.json and the lock: M4-to-date would restart at 0) and `--gateway-url` (the box's
+# new-work-start.json and the lock: the to-date would restart at 0) and `--gateway-url` (the box's
 # sessions go through the public URL, the path the paid runs use; §3 step 1).
 M4_LOCAL_OPTIONS = ("--local", "--acceptance-dir", "--gateway-url")
 M4_ITEM = re.compile(r"^[a-z0-9]{1,16}$")
@@ -2778,7 +2782,7 @@ def m4_args(extra: Sequence[str]) -> M4Args:
             if word == opt or word.startswith(opt + "="):
                 raise Refused(
                     f"{opt} is for a rehearsal on the dev stack, never on the box: the box's "
-                    "sessions keep the acceptance directory (m4-start.json, the one-driver "
+                    "sessions keep the acceptance directory (new-work-start.json, the one-driver "
                     "lock) and go through the public URL (docs/phase1-m4-spec.md §3)"
                 )
         if word in ("--phase", "--only", "--kind") and i + 1 < len(extra):
@@ -2841,8 +2845,8 @@ def m4_mode_refusal(command: str, phase: str | None, mode: str | None) -> str | 
     (None: it runs). `rehearse` only in m3 (the mock backend, free), `run --phase P` only in
     m4-P, `teardown-money` only in an M4 mode (C18's money step reads the balance with the
     manager's RunPod key, which only the M4 modes hold; spec §9 Q17); `probe` only in
-    m4-8b (`M4_PROBE_MODE`: one 8B pod); `plan`, `teardown`, `verdict` and `c18-look` in
-    any mode (the teardown checks the mode m3 itself)."""
+    m4-8b (`M4_PROBE_MODE`: one 8B pod); `plan`, `teardown`, `verdict`, `c18-look` and
+    `record-deposit` in any mode (the teardown checks the mode m3 itself)."""
     if command == "probe":
         if mode == M4_PROBE_MODE:
             return None

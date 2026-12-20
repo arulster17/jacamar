@@ -130,27 +130,32 @@ def _money(plan: probe.ProbePlan, rows: Any = (), start: M4Start | None = None) 
 def test_the_default_money_fits() -> None:
     record, problems = probe.money_check(probe.ProbePlan(), [], M4Start(STARTED), T0, 1200)
     assert problems == []
-    assert record["probe_cap_usd"] == "2.5000" and record["m4_cap_usd"] == "52.50"
-    assert record["m4_open_cap_usd"] == "50.0000"  # $52.50 less two FP8 smoke caps held out
+    # The new work's 8B track (the owner's $11 of 2026-12-20), no FP8 smoke money held out.
+    assert record["probe_cap_usd"] == "2.5000" and record["cap_usd"] == "11.0000"
+    assert record["open_cap_usd"] == "11.0000" and record["fp8_smoke_runs_left"] == 0
+    assert record["work"] == "new-work" and "m4_cap_usd" not in record
 
 
-def test_no_m4_start_refuses() -> None:
-    assert any("no M4 start" in p for p in _money(probe.ProbePlan(), start=M4Start()))
+def test_no_start_yet_is_the_new_works_first_paid_start() -> None:
+    # The trial pod may be the new work's first paid start (the owner's Q8 of 2026-12-20):
+    # with no start recorded the new work has spent nothing, and the money check passes.
+    record, problems = probe.money_check(probe.ProbePlan(), [], M4Start(), T0, 1200)
+    assert problems == [] and record["new_work_to_date_usd"] == "0.0000"
 
 
-def test_a_cap_above_m4s_open_cap_refuses(tmp_path: Path) -> None:
+def test_a_cap_above_the_open_cap_refuses(tmp_path: Path) -> None:
     _, k = probe_ctx(tmp_path)
-    # $49.00 spent since M4's start: the open cap is $52.50 - 49.00 - 2.50 held = $1.00.
+    # $10.00 spent since the new work's start: the open cap is $11 - 10.00 = $1.00.
     k.platform.add_row(
         "old",
         state="terminated",
         created_at=STARTED,
         terminated_at=STARTED + dt.timedelta(hours=1),
-        price=49_000_000,
+        price=10_000_000,
     )
     problems = _money(probe.ProbePlan(), k.platform.rows)
-    assert any("> M4's open cap $1.0000" in p for p in problems)
-    assert any("priced by M4's rule $2.9000" in p for p in problems)
+    assert any("> the new work's open cap $1.0000" in p for p in problems)
+    assert any("priced by a session's rule $2.9000" in p for p in problems)
 
 
 def test_a_time_box_the_cap_cannot_hold_refuses() -> None:
@@ -211,7 +216,12 @@ def test_a_probe_time_box_replaces_the_phases_and_none_keeps_it(tmp_path: Path) 
 # -- the confirmation and the preflight
 
 
-GOOD = {"probe_cap_usd": 2.5, "auto_pay_off": True, "auto_reload_off": True, "no_top_up": True}
+GOOD = {
+    "probe_cap_usd": 2.5,
+    "auto_pay_off": True,
+    "auto_reload_off": True,
+    "no_unrecorded_top_up": True,
+}
 
 
 def test_the_confirmation_names_the_probe_and_its_cap(tmp_path: Path) -> None:
@@ -229,7 +239,7 @@ def test_the_confirmation_names_the_probe_and_its_cap(tmp_path: Path) -> None:
         ({"probe_cap_usd": 35}, "not this probe's cap"),
         ({"probe_cap_usd": "x"}, "must be a number"),
         ({"auto_pay_off": "true"}, "not confirmed"),
-        ({"no_top_up": False}, "not confirmed"),
+        ({"no_unrecorded_top_up": False}, "not confirmed"),
         ({"auto_reload_off": None}, "not confirmed"),
     ],
 )
@@ -1441,6 +1451,6 @@ def test_main_refuses_what_a_probe_must_not_do(
 def test_the_probes_report_name_is_its_own(tmp_path: Path) -> None:
     ns = argparse.Namespace(json=None, acceptance_dir=str(tmp_path))
     path = probe.report_path(ns, T0)
-    assert path.name == "m4-probe-20261207T120000Z.json"
+    assert path.name == "m4-probe-20270107T120000Z.json"
     assert probe.REPORT_NAME.match(path.name)
     assert re.match(r"^m4-probe-", path.name) and not path.name.startswith("m4-8b")

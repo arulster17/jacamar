@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from devstack_m4_driver_kit import T0, Kit, answer_manual, make_ctx
+from devstack_m4_driver_kit import T0, Kit, answer_manual, hypothetical_70b_track, make_ctx
 from test_devstack_m4_driver_preflight import CONFIRM, box_ready
 from test_devstack_m4_driver_verdict import C18_AT, verdict
 from test_devstack_m4_driver_verdict import RELEASE as V_RELEASE
@@ -47,6 +47,14 @@ from loom_devstack.m4_session import (
     Trickle,
     not_run_stop,
 )
+
+
+@pytest.fixture(autouse=True)
+def _seventy_b_track(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 70B's tests here run its code under M4's old figures (`hypothetical_70b_track`):
+    the owner has not set the 70B track; `test_devstack_nw_money.py` checks the refusal."""
+    hypothetical_70b_track(monkeypatch)
+
 
 STARTED = T0 - dt.timedelta(days=5)
 
@@ -1311,4 +1319,4 @@ def test_the_probe_command_exits_1_on_a_d_stop(
     out = capsys.readouterr().out
     assert f"probe ended: {CGROUP_STOP}" in out and "not on disk" not in out
     names = [p.name for p in ctx.acceptance_dir.iterdir()]
-    assert names == ["m4-probe-20261207T120000Z.json"]
+    assert names == ["m4-probe-20270107T120000Z.json"]

@@ -701,7 +701,7 @@ def test_teardown_money_settles_all_of_m4_in_an_m4_mode(tmp_path: Path) -> None:
     assert res.status == "PASS", res.notes
     n = res.numbers
     assert n["serving_mode"] == "m4" and n["runpod_pods"] == [] and n["lease_keys"] == []
-    assert n["release"] == "a" * 40 and n["m4_started_at"] == BASE_AT.isoformat()
+    assert n["release"] == "a" * 40 and n["new_work_started_at"] == BASE_AT.isoformat()
     assert n["balance_window_from"] == BASE_AT.isoformat() and n["money"]["settled"] is True
     assert n["look_needed"]["hours"] == {at(0).isoformat(): bill.records[0]["gpuAmount"]}
     assert ctx.report.manual == []
@@ -884,8 +884,13 @@ def edit_money(ctx: SessionCtx, change: Any) -> None:
     [
         (lambda d, n: d.update(release="b" * 40), "is of release bbbbbbbbbbbb"),
         (lambda d, n: d.update(phase="teardown"), "not loom-m4-acceptance's teardown-money"),
-        (lambda d, n: n.update(m4_started_at=T0.isoformat()), "is of M4 started"),
-        (lambda d, n: n.update(balance_baseline_usd="21"), "is not M4's baseline"),
+        (lambda d, n: n.update(new_work_started_at=T0.isoformat()), "is of the work started"),
+        # M4's own money record (it names `m4_started_at`) never covers the new work.
+        (
+            lambda d, n: n.update(m4_started_at=n.pop("new_work_started_at")),
+            "is of the work started None",
+        ),
+        (lambda d, n: n.update(balance_baseline_usd="21"), "is not the new work's baseline"),
         (lambda d, n: n.update(lease_keys=None), "the lease prefix empty"),
         (lambda d, n: n.update(checked_at=at(60).isoformat()), "before the last pod row ended"),
         (lambda d, n: n.pop("look_needed"), "no hours for the look"),

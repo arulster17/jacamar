@@ -220,7 +220,8 @@ def test_cmd_verdict_says_not_passed_for_an_inconclusive_c10(
     args = m4.parser().parse_args(
         ["verdict", "--acceptance-dir", str(d), "--domain", DOMAIN, "--release", RELEASE]
     )
-    assert m4.cmd_verdict(args) == 6
+    # M4's verdict command as it ran (history); `verdict` itself refuses for the new work.
+    assert m4.cmd_m4_verdict(args) == 6
     assert "M4 NOT PASSED: C10 INCONCLUSIVE" in capsys.readouterr().out
     assert json.loads((d / m4.VERDICT_FILE).read_text())["exit_code"] == 6
 
@@ -425,5 +426,21 @@ def test_cmd_verdict_writes_its_report(tmp_path: Path) -> None:
     args = m4.parser().parse_args(
         ["verdict", "--acceptance-dir", str(d), "--domain", DOMAIN, "--release", RELEASE]
     )
-    assert m4.cmd_verdict(args) == 0
+    assert m4.cmd_m4_verdict(args) == 0  # M4's verdict command as it ran (history)
     assert json.loads((d / m4.VERDICT_FILE).read_text())["passed"] is True
+
+
+def test_verdict_is_refused_for_the_new_work_and_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """M4's verdict ran on 2026-12-16; its m4-verdict.json is history. The new work has no
+    verdict command yet, so `verdict` exits 2 and neither reads nor writes a file."""
+    d = box(tmp_path)
+    args = m4.parser().parse_args(
+        ["verdict", "--acceptance-dir", str(d), "--domain", DOMAIN, "--release", RELEASE]
+    )
+    before = sorted(p.name for p in d.iterdir())
+    assert m4.cmd_verdict(args) == 2
+    assert "M4 FAILED, exit 1" in capsys.readouterr().out
+    assert sorted(p.name for p in d.iterdir()) == before
+    assert not (d / m4.VERDICT_FILE).exists()

@@ -527,21 +527,22 @@ def test_a_complete_b_repetition_is_its_summary_and_an_incomplete_one_favours_th
 
 def test_with_b_incomplete_a_miss_stands_only_if_it_holds_in_the_platform_s_favour() -> None:
     """B with one failed measured request in every repetition: its measured TTFT p95 is
-    327.3 ms, counted with the failed one the slowest 328.251 ms. D 369.0 ms misses the
-    measured bound (327.3 + 20 + 21 = 368.3; 20 ms the owner's decision A) but not the
-    favourable one (369.251): not a miss, and (a) not measured (class (2)). D 370.0 misses
-    both: the miss stands."""
+    327.3 ms, counted with the failed one the slowest 328.252 ms (from the wire: the rows'
+    first token less wire, 328.251, plus the rows' rounding; the owner's decision of
+    2026-12-20). D 369.0 ms misses the measured bound (327.3 + 20 + 21 = 368.3; 20 ms the
+    owner's decision A) but not the favourable one (369.252): not a miss, and (a) not
+    measured (class (2)). D 370.0 misses both: the miss stands."""
     b = cases.arm(results={r: {"fail": 5, "spread_s": 0.001} for r in range(3)})
     a = judged(355.0, 369.0, bare=b)
     assert a["gates"]["bare"]["source"] == "bounded"
-    assert a["gates"]["bare"]["figures"]["ttft_p95_ms"] == pytest.approx(328.251, abs=1e-3)
+    assert a["gates"]["bare"]["figures"]["ttft_p95_ms"] == pytest.approx(328.252, abs=1e-6)
     assert a["rules"]["a"] == judge.BARE_NOT_MEASURED and a["verdict"] == judge.NOT_RUN
     gate = a["gates"]["a"]["ttft_p95_ms"]
     assert gate["pass"] is None and gate["misses_on_one_only"] is True
     assert gate["bound_as_read"] == pytest.approx(327.3 + 20 + 21, abs=1e-3)
     missed = judged(355.0, 370.0, bare=b)
     assert missed["rules"]["a"] == "miss" and missed["verdict"] == "miss"
-    assert "(a) direct TTFT p95 370.0 > 369.251" in missed["misses"]
+    assert "(a) direct TTFT p95 370.0 > 369.252" in missed["misses"]
 
 
 def test_a_miss_against_b_needs_both_b_s_figure_as_read_and_its_bound() -> None:

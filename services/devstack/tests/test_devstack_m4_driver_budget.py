@@ -1,5 +1,8 @@
 """`loom-m4-acceptance`'s money rules (docs/phase1-m4-spec.md §3 "Stop rules", §6, as
-PR #37 has them): M4's cap ($52.50, the user's answer of 2026-12-11; $35 before), the
+PR #37 has them). Since the new work (2026-12-20) a session spends under its track's cap
+(the 8B track's $11, no smoke held out; `test_devstack_nw_money.py`); the 70B track has
+none, so its tests here give it M4's old figures (`hypothetical_70b_track`), which keep
+the 70B code tested: M4's cap ($52.50, the user's answer of 2026-12-11; $35 before), the
 serving guard ($29.50, the same day), M4-to-date since `m4-start.json` with every FP8 smoke
 run, the open cap $52.50 − M4-to-date − $1.25 x r (r the
 smoke runs still allowed: 2 before the first, the smoke and one retry), the
@@ -16,7 +19,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from devstack_m4_driver_kit import PRICE_8B, PRICE_70B, T0, make_ctx
+from devstack_m4_driver_kit import PRICE_8B, PRICE_70B, T0, hypothetical_70b_track, make_ctx
 
 from loom_bench.prices import load_prices
 from loom_bench.registry import load_registry
@@ -33,6 +36,7 @@ from loom_devstack.m4_session import (
     REAPER_TAIL_S,
     SERVING_BALANCE_MAX_USD,
     SERVING_GUARD_USD,
+    START_FORMAT,
     TIME_BOX_S,
     M4Start,
     PodRow,
@@ -148,22 +152,28 @@ def test_m4_to_date_counts_rows_since_m4_start_plus_the_smoke() -> None:
 
 
 def test_open_cap_holds_out_a_smoke_cap_per_run_still_allowed() -> None:
-    assert open_cap_micros(0, smoke_runs_left=2) == 50_000_000  # before the first run
-    assert open_cap_micros(0, smoke_runs_left=1) == 51_250_000  # after a failed first run
-    assert open_cap_micros(0, smoke_runs_left=0) == 52_500_000
+    # The open-cap formula with M4's cap and its smoke hold-out (the rule a 70B track would
+    # use; the new work's 8B track holds none out, `held_smoke_runs`).
+    m4_cap = usd_micros(M4_CAP_USD)
+    assert open_cap_micros(0, smoke_runs_left=2, cap_micros=m4_cap) == 50_000_000
+    assert open_cap_micros(0, smoke_runs_left=1, cap_micros=m4_cap) == 51_250_000
+    assert open_cap_micros(0, smoke_runs_left=0, cap_micros=m4_cap) == 52_500_000
     # §3's example: the 8B spent s8, the smoke passed at $0.93.
     s8 = 1_800_000
-    assert open_cap_micros(s8 + 930_000, smoke_runs_left=0) == 52_500_000 - s8 - 930_000
+    assert (
+        open_cap_micros(s8 + 930_000, smoke_runs_left=0, cap_micros=m4_cap)
+        == 52_500_000 - s8 - 930_000
+    )
     # A retry: runs of $1.19 (failed) and $0.93. The 8B session ran under an open cap of
     # $50.00, so both runs still fit in the $52.50 cap and the 70B keeps at least
     # $50.00 − s8; with a single held-out cap the 8B could have spent up to $51.25 and the
     # two runs would have crossed $52.50.
     to_date = s8 + 1_190_000 + 930_000
-    assert open_cap_micros(to_date, smoke_runs_left=0) >= 50_000_000 - s8
+    assert open_cap_micros(to_date, smoke_runs_left=0, cap_micros=m4_cap) >= 50_000_000 - s8
     two_runs = MAX_SMOKE_RUNS * usd_micros(FP8_SMOKE_CAP_USD)
     cap = usd_micros(M4_CAP_USD)
-    assert open_cap_micros(0, smoke_runs_left=2) + two_runs == cap
-    assert open_cap_micros(0, smoke_runs_left=1) + two_runs > cap
+    assert open_cap_micros(0, smoke_runs_left=2, cap_micros=cap) + two_runs == cap
+    assert open_cap_micros(0, smoke_runs_left=1, cap_micros=cap) + two_runs > cap
 
 
 @pytest.mark.parametrize(
@@ -213,7 +223,10 @@ def test_the_reaper_tail_matches_the_serving_reaper() -> None:
     assert usd_micros(M4_CAP_USD) - 23_100_000 == usd_micros("29.40")
 
 
-def test_require_budget_refuses_and_records(tmp_path: Path) -> None:
+def test_require_budget_refuses_and_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hypothetical_70b_track(monkeypatch)
     ctx, k = make_ctx(tmp_path, phase="70b", start=M4Start(started_at=T0 - 10 * HOUR))
     k.platform.rows.append(row("old", 37_500_000, T0 - 10 * HOUR, T0 - 9 * HOUR))
     k.platform.add_row("pod70", model="llama-3.3-70b-instruct-fp8", price=PRICE_70B, ready=True)
@@ -231,10 +244,13 @@ def test_require_budget_refuses_and_records(tmp_path: Path) -> None:
     assert ctx.report.budget[-1]["fp8_smoke_runs_left"] == 2
 
 
-def test_the_ratio_price_70b_stops_near_the_spec_point(tmp_path: Path) -> None:
+def test_the_ratio_price_70b_stops_near_the_spec_point(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """§3: with the 70B up at $9.24/h the rule stops the run at cap − 1200 s x $9.24/h
     less the step: at $52.50, the smoke recorded and one counted run still held out ($1.25,
     §9 answer 21), $52.50 - $1.25 - $3.08 = $48.17 M4-to-date for a 0 s step."""
+    hypothetical_70b_track(monkeypatch)
     start = M4Start(
         started_at=T0 - 10 * HOUR,
         fp8_smoke_runs=[SmokeRun("r1", Decimal("0.93"))],
@@ -250,7 +266,7 @@ def test_the_ratio_price_70b_stops_near_the_spec_point(tmp_path: Path) -> None:
         ctx.require_budget("edge", 0)
 
 
-def test_plan_fits_both_sessions_from_a_clean_start() -> None:
+def test_plan_fits_both_sessions_from_a_clean_start(monkeypatch: pytest.MonkeyPatch) -> None:
     v8 = m4.plan_verdict("8b", m4.run_order("8b"), [], M4Start(), T0, lease_ttl_s=1200)
     assert v8.ok
     # 8B: its steps and two C10 re-runs exceed the 193.5 min box (C10 with its bare arm,
@@ -259,7 +275,9 @@ def test_plan_fits_both_sessions_from_a_clean_start() -> None:
     # Its box and a lease (12810 s) are longer than the reaper's tail (9000 s): $4.127667
     # ($3.422 before the bare arm).
     assert v8.estimate_micros == usd_micros("4.127667")
-    assert v8.open_cap_micros == 50_000_000 and v8.smoke_runs_left == 2
+    # The new work's 8B track: $11, no FP8 smoke money held out.
+    assert v8.open_cap_micros == 11_000_000 and v8.smoke_runs_left == 0
+    hypothetical_70b_track(monkeypatch)
     v70 = m4.plan_verdict(
         "70b",
         m4.run_order("70b"),
@@ -290,7 +308,10 @@ def test_plan_fits_both_sessions_from_a_clean_start() -> None:
     assert retried.to_date_micros == 2_120_000 and retried.open_cap_micros == 50_380_000
 
 
-def test_plan_refuses_with_exit_3_when_m4_to_date_is_high() -> None:
+def test_plan_refuses_with_exit_3_when_m4_to_date_is_high(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hypothetical_70b_track(monkeypatch)
     start = M4Start(
         started_at=T0 - 5 * HOUR,
         fp8_smoke_runs=[SmokeRun("r1", Decimal("1.19"))],
@@ -300,7 +321,7 @@ def test_plan_refuses_with_exit_3_when_m4_to_date_is_high() -> None:
     v = m4.plan_verdict("70b", m4.run_order("70b"), spent, start, T0, lease_ttl_s=1200)
     assert not v.ok  # 30 + 1.19 + 1.25 (one counted run still held out) + 28.798 > 52.50
     doc = v.to_json()
-    assert doc["ok"] is False and doc["cap_usd"] == "52.50"
+    assert doc["ok"] is False and doc["cap_usd"] == "52.5000"
     # On the 70B the reaper's tail sets the floor: fewer steps still wake a pod, which a
     # lost manager could take past the cap (§6 "Lost manager"), so they are refused too
     # (30 + 1.19 + 1.25 + 23.10 > 52.50).
@@ -311,20 +332,27 @@ def test_plan_refuses_with_exit_3_when_m4_to_date_is_high() -> None:
 @pytest.mark.parametrize(
     ("phase", "full", "short", "edge_full", "edge_short"),
     [
-        ("8b", "4.127667", "2.90", "45.872333", "47.10"),
+        ("8b", "4.127667", "2.90", "6.872333", "8.10"),
         ("70b", "28.798", "23.10", "21.522", "27.22"),
     ],
 )
 def test_the_plan_is_the_box_or_the_reaper_tail(
-    phase: str, full: str, short: str, edge_full: str, edge_short: str
+    phase: str,
+    full: str,
+    short: str,
+    edge_full: str,
+    edge_short: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # §6 "Bounds": every session wakes a pod and counts at least the reaper's tail. Both
     # boxes and a lease (8B 12810 s, 70B 11220 s; C10 with its bare arm, the
     # package's §6) are above the tail (9000 s), so a full session costs more than a short
-    # one, which counts the tail. The open cap at the edge: the 8B's $50.00 less the
-    # estimate; before the 70B the smoke passed at $0.93 and one counted run is still
-    # allowed for a new release (§9 answer 21), so r is 1 and the pods' edge is $52.50 -
-    # $0.93 - $1.25 - the estimate ($21.522 for the full session, $27.22 for a short one).
+    # one, which counts the tail. The open cap at the edge: the 8B track's $11 less the
+    # estimate (the new work, 2026-12-20); before the 70B (M4's old figures, test only)
+    # the smoke passed at $0.93 and one counted run is still allowed for a new release (§9
+    # answer 21), so r is 1 and the pods' edge is $52.50 - $0.93 - $1.25 - the estimate
+    # ($21.522 for the full session, $27.22 for a short one).
+    hypothetical_70b_track(monkeypatch)
     smoke = [SmokeRun("r1", Decimal("0.93"))] if phase == "70b" else []
     start = M4Start(started_at=T0 - 5 * HOUR)
     for items, tail, edge in (
@@ -406,10 +434,17 @@ def test_start_file_round_trip(tmp_path: Path) -> None:
     ]
     M4Start(started_at=T0, fp8_smoke_runs=recorded).save(path)
     assert M4Start.load(path).fp8_smoke_runs == recorded
-    # The first layout (one run, an object, no commit or pass) still loads.
+    # The first layout (one run, an object, no commit or pass) still loads, in the new
+    # work's format.
     first = {"run_id": "run-2", "usd": "0.93"}
-    path.write_text(json.dumps({"started_at": T0.isoformat(), "fp8_smoke": first}))
+    doc = {"format": START_FORMAT, "started_at": T0.isoformat(), "fp8_smoke": first}
+    path.write_text(json.dumps(doc))
     assert M4Start.load(path).fp8_smoke_runs == runs[1:]
+    # A file without the new work's format (M4's own m4-start.json) is refused: the new
+    # work never counts from M4's start.
+    path.write_text(json.dumps({"started_at": T0.isoformat(), "fp8_smoke": first}))
+    with pytest.raises(ValueError, match="not the new work's start file"):
+        M4Start.load(path)
 
 
 def test_with_runs_replaces_a_run_given_again() -> None:
