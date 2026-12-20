@@ -1,8 +1,9 @@
 # Architecture in detail
 
 Two systems live in this repository: the benchmark lab, which measures each serving
-configuration, and the platform at [jacamar.dev](https://jacamar.dev), which serves the
-configurations the lab selects. The lab's measured cost per 1M tokens sets the platform's
+configuration, and the platform at [jacamar.dev](https://jacamar.dev), built to serve the
+configurations the lab selects (its public API answers from a mock engine today; see
+[status](status.md)). The lab's measured cost per 1M tokens sets the platform's
 prices ([pricing a model](how-to/price-a-model.md)).
 
 More detail: [architecture.md](architecture.md) (the Phase 0 lab: components, data flow,
@@ -26,7 +27,7 @@ flowchart TD
 ```
 
 - **Experiment YAML**: the configurations to sweep, with models from the model registry.
-- **Runner**: estimates the cost before a run and stops at the budget guard.
+- **Runner**: estimates the cost before a run, refuses a plan over its cap, and stops a run that would go past it (budget guard).
 - **GPU hosts**: RunPod pods or AWS EC2 instances, running vLLM or SGLang.
 - **Simulated engine**: a free stand-in for a GPU host.
 - **Load search**: finds the highest request rate within the latency target.
@@ -62,7 +63,7 @@ flowchart TD
   reservation; it writes each request's usage to a Redis stream.
 - **Billing**: reads the usage stream into a double-entry ledger in Postgres, with Stripe in
   test mode.
-- **Pool manager**: starts and stops pods, keeps their leases, issues pod certificates and
+- **Pool manager**: starts and stops pods, keeps their leases (a pod shuts itself down if its lease is not renewed), issues pod certificates and
   stops idle pods. The gateway asks it to wake a cold model through Redis.
 - **Pods**: by default the box serves mock pods; RunPod GPU pods (a pod proxy in front of
   vLLM) have run only in paid test sessions. The gateway reaches either kind over mutual TLS.
