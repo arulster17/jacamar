@@ -131,7 +131,7 @@ export function CODE_LINES(apiBase: string): CodeLine[] {
     { tokens: [] },
     { tokens: [t("client = OpenAI(")] },
     { tokens: [t("    base_url="), t(pyString(apiBase), "val"), t(",")], highlight: true },
-    { tokens: [t("    api_key="), t('os.environ["LOOM_API_KEY"]', "val"), t(",")], highlight: true },
+    { tokens: [t("    api_key="), t('os.environ["JACAMAR_API_KEY"]', "val"), t(",")], highlight: true },
     { tokens: [t(")")] },
     { tokens: [] },
     { tokens: [t("stream = client.chat.completions.create(")] },

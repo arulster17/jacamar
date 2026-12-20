@@ -141,7 +141,7 @@ describe("home page with a brand", () => {
 
   it("marks the three lines to change in the markup, not by colour alone", () => {
     const marks = [...part(html, "pre").matchAll(/<mark[^>]*>([\s\S]*?)<\/mark>/g)].map((m) => decode(m[1].replace(/<[^>]+>/g, "")).trim());
-    expect(marks).toEqual([`base_url="${API}",`, 'api_key=os.environ["LOOM_API_KEY"],', 'model="qwen3-8b",']);
+    expect(marks).toEqual([`base_url="${API}",`, 'api_key=os.environ["JACAMAR_API_KEY"],', 'model="qwen3-8b",']);
     // The hint is visible from 400 px and read by screen readers below it.
     const hint = html.match(/<span class="([^"]*)">\s*Change three lines\s*<\/span>/);
     expect(hint, "no hint").not.toBeNull();
