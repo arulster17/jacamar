@@ -1,4 +1,4 @@
-# Speculative decoding: what it is, when it pays, and what Loom measured
+# Speculative decoding: what it is, when it pays, and what Jacamar measured
 
 Status, 2026-11-04: the Qwen3-8B study **ran** on AWS (experiment 53e4c107, results
 below; report in [reports/8b-specdec-v1](../../reports/8b-specdec-v1/leaderboard.md)).
@@ -189,13 +189,13 @@ workload, in `reports/8b-specdec-v1/draft-misses/`):
 - **Acceptance rate**: accepted draft tokens / drafted tokens.
 - **Accepted per step (mean acceptance length)**: 1 + accepted / drafts, the tokens a
   request gains per verify step, counting the target's own token. vLLM's log line and
-  Loom's reports use this definition.
+  Jacamar's reports use this definition.
 - **TTFT**: time to first token (queueing plus processing the prompt, "prefill").
 - **TPOT**: time per output token after the first, per request:
   (end - first token) / (tokens - 1).
 - **ITL**: inter-token latency, the gap between streamed chunks. vLLM streams once per
   step, so under speculation ITL is the time of one verify step, not of one token.
-- **Goodput at the SLO**: the highest load at which the latency targets still hold (Loom
+- **Goodput at the SLO**: the highest load at which the latency targets still hold (Jacamar
   uses TTFT p95 under 1 s and TPOT p95 under 50 ms). **$/1M at SLO** prices the pod's
   hour over the tokens it serves at that load.
 - **TP=4, all-reduce, P2P**: tensor parallelism splits each layer across 4 GPUs, which
@@ -241,7 +241,7 @@ vLLM counts a "draft" only when a request proposed at least one token, so n-gram
 accepted-per-step figure leaves out the steps where it found no match. The client-side
 "tokens per chunk" (below) includes them.
 
-## What Loom measures
+## What Jacamar measures
 
 Each load run scrapes vLLM's `/metrics` during the window (`metrics/prometheus.py`). For
 speculation, vLLM v0.30.0 exposes four counters, checked against
@@ -301,10 +301,10 @@ v0.30.0, Qwen3-8B BF16, non-thinking mode.
 
 | Repo | License | Format | Notes |
 |---|---|---|---|
-| `RedHatAI/Qwen3-8B-speculator.eagle3` (**chosen**) | Apache-2.0 | `speculators` (vLLM loads it natively) | trained on ShareGPT and UltraChat with thinking disabled, as Loom serves Qwen3; card gives acceptance lengths 2.13-2.48 at k = 3; ~29k downloads; same publisher and format as the 70B head 55102ddb ran on vLLM 0.30, and already pinned in `runpod-smoke-h200` |
+| `RedHatAI/Qwen3-8B-speculator.eagle3` (**chosen**) | Apache-2.0 | `speculators` (vLLM loads it natively) | trained on ShareGPT and UltraChat with thinking disabled, as Jacamar serves Qwen3; card gives acceptance lengths 2.13-2.48 at k = 3; ~29k downloads; same publisher and format as the 70B head 55102ddb ran on vLLM 0.30, and already pinned in `runpod-smoke-h200` |
 | `Tengyunw/qwen3_8b_eagle3` | MIT (card) | EAGLE `LlamaForCausalLMEagle3` | SGLang-oriented; no license file beyond the card |
 | `AngelSlim/Qwen3-8B_eagle3` | Apache-2.0 (Tencent AngelSlim terms) | EAGLE | no vLLM usage on the card |
-| `RedHatAI/Qwen3-8B-Thinking-speculator.eagle3` | Apache-2.0 | `speculators` | trained for thinking mode, which Loom does not serve |
+| `RedHatAI/Qwen3-8B-Thinking-speculator.eagle3` | Apache-2.0 | `speculators` | trained for thinking mode, which Jacamar does not serve |
 
 Pinned at commit `08610ffa01dd9f16731fe8f627b85905b6aa51c4` (the repo's head; 2.04 GB).
 vLLM v0.30.0's `speculative_config` takes `method: eagle3`, `model`, `revision` and
@@ -453,7 +453,7 @@ EAGLE3 delivered 2.31-2.38 tokens per streamed chunk on average at every load, a
 repetitions. The leaderboard's TPOT p50 rows say the same: 31.0 vs 61.3 ms at
 0.0625 req/s, CIs disjoint.)
 
-**It gained nothing on what Loom prices: goodput at the SLO was zero both ways**, so
+**It gained nothing on what Jacamar prices: goodput at the SLO was zero both ways**, so
 neither config has a $/1M at the SLO, and the open-loop throughput is the offered load
 either way. Each workload failed for its own reason:
 
