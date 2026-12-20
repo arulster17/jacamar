@@ -1,9 +1,10 @@
 """The image workflow and its GitHub environment (M3 spec §5.6, §6.1, §6.12).
 
-The OIDC role trusts only the subject `repo:arulster17/loom:environment:platform-images`;
-IAM cannot test a branch and an event together, so the environment (deployment branches:
-`main` only) holds the branch rule and `images.yml`, the only workflow naming that
-environment, runs on `workflow_dispatch` only. Read statically from
+The OIDC role trusts only the subject
+`repo:arulster17@43119840/jacamar@1405157455:environment:platform-images`; IAM cannot
+test a branch and an event together, so the environment (deployment branches: `main`
+only) holds the branch rule and `images.yml`, the only workflow naming that environment,
+runs on `workflow_dispatch` only. Read statically from
 `.github/workflows/*.yml`.
 """
 

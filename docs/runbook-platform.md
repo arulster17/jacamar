@@ -43,9 +43,13 @@ by manual dispatch on a commit of `main` and nothing else:
 
 1. Repository settings, Environments: create `platform-images`, deployment branches
    **`main` only**. The AWS role trusts only the subject
-   `repo:arulster17@43119840/loom@1405157455:environment:platform-images` (GitHub's immutable
-   subject, with the owner's and the repository's numeric ids), so this rule is the branch
-   check.
+   `repo:arulster17@43119840/jacamar@1405157455:environment:platform-images` (GitHub's
+   immutable subject, with the owner's and the repository's numeric ids), so this rule is
+   the branch check. The subject also holds the repository's name: it names the
+   repository `jacamar`, the name the repository takes in the rename planned for
+   2026-12-17 (it was `loom` before); until the rename is made the trust does not match
+   the repository. A rename changes it, so the trust in `infra/aws/platform/iam.tf` must
+   be changed and applied in step with any rename.
 2. Repository settings, Variables: `LOOM_IMAGES_ROLE_ARN` (the OIDC role Terraform makes)
    and `LOOM_RELEASES_BUCKET` (the releases bucket). They are not secrets.
 

@@ -35,7 +35,7 @@ __all__ = ["REVIEW_DIVERGENCE", "SLO", "TTFT_SGLANG", "make_runs", "review_detai
 EXPORT_GIT = GitInfo(sha="fedcba9876543210fedcba9876543210fedcba98", dirty=False, branch="main")
 GENERATED_AT = datetime(2026, 10, 4, 12, 0, tzinfo=UTC)
 SPEC = {"name": "qwen3-8b-chat", "slo": SLO.model_dump(mode="json")}
-REPO_URL = "https://github.com/arulster17/loom"
+REPO_URL = "https://github.com/arulster17/jacamar"
 
 
 @dataclass(frozen=True)

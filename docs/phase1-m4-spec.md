@@ -1963,7 +1963,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
       `model_unavailable` inside a measured restart window. B (`loom-poolmgr
       reload-pki`, [m4-1-ca-rollover-spec.md](m4-1-ca-rollover-spec.md), "Decision for
       the user") is planned for M5 ([PLAN.md](PLAN.md), Decisions, "C19 / M4-1 option
-      (2026-12-06)"; [issue #80](https://github.com/arulster17/loom/issues/80)); once it
+      (2026-12-06)"; [issue #80](https://github.com/arulster17/jacamar/issues/80)); once it
       ships, the rollover check allows no failed request.
     - **A stricter C19 (approved by the user the same day).** Each 503
       `model_unavailable` inside a measured restart window must carry `Retry-After` with

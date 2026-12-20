@@ -260,7 +260,7 @@ else may be added.
 | instance role | `ssm:GetParameters` on `/loom/platform/site` | optional | the plural form of the one read |
 | OIDC role | `s3:PutObject` on `<releases bucket>/releases/*` | yes | the workflow uploads `releases/<sha>.json` and the files beside it (§6.1, §6.12) |
 | OIDC role | `ecr:BatchGetImage` on the Loom repositories | optional | in AWS's documented push permissions |
-| OIDC role trust | `token.actions.githubusercontent.com:sub` StringEquals `repo:arulster17@43119840/loom@1405157455:environment:platform-images` (GitHub's immutable subject: owner and repository by numeric id; the repository has `use_immutable_subject`, and the name-only form was refused at Stage B, 2026-12-02) and `aud` StringEquals `sts.amazonaws.com`, no other subject | yes | IAM cannot test a branch and an event together: the GitHub environment `platform-images` (deployment branches: `main` only, set by the user, runbook) holds the branch rule, and `images.yml`, the only workflow naming that environment, runs on `workflow_dispatch` only |
+| OIDC role trust | `token.actions.githubusercontent.com:sub` StringEquals `repo:arulster17@43119840/jacamar@1405157455:environment:platform-images` (GitHub's immutable subject: owner and repository by name and numeric id; the repository has `use_immutable_subject`, and the name-only form was refused at Stage B, 2026-12-02; it names the repository `jacamar`, the name the repository takes in the rename planned for 2026-12-17 (it was `loom` before); until the rename is made the trust does not match the repository) and `aud` StringEquals `sts.amazonaws.com`, no other subject | yes | IAM cannot test a branch and an event together: the GitHub environment `platform-images` (deployment branches: `main` only, set by the user, runbook) holds the branch rule, and `images.yml`, the only workflow naming that environment, runs on `workflow_dispatch` only |
 | SES SMTP user | `ses:SendRawEmail` on `identity/*` and the configuration set, with condition `ses:FromAddress` = `no-reply@<domain>` (replaces "on the domain identity only") | yes | in the SES sandbox SES also authorises the recipient's identity (B24's verified address) and the configuration set; the condition keeps the sender to the one address. Not checkable in Stage A; B24 shows it |
 
 **Not granted** (user, 2026-11-19): `logs:FilterLogEvents` (or any other log read) to any
@@ -842,7 +842,7 @@ order, runs m3-0, m3-b and m3-d in the `acceptance` service, and removes the pro
 - **Backlog tests** (A24, T21, T22, A33) pass a small `limit` (e.g. 5 with 6 rows), so the
   limit's boundary stays tested inside flake-check's budget; one test checks the default
   `limit` is 500.
-- **OIDC subject**: the repository is `arulster17/loom` (its `origin`).
+- **OIDC subject**: the subject names the repository `arulster17/jacamar`, the name the repository takes in the rename planned for 2026-12-17 (it was `arulster17/loom` before); until the rename is made the trust does not match the repository.
 - **CloudWatch agent**: its Prometheus metrics reach CloudWatch as embedded metric format
   through a log group, which `deploy/cloudwatch-agent.json` names under `/loom/platform`
   so §5.2's logs grant covers it (the `PutMetricData` namespace condition governs only
