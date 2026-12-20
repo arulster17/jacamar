@@ -29,6 +29,16 @@
 -- between this migration and its restart, cannot make a key (its `loom_sk_` INSERT is
 -- refused); and a release older than this migration fails at its migrate step ("database
 -- has migrations this code does not: [13]").
+--
+-- The lock comes first: the UPDATE alone takes ROW EXCLUSIVE, which does not block an
+-- INSERT, so a web process of the release before this one (loom-deploy migrates before
+-- it restarts the services) could commit a live `loom_sk_` row after the UPDATE's snapshot
+-- and before the ALTER TABLE, and the new CHECK's validation would then fail the migrate
+-- step. ACCESS EXCLUSIVE from the start (not a weaker lock raised later by the ALTER
+-- TABLE) also leaves no lock upgrade to deadlock on. The table is small and the
+-- transaction short, so the lock is brief; it ends with the migration's transaction.
+
+LOCK TABLE api_keys IN ACCESS EXCLUSIVE MODE;
 
 UPDATE api_keys SET revoked_at = now()
 WHERE revoked_at IS NULL AND prefix ~ '^loom_sk_';

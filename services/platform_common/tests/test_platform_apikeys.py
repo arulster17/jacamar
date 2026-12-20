@@ -64,9 +64,10 @@ def test_malformed_keys_are_rejected_before_hashing(bad):
         key_prefix(bad)
 
 
-def test_each_bad_case_differs_from_a_good_key_only_by_its_named_fault():
-    """The bad keys above are refused for the fault each names, not for their tag: the
-    same shape with the fault removed is well-formed."""
+def test_good_base_shape_is_well_formed_and_old_tag_cut_has_new_length():
+    """The bad cases' base shape (`jac_sk_`, 12 and 40 base62 characters) is a well-formed
+    key, and the old-tag case cut to the new length is exactly KEY_LEN long, so the old tag
+    alone is what refuses it."""
     assert is_well_formed("jac_sk_" + "a" * 12 + "_" + "b" * 40)
     assert len("loom_sk_" + "a" * 11 + "_" + "b" * 40) == KEY_LEN
 
