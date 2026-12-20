@@ -5,7 +5,20 @@ import { useRef, useState } from "react";
 import { focusRing } from "@/app/_home/styles";
 import { btn, btnSecondary, codeBlock, input, label } from "@/components/ui";
 import { formatUsdExact } from "@/lib/money";
-import { curlSnippet, MAX_TOKENS_CAP, parseSse, pythonSnippet, type ChatMessage, type StreamEvent } from "@/lib/playground";
+import {
+  askServedByMock,
+  curlSnippet,
+  DEMO_NOTE,
+  markDemo,
+  MAX_TOKENS_CAP,
+  parseSse,
+  playgroundErrorText,
+  pythonSnippet,
+  replyRequestId,
+  tagLastTurn,
+  type ChatMessage,
+  type StreamEvent,
+} from "@/lib/playground";
 
 export interface PlaygroundModel {
   id: string;
@@ -16,19 +29,36 @@ export interface PlaygroundModel {
 
 type Usage = NonNullable<StreamEvent["usage"]>;
 
+/** A turn as shown: the request id and demo flag stay on the page, never sent upstream. */
+type Turn = ChatMessage & { requestId?: string; demo?: boolean };
+
 async function errorText(res: Response): Promise<string> {
-  let message = `Request failed (HTTP ${res.status}).`;
+  let body: unknown = null;
   try {
-    const body = (await res.json()) as { error?: { message?: string; code?: string } };
-    if (body.error?.message) message = body.error.message;
-    if (body.error?.code === "model_unavailable") {
-      const retry = Number(res.headers.get("retry-after"));
-      message = `This model is not running right now${retry ? `; try again in about ${Math.ceil(retry / 60)} min` : ""}. (${message})`;
-    }
+    body = await res.json();
   } catch {
     // keep the generic message
   }
-  return message;
+  return playgroundErrorText(res.status, body, res.headers.get("retry-after"));
+}
+
+// How long the page waits for billing to store a reply's usage event before it gives up
+// on the demo note (display only: no note is shown when the event is not found).
+const SERVED_TRIES = 10;
+const SERVED_WAIT_MS = 500;
+
+/** True only when the gateway's usage event for this request says a mock pod served it. */
+function servedByMockPod(requestId: string): Promise<boolean> {
+  return askServedByMock(requestId, {
+    fetch: (url) => fetch(url, { cache: "no-store" }),
+    wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    tries: SERVED_TRIES,
+    waitMs: SERVED_WAIT_MS,
+  });
+}
+
+export function DemoNote({ show }: { show: boolean }) {
+  return show ? <p className="mt-1 text-xs text-home-muted">{DEMO_NOTE}</p> : null;
 }
 
 export function Playground({ models, apiBase, gatewayDown }: { models: PlaygroundModel[]; apiBase: string; gatewayDown: boolean }) {
@@ -37,7 +67,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
   const [temperature, setTemperature] = useState(0.7);
   const [topP, setTopP] = useState(1);
   const [maxTokens, setMaxTokens] = useState(512);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +78,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
   const current = models.find((m) => m.id === model);
   const fullMessages = (extra: ChatMessage[]): ChatMessage[] => [
     ...(system.trim() ? [{ role: "system" as const, content: system }] : []),
-    ...messages,
+    ...messages.map(({ role, content }) => ({ role, content })),
     ...extra,
   ];
 
@@ -64,6 +94,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
     setStreaming(true);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    let requestId: string | null = null;
     const append = (s: string) =>
       setMessages((m) => {
         const copy = m.slice();
@@ -82,6 +113,11 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
         setError(await errorText(res));
         setMessages((m) => m.slice(0, -1)); // drop the empty assistant turn
         return;
+      }
+      const id = replyRequestId(res.headers);
+      if (id) {
+        requestId = id;
+        setMessages((m) => tagLastTurn(m, id));
       }
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
@@ -102,6 +138,8 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
       setStreaming(false);
       abortRef.current = null;
     }
+    const served = requestId;
+    if (served) void servedByMockPod(served).then((mock) => mock && setMessages((m) => markDemo(m, served)));
   }
 
   const snippetInput = {
@@ -193,7 +231,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
             <pre className={`max-h-80 overflow-y-auto ${codeBlock}`}>
               {showCode === "curl" ? curlSnippet(snippetInput) : pythonSnippet(snippetInput)}
             </pre>
-            <p className="mt-2 text-xs text-home-muted">Set LOOM_API_KEY to a key from the API keys page.</p>
+            <p className="mt-2 text-xs text-home-muted">Set JACAMAR_API_KEY to a key from the API keys page.</p>
           </div>
         ) : null}
         <div className="flex-1 space-y-4 overflow-y-auto p-4" aria-live="polite">
@@ -206,6 +244,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
               >
                 {m.content || (streaming && i === messages.length - 1 ? "…" : "")}
               </div>
+              <DemoNote show={m.demo === true} />
             </div>
           ))}
           {error ? <p className="text-sm text-red-700">{error}</p> : null}

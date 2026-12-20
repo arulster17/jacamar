@@ -1,6 +1,6 @@
 import { AuthzError, isOrgActive } from "@/lib/authz";
 import { getPlaygroundKey } from "@/lib/data/playground";
-import { gatewayBody, playgroundRequest } from "@/lib/playground";
+import { gatewayBody, playgroundRequest, REQUEST_ID_HEADER } from "@/lib/playground";
 import { readBodyLimited } from "@/lib/request-body";
 import { sameOrigin } from "@/lib/same-origin";
 import { gatewayUrl } from "@/lib/services";
@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   // middleware skips a response marked no-transform, so the token stream reaches the
   // browser as the gateway sent it (route.test.ts).
   const headers = new Headers({ "Cache-Control": "no-store, no-transform" });
-  for (const h of ["content-type", "retry-after", "x-loom-request-id", "x-loom-price-version", "x-loom-max-cost-micros"]) {
+  for (const h of ["content-type", "retry-after", REQUEST_ID_HEADER, "x-loom-price-version", "x-loom-max-cost-micros"]) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);
   }
