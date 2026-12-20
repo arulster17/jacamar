@@ -2,10 +2,8 @@ import PostgresAdapter from "@auth/pg-adapter";
 import type { NextAuthConfig } from "next-auth";
 import type { Adapter, AdapterSession } from "next-auth/adapters";
 import type { Provider } from "next-auth/providers";
-import Google from "next-auth/providers/google";
 import Nodemailer from "next-auth/providers/nodemailer";
 
-import { allowSignIn, googleEmailLinking } from "@/lib/auth-policy";
 import type { UserRole } from "@/lib/authz";
 import { getPool } from "@/lib/db";
 import { ensureUserOrg, syncBootstrapAdmin } from "@/lib/data/orgs";
@@ -16,10 +14,6 @@ import { enforceSigninLimit, handledNow } from "@/lib/signin-send";
 // build it without the Next.js runtime.
 
 type Env = Record<string, string | undefined>;
-
-export function googleEnabled(env: Env = process.env): boolean {
-  return !!(env.AUTH_GOOGLE_ID && env.AUTH_GOOGLE_SECRET);
-}
 
 function magicLink(env: Env): Provider {
   // Local dev: EMAIL_SERVER=smtp://localhost:1025 (Mailpit).
@@ -63,21 +57,9 @@ function adapter(): Adapter {
   };
 }
 
+/** The only sign-in method is the email link (magic link). */
 function providers(env: Env): Provider[] {
-  const list: Provider[] = [magicLink(env)];
-  if (googleEnabled(env)) {
-    // With LOOM_GOOGLE_EMAIL_LINKING (default on) a Google sign-in may attach to an
-    // existing magic-link user with the same email; the signIn callback below refuses
-    // every Google profile whose email Google has not verified.
-    list.push(
-      Google({
-        clientId: env.AUTH_GOOGLE_ID,
-        clientSecret: env.AUTH_GOOGLE_SECRET,
-        allowDangerousEmailAccountLinking: googleEmailLinking(env),
-      }),
-    );
-  }
-  return list;
+  return [magicLink(env)];
 }
 
 export function authConfig(env: Env = process.env): NextAuthConfig {
@@ -88,9 +70,6 @@ export function authConfig(env: Env = process.env): NextAuthConfig {
     trustHost: true,
     pages: { signIn: "/signin", verifyRequest: "/signin/check-email", error: "/signin" },
     callbacks: {
-      signIn({ account, profile }) {
-        return allowSignIn({ account, profile });
-      },
       session({ session, user }) {
         // Only the id is trusted from here; role and org are re-read per request
         // (src/lib/session.ts). Role is exposed for display.

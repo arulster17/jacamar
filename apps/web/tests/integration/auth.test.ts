@@ -35,11 +35,11 @@ describe.skipIf(!hasDb)("@auth/pg-adapter on the uuid schema", () => {
   it("links OAuth accounts and finds users by account", async () => {
     const a = adapter();
     const user = await a.createUser!({ id: "", email: email(), emailVerified: null, name: null, image: null });
-    const providerAccountId = `g-${randomUUID()}`;
+    const providerAccountId = `oidc-${randomUUID()}`;
     const linked = await a.linkAccount!({
       userId: user.id,
       type: "oidc",
-      provider: "google",
+      provider: "example-oidc",
       providerAccountId,
       access_token: "at",
       expires_at: 1_900_000_000,
@@ -48,7 +48,7 @@ describe.skipIf(!hasDb)("@auth/pg-adapter on the uuid schema", () => {
       id_token: "it",
     });
     expect(linked?.expires_at).toBe(1_900_000_000);
-    expect((await a.getUserByAccount!({ provider: "google", providerAccountId }))?.id).toBe(user.id);
+    expect((await a.getUserByAccount!({ provider: "example-oidc", providerAccountId }))?.id).toBe(user.id);
   });
 
   it("stores database sessions keyed by uuid user ids", async () => {

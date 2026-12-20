@@ -29,10 +29,6 @@ export async function signInWithEmail(_prev: SignInState, form: FormData): Promi
   return undefined;
 }
 
-export async function signInWithGoogle(): Promise<void> {
-  await signIn("google", { redirectTo: "/dashboard" });
-}
-
 /** Signing out also revokes the user's playground keys. */
 export async function signOutAction(): Promise<void> {
   const userId = await sessionUserId();
