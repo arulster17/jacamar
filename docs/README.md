@@ -6,14 +6,15 @@
 - [api.md](api.md): using the API: accounts, models, prices, cold starts, cost headers.
 - [PLAN.md](PLAN.md): decisions, stack, phase plan, Postgres schemas, registry schema, open questions.
 - [architecture.md](architecture.md): Phase 0 components, data flow, module contracts, where each measurement lives.
-- [phase1-runpod-plan.md](phase1-runpod-plan.md): Phase 1 serving on RunPod: where things run, gateway-to-pod security, replicas, costs, milestones; M1, M2 and M3 Stage A are merged into `main`.
+- [phase1-runpod-plan.md](phase1-runpod-plan.md): Phase 1 serving on RunPod: where things run, gateway-to-pod security, replicas, costs, milestones. Results per milestone are in the acceptance records below and in [status.md](status.md).
 - [phase1-contracts.md](phase1-contracts.md): Phase 1 M1 contracts: services and env, schema and ledger, Redis keys and reserve/settle, usage stream, gateway-to-pod, errors, cost headers.
 - [phase1-m1-acceptance.md](phase1-m1-acceptance.md): M1 (the platform on the mock backend): acceptance results, with how to reproduce each for free.
 - [phase1-m2-spec.md](phase1-m2-spec.md) and [phase1-m2-acceptance.md](phase1-m2-acceptance.md): M2 (the pool manager, offline): spec and acceptance record.
-- [phase1-m3-spec.md](phase1-m3-spec.md) and [phase1-m3-acceptance.md](phase1-m3-acceptance.md): M3 (the AWS control plane, built and tested offline): spec and Stage A acceptance record.
+- [phase1-m3-spec.md](phase1-m3-spec.md) and [phase1-m3-acceptance.md](phase1-m3-acceptance.md): M3 (the AWS control plane, deployed and live at jacamar.dev since 2026-12-02): spec and acceptance record (Stage A offline, Stage B live).
 - [m3-review-fixes-spec.md](m3-review-fixes-spec.md): the fixes from the review before M3.
 - [m4-local-gateway-check.md](m4-local-gateway-check.md): whether M4 can run with the gateway and pool manager on the user's machine (free check, 2026-11-30).
 - [phase1-m4-spec.md](phase1-m4-spec.md): M4 (serving smoke on RunPod, run from the AWS box): spec, the user's answers to its §9 applied 2026-12-01 (cap $35; $52.50 since 2026-12-11, §9 answer 23).
+- [phase1-m4-acceptance.md](phase1-m4-acceptance.md): M4's acceptance record; M4 was closed as not passed on 2026-12-16.
 - [local-dev.md](local-dev.md): setup, tests, the mock backend, mock experiments end to end, lint, CI.
 
 ## Benchmark Lab

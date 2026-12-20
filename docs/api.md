@@ -11,7 +11,7 @@ The API works with the OpenAI SDKs. The base URL is `https://api.jacamar.dev/v1`
 
 ```bash
 curl https://api.jacamar.dev/v1/chat/completions \
-  -H "Authorization: Bearer $JACAMAR_API_KEY" \
+  -H "Authorization: Bearer $LOOM_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "qwen3-8b", "messages": [{"role": "user", "content": "Hello"}]}'
 ```

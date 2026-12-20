@@ -517,6 +517,36 @@ committed report CSVs and a per-load extract of 9f0853d7
 ([img/data](img/data/70b-h100-9f0853d7-load-sweep.csv)). On fixed-1k-1k, BF16
 fails at 0.59 and 0.71 req/s on TTFT, not TPOT.
 
+## How the lab measures
+
+TTFT is the time to the first token; TPOT is the time per output token after the first.
+
+- Goodput: the highest Poisson arrival rate at which the upper end of the 95% CI of TTFT p95 stays at or under 1 s and of TPOT p95 at or under 50 ms, over 3 repetitions per load.
+- The goodput result is a bracket ([cost model](cost-model.md)).
+- Cost per 1M tokens: the hourly price divided by throughput at goodput, with log-t CIs.
+- Blended cost is the replica's hourly cost over all tokens at the workload's own input:output mix.
+- A run-to-run variation over 10% marks a result untrusted and keeps it unranked.
+- Quality gate: a paired bootstrap per item against BF16 on GSM8K, IFEval, tool calling and JSON schema, plus logprob limits (KL 0.05 nats, top-1 95%).
+- Only PASS ships; FAIL and INCONCLUSIVE block ([quality gate](quality-gate.md)).
+- Budget guards, TTL watchdogs and reapers cap paid runs ([provenance](#provenance-and-reproduce), [budget rails](#budget-rails)).
+- The database of the first 41 experiments, which held the runs behind the findings below, was lost, so those runs cannot be re-run by id; their config hashes and image digests stay in the reports.
+
+## What the lab found, in more detail
+
+Measured on RunPod and AWS GPUs.
+
+- Llama 3.3 70B in FP8 on a 2x H100 pod: $0.546 per 1M blended tokens, passing the quality gate on every task. That is still 2.60x DeepInfra's FP8 list price.
+- BF16 on the same pod measured $2.37, but that result is untrusted (its run-to-run variation was over 10%), so it is indicative only.
+- FP8 held 4x BF16's load with 1,024-token prompts and 1,024-token replies; of the loads tried, FP8 passed 2 req/s and failed 4, so its true limit lies in between ([write-up](writeups/70b-fp8-on-h100.md)).
+- The quality gate caught two engines breaking strict tool calling on Qwen3-8B: SGLang 0.5.21 scored 11.11 points lower than vLLM, and TensorRT-LLM in BF16 13.83 points lower than vLLM BF16 ([SGLang result](#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)).
+- TensorRT-LLM's parser forced a prefix without the space Qwen3 writes. That was reported upstream as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), and a fix was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906).
+- TensorRT-LLM has since been removed from the lab ([TensorRT-LLM archive](archive/tensorrt-llm.md)).
+- FP8 weights with an FP8 KV cache served Qwen3-8B chat at 2.4x BF16's rate for 45% of its blended cost, and still did not ship.
+- Its gate was inconclusive on RunPod ([sweep](#qwen3-8b-config-sweep-result-7a8237d0-2026-10-10)) and failed IFEval on AWS ([result](#qwen3-8b-on-aws-g6exlarge-result-95cde129-2026-10-11)), so BF16 stays the only 8B setup cleared to serve.
+- Why that setup gave only 2.4x: decode alone would give ~2.8-3.1x, but FP8 prefill is only 1.3x faster per token.
+- The decode steps that also process a chunk of a new prompt are the slow tokens the p95 counts ([roofline and profiling](perf/roofline-and-profiling.md)).
+- The [headline results](#headline-results) above also cover speculative decoding, RunPod against AWS and why 4x L40S could not meet the latency target at any load.
+
 ## Phase 0 experiments
 
 The real runs are on RunPod Secure Cloud on-demand, since the AWS GPU spot quota is 0

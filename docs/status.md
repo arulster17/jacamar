@@ -2,6 +2,8 @@
 
 What is built and checked, what is not done, and what it costs. The acceptance records linked below are the full record; this page is the short version.
 
+How the lab measures, and what it found: [benchmark-lab.md](benchmark-lab.md#how-the-lab-measures).
+
 ## Built and checked
 
 ### The platform at jacamar.dev
@@ -53,9 +55,10 @@ What is built and checked, what is not done, and what it costs. The acceptance r
 
 - Attempt 2 (2026-12-15): every driver item passed but C10 (one more, planned for the 8B only, did not apply).
 - C10 FAILED on three TTFT p95 rules:
-  - through the gateway, 378.468 ms against a bound of 360.027 ms;
-  - straight to the pod, with the client's own connection set-up taken out, 353.161 against 349.997;
-  - the gateway against the direct path's 363.377 plus 10 ms, 378.468 against 373.377.
+  - through the gateway, 378.468 ms against a bound of 360.027 ms (over by 18.441 ms);
+  - straight to the pod, with the client's own connection set-up taken out, 353.161 against 349.997 (over by 3.164 ms);
+  - the gateway against the direct path's 363.377 plus 10 ms, 378.468 against 373.377 (over by 5.091 ms).
+- The bounds are the project's own limits, set in the [M4 spec](phase1-m4-spec.md), not an outside standard.
 - The same two checks as the 8B's below were only partly made.
 - Nobody watched the RunPod console during the session (a manual safety check the spec planned for the 70B).
 - Attempt 1, earlier that day, stopped while its pod was starting: the driver's cold-start check failed, "weight download too slow" (RunPod took 697 s to show the pod running).
@@ -68,7 +71,7 @@ What is built and checked, what is not done, and what it costs. The acceptance r
 - Session of 2026-12-14: the driver passed every item.
 - Two checks were only partly made: the pod proxies' half of the certificate-rollover log check (read over the rollover's own window, not the whole one), and the session's log scan.
 - In that session, at the lab's load for that setup (2.2134 req/s of chat), the gateway path's TTFT p95 was 401.125 ms against 401.552 ms calling the pod directly, with a TPOT p95 of 41.428 ms ([record](phase1-m4-acceptance.md#c10-in-detail-ac675c6-8b)).
-- At low load the gateway added a median of 3.998 ms.
+- At low load the gateway added a median of 3.998 ms, against a limit of under 10 ms: 72.808 ms through the gateway against 68.81 ms straight to the pod, over 400 request pairs (the gateway overhead check, C11, of that session; [record](phase1-m4-acceptance.md#release-ac675c6-the-8b-session-2026-12-14-paid)).
 
 Seven earlier 8B attempts did not pass. Five of them failed C10, and those FAILs stand ([release history](phase1-m4-acceptance.md#release-history-2026-12-05-to-2026-12-15)).
 
@@ -129,33 +132,3 @@ Of the five, the f6ed82b miss is the one that bears on the pod-hop allowance bel
 
 - About $102 a month at AWS list prices for the whole AWS platform: the box, now a c8g.large, plus RDS, storage, secrets and monitoring.
 - That is an estimate, not a bill ([cost table](phase1-m3-spec.md#14-costs-and-the-stage-b-cap)).
-
-## How the lab measures
-
-TTFT is the time to the first token; TPOT is the time per output token after the first.
-
-- Goodput: the highest Poisson arrival rate at which the upper end of the 95% CI of TTFT p95 stays at or under 1 s and of TPOT p95 at or under 50 ms, over 3 repetitions per load.
-- The goodput result is a bracket ([cost model](cost-model.md)).
-- Cost per 1M tokens: the hourly price divided by throughput at goodput, with log-t CIs.
-- Blended cost is the replica's hourly cost over all tokens at the workload's own input:output mix.
-- A run-to-run variation over 10% marks a result untrusted and keeps it unranked.
-- Quality gate: a paired bootstrap per item against BF16 on GSM8K, IFEval, tool calling and JSON schema, plus logprob limits (KL 0.05 nats, top-1 95%).
-- Only PASS ships; FAIL and INCONCLUSIVE block ([quality gate](quality-gate.md)).
-- Budget guards, TTL watchdogs and reapers cap paid runs ([provenance](benchmark-lab.md#provenance-and-reproduce), [budget rails](benchmark-lab.md#budget-rails)).
-- The database of the first 41 experiments, which held the runs behind the findings on this page, was lost, so those runs cannot be re-run by id; their config hashes and image digests stay in the reports.
-
-## What the lab found, in more detail
-
-Measured on RunPod and AWS GPUs.
-
-- Llama 3.3 70B in FP8 on a 2x H100 pod: $0.546 per 1M blended tokens, passing the quality gate on every task. That is still 2.60x DeepInfra's FP8 list price.
-- BF16 on the same pod measured $2.37, but that result is untrusted (its run-to-run variation was over 10%), so it is indicative only.
-- FP8 held 4x BF16's load with 1,024-token prompts and 1,024-token replies; of the loads tried, FP8 passed 2 req/s and failed 4, so its true limit lies in between ([write-up](writeups/70b-fp8-on-h100.md)).
-- The quality gate caught two engines breaking strict tool calling on Qwen3-8B: SGLang 0.5.21 scored 11.11 points lower than vLLM, and TensorRT-LLM in BF16 13.83 points lower than vLLM BF16 ([SGLang result](benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)).
-- TensorRT-LLM's parser forced a prefix without the space Qwen3 writes. That was reported upstream as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), and a fix was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906).
-- TensorRT-LLM has since been removed from the lab ([TensorRT-LLM archive](archive/tensorrt-llm.md)).
-- FP8 weights with an FP8 KV cache served Qwen3-8B chat at 2.4x BF16's rate for 45% of its blended cost, and still did not ship.
-- Its gate was inconclusive on RunPod ([sweep](benchmark-lab.md#qwen3-8b-config-sweep-result-7a8237d0-2026-10-10)) and failed IFEval on AWS ([result](benchmark-lab.md#qwen3-8b-on-aws-g6exlarge-result-95cde129-2026-10-11)), so BF16 stays the only 8B setup cleared to serve.
-- Why that setup gave only 2.4x: decode alone would give ~2.8-3.1x, but FP8 prefill is only 1.3x faster per token.
-- The decode steps that also process a chunk of a new prompt are the slow tokens the p95 counts ([roofline and profiling](perf/roofline-and-profiling.md)).
-- The [results page](benchmark-lab.md#headline-results) also covers speculative decoding, RunPod against AWS and why 4x L40S could not meet the latency target at any load.

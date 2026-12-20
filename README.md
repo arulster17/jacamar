@@ -5,6 +5,12 @@
 
 Each serving configuration (engine, precision, GPU) is benchmarked for throughput at a latency target, blended cost per 1M tokens and quality against BF16; a faster one is selected only if it passes the [quality gate](docs/quality-gate.md). This repository holds the platform (gateway, billing, GPU pool manager, dashboard) and the benchmark lab.
 
+- **$0.546 per 1M blended tokens**: Llama 3.3 70B in FP8 on 2x H100 holds 2 req/s within the latency target and passes the quality gate on every task ([results](docs/benchmark-lab.md#headline-results)).
+- **13.83 points** lost on strict tool calling by TensorRT-LLM 1.4.0rc2 (BF16) with Qwen3-8B against vLLM BF16, caught by the quality gate. The cause: its tool parser forced a prefix without the space Qwen3 writes after `"name":`; reported as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), fix submitted in [#21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906) ([details](docs/archive/tensorrt-llm.md)).
+- **3.998 ms** median added by the gateway in front of a real GPU pod (limit 10 ms; 8B session of 2026-12-14; [details](docs/status.md#qwen3-8b-on-one-l40s)).
+
+<p align="center"><a href="https://jacamar.dev"><img src="docs/img/jacamar-home.png" width="720" alt="The jacamar.dev home page: the headline &quot;Open-weight models. OpenAI-compatible API. Prices set by measurement.&quot; next to a Python example that calls the API with the OpenAI SDK"></a></p>
+
 ## Quickstart
 
 > [!NOTE]
@@ -16,7 +22,10 @@ Install the SDK with `pip install openai`, then run:
 import os
 from openai import OpenAI
 
-client = OpenAI(base_url="https://api.jacamar.dev/v1", api_key=os.environ["JACAMAR_API_KEY"])
+client = OpenAI(
+    base_url="https://api.jacamar.dev/v1",
+    api_key=os.environ["LOOM_API_KEY"],
+)
 
 stream = client.chat.completions.create(
     model="qwen3-8b",
@@ -35,31 +44,24 @@ To get a key, sign in at [jacamar.dev](https://jacamar.dev) with an email link (
 
 Goodput: the highest tested request rate within the latency target (p95 time to first token ≤ 1 s, p95 time per output token ≤ 50 ms, errors ≤ 1%; each judged on the upper end of the 95% confidence interval over 3 repetitions). In parentheses: the lowest rate that failed. Measured on RunPod.
 
-[All results](docs/benchmark-lab.md#headline-results) · Method: [cost model](docs/cost-model.md), [quality gate](docs/quality-gate.md)
-
 | Configuration | Goodput | Blended cost per 1M tokens | Quality gate vs BF16 | Lab decision |
 |---|---|---|---|---|
-| Llama 3.3 70B, FP8, 2x H100 (1k in, 1k out) | 2 req/s (fails at 4) | $0.5464 | pass | selected |
+| Llama 3.3 70B, FP8, 2x H100 (1k in, 1k out) | 2 req/s (fails at 4) | $0.546 | pass | selected |
 | Qwen3-8B, BF16, 1x L40S (chat) | 2.213 req/s (fails at 2.449) | $0.1032 | reference | selected |
 | Qwen3-8B, FP8 + FP8 KV cache, 1x L40S (chat) | 5.239 req/s (fails at 5.511) | $0.0467 | inconclusive; failed IFEval on AWS | blocked by the gate |
 
-![Qwen3-8B config sweep: goodput and cost per config, gate verdict marked](docs/img/8b-config-sweep.png)
+On AWS the gate also blocked SGLang 0.5.21 for strict tool calling, 11.11 points below vLLM ([result](docs/benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)).
 
-On AWS (1x L40S), the gate also failed two engines on strict tool calling with Qwen3-8B, against vLLM 0.30.0 BF16: SGLang 0.5.21 by 11.11 points and TensorRT-LLM 1.4.0rc2 BF16 by 13.83. TensorRT-LLM's tool parser forced a prefix without the space Qwen3 writes after `"name":`; reported as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), fix submitted in [#21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906) ([details](docs/archive/tensorrt-llm.md)).
+[All results](docs/benchmark-lab.md#headline-results) · [How the lab measures](docs/benchmark-lab.md#how-the-lab-measures) · [Cost model](docs/cost-model.md) · [Quality gate](docs/quality-gate.md)
 
 ## Architecture
 
-- **Gateway**: OpenAI-compatible API with API keys, rate limiting and balance reservation; connects to GPU pods over mutual TLS (mTLS).
+- **Gateway**: OpenAI-compatible API with API keys, rate limits and balance reservation; talks to GPU pods over mutual TLS.
 - **Billing**: prepaid credit on a double-entry ledger in Postgres, with Stripe in test mode.
-- **Pool manager**: starts GPU pods on demand, issues their TLS certificates and stops idle pods.
-- **Benchmark lab**: sweeps engines (vLLM, SGLang), precisions and GPUs on RunPod and AWS, prices each configuration per 1M tokens at the latency target and gates it on quality.
+- **Pool manager**: starts GPU pods on demand, issues their certificates and stops idle pods.
+- **Benchmark lab**: sweeps engines (vLLM, SGLang), precisions and GPUs on RunPod and AWS, prices each configuration per 1M tokens and gates it on quality.
 
-The platform runs on a single EC2 instance with Postgres on RDS, provisioned with Terraform. Package and command names use the internal code name `loom`.
-
-Layout: `bench/` benchmark lab · `services/` platform services, dev stack and acceptance drivers · `apps/web/` dashboard · `infra/aws/` Terraform · `deploy/` production config. See [where things run](docs/phase1-runpod-plan.md#3-where-things-run).
-
-<details>
-<summary>Architecture diagram</summary>
+The platform runs on one EC2 instance with Postgres on RDS, provisioned with Terraform. Package and command names use the internal code name `loom`. Code: `bench/` lab · `services/` platform · `apps/web/` dashboard · `infra/aws/` Terraform · `deploy/` production config.
 
 ```mermaid
 flowchart LR
@@ -97,7 +99,6 @@ flowchart LR
   RE -.->|prices from measured cost| GW
 ```
 
-</details>
 
 ## Run locally
 
@@ -116,11 +117,20 @@ This runs 24 load tests and a small quality gate on a simulated GPU and writes a
 
 ## Project status
 
-- Live at [jacamar.dev](https://jacamar.dev) since 2026-12-02; the public API answers from a mock engine.
-- Milestone M4 (acceptance on real GPUs) was closed as not passed on 2026-12-16: Llama 3.3 70B missed three p95 time-to-first-token bounds under load.
-- Qwen3-8B (session of 2026-12-14): the test driver passed every check; two log checks were only partly made.
+**Built**
 
-Details: [docs/status.md](docs/status.md).
+- Live at [jacamar.dev](https://jacamar.dev) since 2026-12-02, deployed on AWS with Terraform.
+- OpenAI-compatible gateway, prepaid billing on a double-entry ledger, a GPU pool manager and a web dashboard.
+- A benchmark lab that has swept vLLM and SGLang across precisions and GPUs on RunPod and AWS.
+- The platform on a laptop with mock GPUs passed all ten of its checks; the pool manager passed its offline full-stack test run.
+- Both models have served through the live gateway to rented GPU pods over mutual TLS, in paid test sessions.
+
+**Not done**
+
+- The public API answers from a mock engine.
+- Llama 3.3 70B (FP8, 2x H100, 2026-12-15) missed three of the project's own p95 time-to-first-token limits under load: by 18.441 ms through the gateway, 3.164 ms straight to the pod and 5.091 ms for the gateway against the direct path. It stays a FAIL; the real-GPU milestone (M4) was closed as not passed on 2026-12-16.
+
+Everything else, open items included: [docs/status.md](docs/status.md).
 
 ## Documentation
 
