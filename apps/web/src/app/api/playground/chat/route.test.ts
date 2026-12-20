@@ -1,10 +1,12 @@
-// The playground's token stream is not compressed by the self-hosted Next.js server, whose
-// router server wraps every response in its compression middleware
+// The playground's token stream must not be compressed by the self-hosted Next.js server,
+// whose router server sends responses through its bundled compression middleware
 // (node_modules/next/dist/server/lib/router-server.js, `compress`). Measured by hand on
 // standalone builds with a probe route returning a stub gateway's event stream as this
 // route does: on 16.4.3 nothing was gzipped; on 16.5.3 `Cache-Control: no-store` went out
 // gzipped (each chunk still flushed on time) and `no-store, no-transform` went out as
-// sent. This test sends the route's real response through that same middleware.
+// sent. Why 16.4.3 did not gzip is not known. This test checks the route's real response
+// against that bundled middleware only; it does not start a Next.js server, and it does
+// not time the chunks (that was measured by hand only).
 
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -117,8 +119,9 @@ describe("POST /api/playground/chat streaming", () => {
   });
 
   it("control: the same middleware gzips that stream without no-transform", async () => {
-    // If this fails, Next.js no longer compresses event streams and the test above
-    // proves nothing: look again at the route's Cache-Control.
+    // Checks only that Next.js's bundled compression middleware gzips this response when
+    // no-transform is missing, so the test above shows no-transform is what stops it. It
+    // does not show whether the server applies the middleware to route handlers.
     const out = await throughNextCompression(async () => {
       const r = await playgroundResponse();
       const headers = new Headers(r.headers);

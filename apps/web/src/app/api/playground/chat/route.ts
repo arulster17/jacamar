@@ -58,8 +58,8 @@ export async function POST(req: Request) {
     return error(502, "The API is not reachable right now.", "gateway_unreachable");
   }
 
-  // no-transform: the self-hosted Next.js server gzips route-handler responses (measured on
-  // 16.5.3, not on 16.4.3; next.config.ts `compress`, on by default). Its compression
+  // no-transform: the self-hosted Next.js server gzips route-handler responses (seen on
+  // 16.5.3; 16.4.3 did not gzip; next.config.ts `compress`, on by default). Its compression
   // middleware skips a response marked no-transform, so the token stream reaches the
   // browser as the gateway sent it (route.test.ts).
   const headers = new Headers({ "Cache-Control": "no-store, no-transform" });

@@ -1,5 +1,6 @@
-// The API keys page's copy button (src/app/dashboard/keys/key-forms.tsx) shows
-// copyButtonLabel(lastCopy, shownKey) and stores copyLabel's outcome with the key it copied.
+// The helpers behind the API keys page's copy button. The component's own wiring (it shows
+// copyButtonLabel(lastCopy, shownKey) and stores copyLabel's outcome with the key it copied)
+// is tested in src/app/dashboard/keys/key-forms.test.ts.
 
 import { describe, expect, it } from "vitest";
 
@@ -26,7 +27,14 @@ describe("copyButtonLabel", () => {
     expect(copyButtonLabel({ text: "lm_key_one", label }, "lm_key_one")).toBe("Copy failed");
   });
 
-  it("does not mark a new key copied when an earlier key's write finishes late", () => {
-    expect(copyButtonLabel({ text: "lm_key_one", label: "Copied" }, "lm_key_two")).not.toBe("Copied");
+  it("does not mark a new key copied when an earlier key's write finishes late", async () => {
+    let finish: () => void = () => undefined;
+    const pending = copyLabel("lm_key_one", () => new Promise<void>((resolve) => (finish = resolve)));
+    let shown = "lm_key_one";
+    shown = "lm_key_two"; // a new key is created while the first write is still pending
+    finish();
+    const last: CopyResult = { text: "lm_key_one", label: await pending };
+    expect(last.label).toBe("Copied");
+    expect(copyButtonLabel(last, shown)).toBe("Copy");
   });
 });
