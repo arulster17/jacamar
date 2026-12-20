@@ -2,30 +2,35 @@
 
 ## Start here
 
+- [status.md](status.md): what is built and checked, what is not done, and what it costs (the detail behind the top-level README).
+- [api.md](api.md): using the API: accounts, models, prices, cold starts, cost headers.
 - [PLAN.md](PLAN.md): decisions, stack, phase plan, Postgres schemas, registry schema, open questions.
 - [architecture.md](architecture.md): Phase 0 components, data flow, module contracts, where each measurement lives.
-- [phase1-runpod-plan.md](phase1-runpod-plan.md): Phase 1 serving on RunPod: where things run, gateway-to-pod security, replicas, costs, milestones; M1, M2 and M3 Stage A are merged into `main`.
+- [architecture-overview.md](architecture-overview.md): the benchmark lab and the platform as two diagrams, with what each part does.
+- [phase1-runpod-plan.md](phase1-runpod-plan.md): Phase 1 serving on RunPod: where things run, gateway-to-pod security, replicas, costs, milestones. Results per milestone are in the acceptance records below and in [status.md](status.md).
 - [phase1-contracts.md](phase1-contracts.md): Phase 1 M1 contracts: services and env, schema and ledger, Redis keys and reserve/settle, usage stream, gateway-to-pod, errors, cost headers.
 - [phase1-m1-acceptance.md](phase1-m1-acceptance.md): M1 (the platform on the mock backend): acceptance results, with how to reproduce each for free.
 - [phase1-m2-spec.md](phase1-m2-spec.md) and [phase1-m2-acceptance.md](phase1-m2-acceptance.md): M2 (the pool manager, offline): spec and acceptance record.
-- [phase1-m3-spec.md](phase1-m3-spec.md) and [phase1-m3-acceptance.md](phase1-m3-acceptance.md): M3 (the AWS control plane, built and tested offline): spec and Stage A acceptance record.
+- [phase1-m3-spec.md](phase1-m3-spec.md) and [phase1-m3-acceptance.md](phase1-m3-acceptance.md): M3 (the AWS control plane, deployed and live at jacamar.dev since 2026-12-02): spec and acceptance record (Stage A offline, Stage B live).
 - [m3-review-fixes-spec.md](m3-review-fixes-spec.md): the fixes from the review before M3.
 - [m4-local-gateway-check.md](m4-local-gateway-check.md): whether M4 can run with the gateway and pool manager on the user's machine (free check, 2026-11-30).
 - [phase1-m4-spec.md](phase1-m4-spec.md): M4 (serving smoke on RunPod, run from the AWS box): spec, the user's answers to its §9 applied 2026-12-01 (cap $35; $52.50 since 2026-12-11, §9 answer 23).
+- [phase1-m4-acceptance.md](phase1-m4-acceptance.md): M4's acceptance record; M4 was closed as not passed on 2026-12-16.
 - [local-dev.md](local-dev.md): setup, tests, the mock backend, mock experiments end to end, lint, CI.
 
 ## Benchmark Lab
 
-- [benchmark-lab.md](benchmark-lab.md): running experiments: commands, experiment YAML, budget rails, provenance, results layout.
+- [benchmark-lab.md](benchmark-lab.md): headline results, how the lab measures and what it found; running experiments: commands, experiment YAML, budget rails, provenance, results layout.
 - [load-generators.md](load-generators.md): the native load generator and the `vllm bench` / `sglang` wrappers.
 - [quality-gate.md](quality-gate.md): eval suites, the gate's decision rule, sample sizes, logprob divergence, sanity checks.
 - [perf/roofline-and-profiling.md](perf/roofline-and-profiling.md): why the numbers come out as they do: decode-step floors (`bench roofline`), achieved share per config, the fp8-kv8 2.4x explained, engine profile windows (`profile:`, `bench profile analyze`).
 - [cost-model.md](cost-model.md): $/1M tokens at SLO: goodput, allocation, CIs, what the hourly price includes, margins.
 - [perf/speculative-decoding.md](perf/speculative-decoding.md): speculative decoding in plain words, the Qwen3-8B n-gram vs EAGLE3 study (measured, 53e4c107) and why EAGLE3 did not help the 70B on 4x L40S.
-- [site.md](site.md): the public results site: snapshot export, build, deployment, waitlist form.
+- [site.md](site.md): the static results site, dropped and never published (the owner's decision, 2026-12-20): what its code still in the repository does.
 
 ## Write-ups
 
+- [Write-ups](writeups/README.md): one-page stories (problem, measurement, fix, result), each number linked to its record.
 - [writeups/70b-fp8-on-h100.md](writeups/70b-fp8-on-h100.md): serving Llama 3.3 70B under a 50 ms TPOT SLO: the cross-socket 4x L40S dead end, FP8 on 2x H100 SXM, and making the quality gate decide.
 - README charts: drawn by [`scripts/readme_charts.py`](../scripts/readme_charts.py) from the committed report CSVs into [img/](img/).
 
@@ -51,4 +56,4 @@
 ## Policy
 
 - [legal/competitor-benchmarking.md](legal/competitor-benchmarking.md): no tooling for third-party APIs; public list prices only.
-- [waitlist.md](waitlist.md): waitlist signup counts, recorded as a demand signal.
+- [waitlist.md](waitlist.md): the waitlist, dropped with the results site (the owner's decision, 2026-12-20).
