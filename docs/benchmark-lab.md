@@ -537,7 +537,7 @@ Measured on RunPod and AWS GPUs.
 
 - Llama 3.3 70B in FP8 on a 2x H100 pod: $0.546 per 1M blended tokens, passing the quality gate on every task. That is still 2.60x DeepInfra's FP8 list price.
 - BF16 on the same pod measured $2.37, but that result is untrusted (its run-to-run variation was over 10%), so it is indicative only.
-- FP8 held 4x BF16's load with 1,024-token prompts and 1,024-token replies; of the loads tried, FP8 passed 2 req/s and failed 4, so its true limit lies in between ([write-up](writeups/70b-fp8-on-h100.md)).
+- FP8 held 4x BF16's load with 1,024-token prompts and 1,024-token replies, against the untrusted BF16 figure above (its TTFT p95 varied 21.8% across repetitions), so the 4x is indicative only; of the loads tried, FP8 passed 2 req/s and failed 4, so its true limit lies in between ([write-up](writeups/70b-fp8-on-h100.md)).
 - The quality gate caught two engines breaking strict tool calling on Qwen3-8B: SGLang 0.5.21 scored 11.11 points lower than vLLM, and TensorRT-LLM in BF16 13.83 points lower than vLLM BF16 ([SGLang result](#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)).
 - TensorRT-LLM's parser forced a prefix without the space Qwen3 writes. That was reported upstream as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), and a fix was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906).
 - TensorRT-LLM has since been removed from the lab ([TensorRT-LLM archive](archive/tensorrt-llm.md)).
@@ -754,8 +754,10 @@ and gate, below); `reports/70b-h100-v1/` is the report as first run.
   runs over NVLink, and BF16 holds 0.5 req/s on fixed-1k-1k with TPOT p95 31 ms. The
   figure is untrusted (TTFT p95 varies 21.8% across the three repetitions at goodput) and
   so indicative only: rerun before relying on it.
-- **FP8 is 4x the goodput for the same pod**: 2 req/s on fixed-1k-1k (2,037 output tok/s
-  per replica vs 470) and 4 req/s on shared-prefix, both trusted. Blended cost $0.546 per
+- **FP8 is 4x the goodput for the same pod on fixed-1k-1k**, against a BF16 figure that is
+  untrusted (TTFT p95 CV 21.8%), so indicative only: 2 req/s (2,037 output tok/s per
+  replica vs 470); on shared-prefix FP8 holds 4 req/s against BF16's untrusted 2 req/s
+  (CV 10.8%). Both FP8 figures are trusted. Blended cost $0.546 per
   1M tokens at 1k/1k and $0.263 on shared-prefix. Against public list prices for Llama
   3.3 70B (the FP8 row is compared with its base model's listings), that is 2.60× and
   2.33× DeepInfra's fp8 Turbo listing, and 0.53× and 0.25× Together AI's $1.04.
