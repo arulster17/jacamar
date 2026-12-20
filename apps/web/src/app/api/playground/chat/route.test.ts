@@ -14,6 +14,8 @@ import { Readable } from "node:stream";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { REQUEST_ID_HEADER, replyRequestId } from "@/lib/playground";
+
 vi.mock("@/lib/session", () => ({
   currentOrgContext: vi.fn(async () => ({ userId: "u1", orgId: "o1", orgStatus: "active" })),
 }));
@@ -21,10 +23,15 @@ vi.mock("@/lib/data/playground", () => ({ getPlaygroundKey: vi.fn(async () => "l
 
 const CHUNKS = ['data: {"choices":[{"delta":{"content":"a"}}]}\n\n', "data: [DONE]\n\n"];
 
+// The gateway's request id header, written out as the gateway sends it (contracts §12), not
+// through REQUEST_ID_HEADER: if the page's name and the gateway's ever differ, the test
+// below fails instead of the demo note silently never showing.
+const REQUEST_ID = "0b6f1a4e-6f3c-4a59-9a61-2f0f6f7a8b9c";
+
 /** A stub gateway that streams CHUNKS as server-sent events. */
 function stubGateway(): http.Server {
   return http.createServer((req, res) => {
-    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.writeHead(200, { "content-type": "text/event-stream", "x-loom-request-id": REQUEST_ID });
     let i = 0;
     const next = () => {
       if (i < CHUNKS.length) {
@@ -110,6 +117,13 @@ describe("POST /api/playground/chat streaming", () => {
     expect(r.headers.get("content-type")).toBe("text/event-stream");
     expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(await r.text()).toBe(CHUNKS.join(""));
+  });
+
+  it("forwards the gateway's request id under the name the page reads", async () => {
+    const r = await playgroundResponse();
+    expect(r.headers.get(REQUEST_ID_HEADER)).toBe(REQUEST_ID);
+    expect(replyRequestId(r.headers)).toBe(REQUEST_ID);
+    await r.text();
   });
 
   it("is not gzipped by Next.js's compression middleware", async () => {

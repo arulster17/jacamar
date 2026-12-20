@@ -18,7 +18,7 @@ import "server-only";
 
 import { assembleApiKey, KEY_TAG, randomBase62 } from "@/lib/apikeys";
 import { assertOrgActive, AuthzError, type OrgContext } from "@/lib/authz";
-import { getPool, withTx } from "@/lib/db";
+import { getPool, withTx, type Db } from "@/lib/db";
 import { PLAYGROUND_SCOPE } from "@/lib/data/keys";
 import { lockOrgStatus } from "@/lib/data/orgs";
 import { derivePlaygroundSecret, playgroundServerSecret } from "@/lib/playground-key";
@@ -70,6 +70,23 @@ export async function getPlaygroundKey(ctx: OrgContext): Promise<string> {
     );
     return key.plaintext;
   });
+}
+
+/**
+ * The `cloud` of one of the caller's own playground requests (`usage_events.id` is the
+ * gateway's X-Loom-Request-Id), or null while billing has not stored its event yet, or if
+ * it is not the caller's. Bounded to the last day so only recent partitions are read.
+ */
+export async function playgroundRequestCloud(ctx: OrgContext, requestId: string, db: Db = getPool()): Promise<string | null> {
+  const r = await db.query<{ cloud: string }>(
+    `SELECT e.cloud FROM usage_events e
+     JOIN api_keys k ON k.id = e.api_key_id AND k.org_id = e.org_id
+     WHERE e.id = $1 AND e.org_id = $2 AND k.created_by = $3 AND $4 = ANY (k.scopes)
+       AND e.created_at >= now() - interval '1 day'
+     LIMIT 1`,
+    [requestId, ctx.orgId, ctx.userId, PLAYGROUND_SCOPE],
+  );
+  return r.rows[0]?.cloud ?? null;
 }
 
 /** Sign-out: the user's playground keys stop working (gateway refuses within 5 s). */
