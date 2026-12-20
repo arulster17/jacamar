@@ -66,19 +66,15 @@ On AWS the gate also blocked two engines for strict tool calling with Qwen3-8B: 
 The platform runs on one EC2 instance with Postgres on RDS, provisioned with Terraform. Package and command names use the internal code name `loom`. Code: `bench/` lab · `services/` platform · `apps/web/` dashboard · `infra/aws/` Terraform · `deploy/` production config.
 
 ```mermaid
-flowchart TD
-  CL["client"] --> CD["Caddy"]
-  CD --> GW["gateway"]
-  GW -->|usage events| BL["billing"]
-  GW -->|wake| PM["pool manager"]
-  GW -->|mTLS| PP
-  subgraph Pod["GPU pod"]
-    PP["pod proxy"] --> EN["engine"]
-  end
-  PM -->|starts, stops| Pod
+flowchart LR
+  CL["Client"] --> GW["Gateway"]
+  GW -->|usage| BL["Billing"]
+  GW -->|wake| PM["Pool manager"]
+  GW -->|mTLS| POD["GPU pod"]
+  PM -->|starts, stops| POD
 ```
 
-[Architecture in detail](docs/architecture-overview.md)
+The GPU pod runs a pod proxy in front of the engine. [Architecture in detail](docs/architecture-overview.md)
 
 ## Run locally
 
