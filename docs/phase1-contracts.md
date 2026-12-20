@@ -127,12 +127,11 @@ Settings are `LOOM_*` environment variables, read by `loom_platform.settings.Pla
 | `LOOM_SETTLE_SPOOL_PATH` | unset: a per-process temp file; image: `/var/lib/loom-gateway/settle-spool.jsonl` (a volume) | gateway: settles Redis refused, replayed until accepted (§6 "Settle spool"); required outside `LOOM_ENV=dev` |
 | `LOOM_SHUTDOWN_GRACE_S` | 10 | gateway: on SIGTERM, how long in-flight requests may finish before open streams are cut (§6 "Shutdown") |
 | `LOOM_STREAM_BACKLOG_BYTES` | 262144 (256 KiB; at least 4096) | gateway: per stream, the most bytes read from the engine and not yet sent to the client; a stream whose backlog would pass it while the engine is still sending is cut, `client_too_slow` (§9 "Stream reading") |
-| `AUTH_SECRET`, `AUTH_URL`, `AUTH_GOOGLE_ID` / `_SECRET`, `EMAIL_SERVER` | none | web (Auth.js); `AUTH_URL` is required outside `LOOM_ENV=dev` |
+| `AUTH_SECRET`, `AUTH_URL`, `EMAIL_SERVER` | none | web (Auth.js); `AUTH_URL` is required outside `LOOM_ENV=dev`. Sign-in is by email link only: Google sign-in was dropped (the owner, 2026-12-20), and the web app reads no Google variable |
 | `EMAIL_FROM` | *(M3)* no default name (was `Loom <no-reply@loom.local>`); compose: `Loom <login@loom.localhost>` | web: the magic-link sender. Production: `<name> <no-reply@<domain>>`, rendered by `loom-deploy` from the site parameter |
 | `LOOM_BRAND_NAME` | unset | *(M3)* web and billing, optional: the product name; unset = no name shown (the web app uses each page's own title and a neutral header; billing's Checkout product is `API credits`). Web reads it on the server at request time (not a `NEXT_PUBLIC_` variable, not at build time); billing names the Checkout line item `<name> credits` |
 | `LOOM_DOMAIN` | none | *(M3)* Caddy, production compose only: the domain; the Caddyfile serves `{$LOOM_DOMAIN}`, `api.{$LOOM_DOMAIN}` and `hooks.{$LOOM_DOMAIN}` |
 | `LOOM_CADDY_TLS` | none | *(M3)* Caddy, production compose only: the argument of each site's `tls` directive: the ops email on the box (the Let's Encrypt contact), `internal` in the local production stack (A15). Rendered by `loom-deploy` into `env/caddy.env` with `LOOM_DOMAIN`. Optional `LOOM_ACME_CA` (the ACME directory; the first issuance sets Let's Encrypt's staging one, `loom-deploy apply` with `LOOM_DEPLOY_ACME_STAGING=1`) |
-| `LOOM_GOOGLE_EMAIL_LINKING` | `true` | web: a Google sign-in may link to an existing user with the same email; Google sign-in always requires `email_verified` |
 | `LOOM_ADMIN_EMAILS` | empty | web: dev bootstrap of the first admin (§4); only with `LOOM_ENV=dev`, ignored (with a startup warning) anywhere else |
 | `LOOM_SIGNIN_EMAIL_LIMIT` / `LOOM_SIGNIN_IP_LIMIT` / `LOOM_SIGNIN_WINDOW_S` | 5 / 20 / 900 | web: magic-link emails per address and per client IP (right-most `X-Forwarded-For`) per fixed window, counted once per email Auth.js sends (the sign-in form and `POST /api/auth/signin/nodemailer` alike; over the limit nothing is sent); Redis keys `loom:web:signin:{email,ip}:<hmac>:<window>`; fails open when Redis is down |
 | `LOOM_INTERNAL_TOKEN` / `LOOM_BILLING_INTERNAL_TOKEN` | compose: one shared dev value | web / billing: bearer token of billing's internal API |
@@ -1495,8 +1494,8 @@ strings. An unknown id is 404 `model_not_found`.
   count (§6 "Shutdown"). An exact bill means streaming from the engine internally, which
   first needs a quality-gate run on vLLM's streaming tool-call and reasoning parsers (user
   decision).
-- **Google email linking**: kept on (`LOOM_GOOGLE_EMAIL_LINKING`, verified emails only);
-  whether to keep it at all is a user decision.
+- **Google sign-in**: closed, dropped (the owner, 2026-12-20). Sign-in is by email link
+  only; the web app reads no Google variable and `loom-deploy` renders none for web.
 - **Disputes won** (`charge.dispute.closed`, status `won`) do not reinstate the credit
   taken back yet; an admin adjustment does (decided for M3, test mode: M3 §15 D5).
   Automatic reinstatement is a live-mode prerequisite (phase1-runpod-plan.md §13, LM6).
