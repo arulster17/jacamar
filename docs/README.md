@@ -29,7 +29,7 @@
 
 ## Write-ups
 
-- [writeups/README.md](writeups/README.md): index of the one-page write-ups (platform and benchmark lab).
+- [Write-ups](writeups/README.md): one-page stories (problem, measurement, fix, result), each number linked to its record.
 - [writeups/70b-fp8-on-h100.md](writeups/70b-fp8-on-h100.md): serving Llama 3.3 70B under a 50 ms TPOT SLO: the cross-socket 4x L40S dead end, FP8 on 2x H100 SXM, and making the quality gate decide.
 - README charts: drawn by [`scripts/readme_charts.py`](../scripts/readme_charts.py) from the committed report CSVs into [img/](img/).
 
