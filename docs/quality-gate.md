@@ -1,6 +1,6 @@
 # Quality gate
 
-Loom never ships a cheaper config without measuring that it is as good. Any change that can
+Jacamar never ships a cheaper config without measuring that it is as good. Any change that can
 alter model outputs (quantization, engine or engine version, speculative decoding, KV-cache
 dtype, context extension) runs the model's pinned eval suite on the current config (the
 **baseline**) and the proposed one (the **candidate**), and the gate decides PASS, FAIL or
@@ -818,7 +818,7 @@ suites.
   writable, removed after the job. It shares the host network (to reach the engine on
   loopback), so programs can reach the internet and the engine; that is why code tasks
   still need `quality.allow_code_exec: true`.
-- The working directory keeps lm-eval's raw samples and log. Loom itself never logs
+- The working directory keeps lm-eval's raw samples and log. Jacamar itself never logs
   prompts or outputs.
 
 ## Adding an eval task

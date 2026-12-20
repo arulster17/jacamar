@@ -1,9 +1,9 @@
 # A TensorRT-LLM tool-calling bug, reported upstream with a fix submitted
 
-In November 2026 TensorRT-LLM was benchmarked in Loom as a third serving engine, next to vLLM
+In November 2026 TensorRT-LLM was benchmarked in Jacamar as a third serving engine, next to vLLM
 and SGLang. Its quality gate run found a bug in the engine's strict tool calling, which was
 reported upstream with a fix submitted. Everything on this page comes from the archived
-record, [TensorRT-LLM in Loom](../archive/tensorrt-llm.md), and adds nothing to it. That page
+record, [TensorRT-LLM in Jacamar](../archive/tensorrt-llm.md), and adds nothing to it. That page
 also holds the speed and cost findings (CUDA-graph batch sizes for FP8, attention for BF16),
 which are not repeated here.
 
@@ -42,10 +42,10 @@ was submitted as [PR #21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906).
 ## Result
 
 What is measured is the failure and its cause: the two strict tool-calling drops above, and
-the forced prefix seen in the stored samples. The archived record holds no Loom run with the
+the forced prefix seen in the stored samples. The archived record holds no Jacamar run with the
 fix in place.
 
-TensorRT-LLM was removed from Loom in PR #20. The engine code is gone and the Phase 0 results
+TensorRT-LLM was removed from Jacamar in PR #20. The engine code is gone and the Phase 0 results
 database was lost, so the archived numbers cannot be regenerated. The original write-up and
 reports are in git history at `2839f55`, as the
 [archived record](../archive/tensorrt-llm.md) explains.
