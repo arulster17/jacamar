@@ -202,13 +202,13 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
             <div key={i} className={m.role === "user" ? "ml-auto max-w-[85%]" : "max-w-[85%]"}>
               <div className="mb-1 text-xs text-home-muted">{m.role === "user" ? "You" : model}</div>
               <div
-                className={`whitespace-pre-wrap rounded-[3px] px-3 py-2 text-sm ${m.role === "user" ? "bg-home-emerald-deep text-home-text" : "border border-home-line bg-home-raised text-home-text"}`}
+                className={`whitespace-pre-wrap rounded-[3px] px-3 py-2 text-sm ${m.role === "user" ? "bg-home-emerald/15 text-home-text ring-1 ring-home-emerald/40 ring-inset" : "border border-home-line bg-home-raised text-home-text"}`}
               >
                 {m.content || (streaming && i === messages.length - 1 ? "…" : "")}
               </div>
             </div>
           ))}
-          {error ? <p className="text-sm text-home-danger">{error}</p> : null}
+          {error ? <p className="text-sm text-red-700">{error}</p> : null}
           {usage ? (
             <p className="text-xs text-home-muted">
               {usage.prompt_tokens ?? 0} input + {usage.completion_tokens ?? 0} output tokens

@@ -20,13 +20,13 @@ export default async function DashboardLayout({ children }: LayoutProps<"/dashbo
   return (
     <AppFrame>
       <AppHeader logoHref="/dashboard" logoText={brandName() ?? "Dashboard"} nav={<NavLinks links={LINKS} />}>
-        <div className="flex items-center gap-4 text-sm text-home-muted">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-home-muted">
           {ctx.userRole === "admin" ? (
             <Link href="/admin" className={headerLink}>
               Admin
             </Link>
           ) : null}
-          <span title={ctx.orgName}>{ctx.email}</span>
+          <span title={ctx.orgName} className="min-w-0 break-all">{ctx.email}</span>
           <SignOutButton />
         </div>
       </AppHeader>

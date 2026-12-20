@@ -27,6 +27,10 @@ body {
   --color-home-rufous-hover: #ec8a4b;
   --color-home-ink: #1b0e05;
   --color-home-danger: #f2877d;
+  /* An error message under a form keeps the class text-red-700: the M1 acceptance driver
+     finds page errors by it (services/devstack/src/loom_devstack/acceptance.py,
+     page_errors). On the dark ground it is drawn in the danger colour. */
+  --color-red-700: var(--color-home-danger);
 }
 
 @theme inline {

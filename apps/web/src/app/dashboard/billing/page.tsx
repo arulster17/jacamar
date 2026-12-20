@@ -56,7 +56,7 @@ export default async function BillingPage(props: PageProps<"/dashboard/billing">
             {formatUsd(balance.creditMicros)} added, {formatCost(balance.usageMicros)} used.
           </p>
           {balance.balanceMicros <= 0n ? (
-            <p className="mt-2 text-sm text-home-danger">Requests are refused until you add credit.</p>
+            <p className="mt-2 text-sm text-red-700">Requests are refused until you add credit.</p>
           ) : null}
         </Card>
         <Card title="Add credit">

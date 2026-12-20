@@ -31,7 +31,7 @@ export function CreateKeyForm() {
           {pending ? "Creating…" : "Create key"}
         </button>
       </form>
-      {state && !state.ok ? <p className="text-sm text-home-danger">{state.error}</p> : null}
+      {state && !state.ok ? <p className="text-sm text-red-700">{state.error}</p> : null}
       {state?.ok ? (
         <div className="rounded-[3px] border border-home-gold/60 bg-home-gold/10 p-4">
           <p className="text-sm font-medium text-home-gold">
@@ -73,7 +73,7 @@ export function RevokeKeyButton({ keyId, keyLabel }: { keyId: string; keyLabel: 
       <button type="submit" disabled={pending} className={btnDanger}>
         {pending ? "Revoking…" : "Revoke"}
       </button>
-      {state?.error ? <p className="mt-1 text-xs text-home-danger">{state.error}</p> : null}
+      {state?.error ? <p className="mt-1 text-xs text-red-700">{state.error}</p> : null}
     </form>
   );
 }

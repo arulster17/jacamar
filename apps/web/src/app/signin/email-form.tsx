@@ -15,7 +15,7 @@ export function EmailForm() {
         </label>
         <input id="email" name="email" type="email" required autoComplete="email" placeholder="you@company.com" className={`${input} mt-1`} />
       </div>
-      {state?.error ? <p className="text-sm text-home-danger">{state.error}</p> : null}
+      {state?.error ? <p className="text-sm text-red-700">{state.error}</p> : null}
       <button type="submit" disabled={pending} className={`${btn} w-full`}>
         {pending ? "Sending…" : "Email me a sign-in link"}
       </button>

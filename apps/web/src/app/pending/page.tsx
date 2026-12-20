@@ -40,7 +40,7 @@ export default async function PendingPage() {
   return (
     <AppFrame>
       <AppHeader logoHref="/" logoText={brand} logoLabel={brand ? undefined : "Home"} />
-      <main className="mx-auto flex min-h-[calc(100vh-73px)] max-w-lg flex-col justify-center px-6 py-12">
+      <main className="mx-auto flex min-h-[calc(100vh-73px)] w-full max-w-lg flex-col justify-center px-5 py-12">
         <p className="text-sm text-home-muted">Signed in as {ctx.email}</p>
         <h1 className="mt-1 font-display text-[32px] font-bold leading-tight tracking-[-0.02em] text-balance">{copy.title}</h1>
         {copy.body.map((p) => (

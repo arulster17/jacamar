@@ -12,7 +12,7 @@ export default function CheckEmailPage() {
   return (
     <AppFrame>
       <AppHeader logoHref="/" logoText={brand} logoLabel={brand ? undefined : "Home"} />
-      <main className="mx-auto flex min-h-[calc(100vh-73px)] max-w-sm flex-col justify-center px-6 py-12">
+      <main className="mx-auto flex min-h-[calc(100vh-73px)] w-full max-w-[26.5rem] flex-col justify-center px-5 py-12">
         <h1 className="font-display text-[32px] font-bold leading-tight tracking-[-0.02em]">Check your email</h1>
         <p className="mt-2 text-sm text-home-muted">
           We sent you a sign-in link. It works once and expires in 15 minutes. You can close this tab.

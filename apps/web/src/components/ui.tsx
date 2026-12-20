@@ -13,7 +13,9 @@ export const btn = `${btnMain} px-3 py-1.5 text-sm disabled:hover:bg-home-rufous
 /** Other actions: the home page's outlined button. */
 export const btnSecondary = `${btnGhost} px-3 py-1.5 text-sm disabled:hover:border-home-line disabled:hover:text-home-text ${disabled}`;
 export const btnDanger = `inline-flex items-center justify-center gap-2 rounded-[3px] border border-home-danger/60 px-3 py-1.5 text-sm font-semibold text-home-danger transition-colors hover:border-home-danger hover:bg-home-danger/10 disabled:hover:border-home-danger/60 disabled:hover:bg-transparent ${focusRing} ${disabled}`;
-export const input = `block w-full rounded-[3px] border border-home-line bg-home-surface px-2.5 py-1.5 text-sm text-home-text placeholder:text-home-muted/70 focus:border-home-gold focus:outline-2 focus:outline-offset-1 focus:outline-home-gold focus:outline-solid disabled:cursor-not-allowed disabled:opacity-60`;
+// The border is muted/60 (about 3.7:1 on the surface and the ground), not home-line, so a
+// field on a card of the same colour still has a visible edge (WCAG 1.4.11's 3:1).
+export const input = `block w-full rounded-[3px] border border-home-muted/60 bg-home-surface px-2.5 py-1.5 text-sm text-home-text placeholder:text-home-muted/70 focus:border-home-gold focus:outline-2 focus:outline-offset-1 focus:outline-home-gold focus:outline-solid disabled:cursor-not-allowed disabled:opacity-60`;
 export const label = "block text-sm font-medium text-home-text";
 export const th = `${tableHeadText} px-3 text-left`;
 export const td = "px-3 py-2 text-sm text-home-text";

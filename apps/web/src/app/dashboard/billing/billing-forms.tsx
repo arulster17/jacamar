@@ -45,7 +45,7 @@ export function AddCreditForm({ disabled }: { disabled: boolean }) {
           {pending ? "Opening checkout…" : "Add credit"}
         </button>
       </div>
-      {state?.error ? <p className="text-sm text-home-danger">{state.error}</p> : null}
+      {state?.error ? <p className="text-sm text-red-700">{state.error}</p> : null}
     </form>
   );
 }
@@ -85,7 +85,7 @@ export function AutoRechargeForm({
           {pending ? "Saving…" : "Save"}
         </button>
       </div>
-      {state?.error ? <p className="text-sm text-home-danger">{state.error}</p> : null}
+      {state?.error ? <p className="text-sm text-red-700">{state.error}</p> : null}
       {state?.ok ? <p className="text-sm text-home-emerald">{state.ok}</p> : null}
     </form>
   );

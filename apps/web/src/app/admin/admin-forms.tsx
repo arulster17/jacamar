@@ -7,7 +7,7 @@ import { btn, btnDanger, btnSecondary, input, label } from "@/components/ui";
 import { adjustCreditsAction, orgStatusAction } from "./actions";
 
 function Result({ state }: { state: { ok?: string; error?: string } | undefined }) {
-  if (state?.error) return <p className="mt-1 text-xs text-home-danger">{state.error}</p>;
+  if (state?.error) return <p className="mt-1 text-xs text-red-700">{state.error}</p>;
   if (state?.ok) return <p className="mt-1 text-xs text-home-emerald">{state.ok}</p>;
   return null;
 }

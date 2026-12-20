@@ -19,8 +19,8 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
           </Link>
         }
       >
-        <div className="flex items-center gap-4 text-sm text-home-muted">
-          <span>{actor.email}</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-home-muted">
+          <span className="min-w-0 break-all">{actor.email}</span>
           <SignOutButton />
         </div>
       </AppHeader>
