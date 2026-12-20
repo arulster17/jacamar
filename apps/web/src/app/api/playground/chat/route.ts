@@ -58,7 +58,11 @@ export async function POST(req: Request) {
     return error(502, "The API is not reachable right now.", "gateway_unreachable");
   }
 
-  const headers = new Headers({ "Cache-Control": "no-store" });
+  // no-transform: the self-hosted Next.js server gzips route-handler responses (measured on
+  // 16.5.3, not on 16.4.3; next.config.ts `compress`, on by default). Its compression
+  // middleware skips a response marked no-transform, so the token stream reaches the
+  // browser as the gateway sent it (route.test.ts).
+  const headers = new Headers({ "Cache-Control": "no-store, no-transform" });
   for (const h of ["content-type", "retry-after", "x-loom-request-id", "x-loom-price-version", "x-loom-max-cost-micros"]) {
     const v = upstream.headers.get(h);
     if (v) headers.set(h, v);
