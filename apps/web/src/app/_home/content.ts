@@ -20,6 +20,8 @@ export type ModelTag = "Preview" | "Soon";
 
 export interface HomeModelSpec {
   id: string;
+  /** The model's short name in the hero's sentence about paid test sessions. */
+  shortName: string;
   tag: ModelTag;
   gpu: string;
   precision: string;
@@ -38,6 +40,7 @@ export interface HomeModelSpec {
 export const HOME_MODELS: readonly HomeModelSpec[] = [
   {
     id: "qwen3-8b",
+    shortName: "Qwen3 8B",
     tag: "Preview",
     gpu: "1x L40S",
     precision: "BF16",
@@ -46,6 +49,7 @@ export const HOME_MODELS: readonly HomeModelSpec[] = [
   },
   {
     id: "llama-3.3-70b-instruct-fp8",
+    shortName: "Llama 3.3 70B",
     tag: "Soon",
     gpu: "2x H100",
     precision: "FP8",
@@ -53,6 +57,17 @@ export const HOME_MODELS: readonly HomeModelSpec[] = [
     showId: false,
   },
 ];
+
+/**
+ * The hero's line on what answers today, naming the HOME_MODELS rows (static, so it shows
+ * even when the catalog cannot be read). True for both rows: each ran on real GPUs in
+ * paid M4 test sessions (docs/phase1-m4-acceptance.md); neither serves the public API.
+ */
+export function heroStatusLine(models: readonly Pick<HomeModelSpec, "shortName">[] = HOME_MODELS): string {
+  const names = models.map((m) => m.shortName);
+  const list = names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `Today the public API answers from a mock engine; ${list} have run on real GPUs in paid test sessions.`;
+}
 
 export interface HomeModel extends HomeModelSpec {
   name: string;
@@ -170,13 +185,14 @@ export interface Limit {
 
 export interface LimitGroup {
   label: string;
-  figures: readonly [Limit, Limit];
+  /** Shown as large figures above the rule's sentence; none for the quality gate. */
+  figures: readonly Limit[];
 }
 
 // The lab's latency target, docs/cost-model.md:27 ({ttft_ms: {p95: 1000}, tpot_ms:
 // {p95: 50}}) and :39-40 (a load point meets it only if the upper end of each p95's 95%
-// CI is within it). The quality gate's hard limits, docs/quality-gate.md:3-8 (KL 0.05
-// nats, top-1 95%); the gate also uses task scores (:7-8), so the label says "hard limits".
+// CI is within it). The quality gate is named without its limits (the owner, 2026-12-20:
+// the page drops the gate's numbers); the rule is docs/quality-gate.md:3-12.
 export const LIMITS: readonly [LimitGroup, LimitGroup] = [
   {
     label: "Latency target, p95",
@@ -185,13 +201,7 @@ export const LIMITS: readonly [LimitGroup, LimitGroup] = [
       { value: "50", unit: " ms", caption: "per output token" },
     ],
   },
-  {
-    label: "Quality gate, hard limits against BF16",
-    figures: [
-      { value: "0.05", unit: " nats", caption: "max KL divergence" },
-      { value: "95", unit: "%", caption: "min top-1 token agreement" },
-    ],
-  },
+  { label: "Quality gate, against BF16", figures: [] },
 ];
 
 // docs/benchmark-lab.md, "### Qwen3-8B config sweep result (7a8237d0, 2026-10-10)" (run
