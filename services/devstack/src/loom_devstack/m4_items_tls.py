@@ -206,7 +206,7 @@ def _streamed_call(raw: Any, model: str, text_of: Any) -> tuple[Call, dict[str, 
     check(cost is not None, "the final usage chunk has no cost_micros")
     assert cost is not None
     call = Call(
-        raw.headers["x-loom-request-id"],
+        raw.headers["x-jacamar-request-id"],
         model,
         usage.prompt_tokens,
         usage.completion_tokens,
@@ -591,7 +591,7 @@ def c17(ctx: SessionCtx, res: ItemResult) -> None:
     timeout = httpx.Timeout(30, read=120)
     with ctx.http.stream("POST", "/chat/completions", json=body, timeout=timeout) as r:
         check(r.status_code == 200, f"the stream: HTTP {r.status_code}")
-        request_id = r.headers.get("x-loom-request-id")
+        request_id = r.headers.get("x-jacamar-request-id")
         for ev in sse_events(r.iter_lines()):
             if ev == "[DONE]":
                 done_at = ctx.clock.now()

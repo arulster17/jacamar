@@ -60,7 +60,7 @@ export default async function OverviewPage() {
   -d '{"model": "qwen3-8b", "messages": [{"role": "user", "content": "Hello"}]}'`}
         </pre>
         <p className="mt-3 text-xs text-zinc-500">
-          Every response carries its cost in the X-Loom-Cost-USD header. Prompts and completions are not stored.
+          Every response carries its cost in the X-Jacamar-Cost-USD header. Prompts and completions are not stored.
         </p>
       </Card>
     </>

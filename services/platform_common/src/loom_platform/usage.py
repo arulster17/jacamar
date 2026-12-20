@@ -25,7 +25,7 @@ NonNeg = Annotated[int, Field(ge=0)]
 class UsageEvent(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    id: uuid.UUID  # request id (X-Loom-Request-Id), the idempotency key
+    id: uuid.UUID  # request id (X-Jacamar-Request-Id), the idempotency key
     org_id: uuid.UUID
     api_key_id: uuid.UUID
     model_id: str

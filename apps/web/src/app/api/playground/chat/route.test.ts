@@ -21,10 +21,18 @@ vi.mock("@/lib/data/playground", () => ({ getPlaygroundKey: vi.fn(async () => "l
 
 const CHUNKS = ['data: {"choices":[{"delta":{"content":"a"}}]}\n\n', "data: [DONE]\n\n"];
 
+/** The gateway's client headers on a stream start (the cost headers come only on non-streaming answers). */
+const GATEWAY_HEADERS = {
+  "x-jacamar-request-id": "0b6f2c1e-4d1a-4f43-9a51-1c2d3e4f5a6b",
+  "x-jacamar-price-version": "7",
+  "x-jacamar-max-cost-micros": "1234",
+};
+
 /** A stub gateway that streams CHUNKS as server-sent events. */
 function stubGateway(): http.Server {
   return http.createServer((req, res) => {
-    res.writeHead(200, { "content-type": "text/event-stream" });
+    // x-loom-request-id: an old-name header the route must not pass on.
+    res.writeHead(200, { "content-type": "text/event-stream", ...GATEWAY_HEADERS, "x-loom-request-id": "old" });
     let i = 0;
     const next = () => {
       if (i < CHUNKS.length) {
@@ -110,6 +118,15 @@ describe("POST /api/playground/chat streaming", () => {
     expect(r.headers.get("content-type")).toBe("text/event-stream");
     expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(await r.text()).toBe(CHUNKS.join(""));
+  });
+
+  it("passes the gateway's request id, price version and max cost through, under their X-Jacamar- names", async () => {
+    const r = await playgroundResponse();
+    for (const [name, value] of Object.entries(GATEWAY_HEADERS)) {
+      expect(r.headers.get(name)).toBe(value);
+    }
+    expect(r.headers.get("x-loom-request-id")).toBeNull();
+    await r.text();
   });
 
   it("is not gzipped by Next.js's compression middleware", async () => {

@@ -30,9 +30,9 @@ describe.skipIf(!hasDb)("API keys", () => {
 
   it("stores only the prefix and the SHA-256, matching the Python implementation", async () => {
     const key = await createKey(a, { name: "prod", spendLimitMicros: 2_500_000n });
-    expect(key.plaintext).toMatch(/^loom_sk_[0-9A-Za-z]{12}_[0-9A-Za-z]{40}$/);
+    expect(key.plaintext).toMatch(/^jac_sk_[0-9A-Za-z]{12}_[0-9A-Za-z]{40}$/);
     const row = await getPool().query("SELECT prefix, key_hash, spend_limit_micros, name FROM api_keys WHERE id = $1", [key.id]);
-    expect(row.rows[0].prefix).toBe(key.plaintext.slice(0, 20));
+    expect(row.rows[0].prefix).toBe(key.plaintext.slice(0, 19));
     expect(Buffer.compare(row.rows[0].key_hash, hashApiKey(key.plaintext))).toBe(0);
     expect(row.rows[0].spend_limit_micros).toBe("2500000");
     // The gateway hashes with loom_platform.apikeys: same bytes.

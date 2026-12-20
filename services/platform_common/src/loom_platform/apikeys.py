@@ -1,8 +1,13 @@
-"""API keys: `loom_sk_<12 base62 lookup chars>_<40 base62 secret chars>` (61 characters).
+"""API keys: `jac_sk_<12 base62 lookup chars>_<40 base62 secret chars>` (60 characters).
 
-Only the SHA-256 of the full key (`api_keys.key_hash`) and its first 20 characters
-(`api_keys.prefix`, e.g. `loom_sk_4f9QzT0aLm2X`, shown in the dashboard) are stored.
+Only the SHA-256 of the full key (`api_keys.key_hash`) and its first 19 characters
+(`api_keys.prefix`, e.g. `jac_sk_4f9QzT0aLm2X`, shown in the dashboard) are stored.
 The plaintext is returned once, at creation.
+
+The tag is `jac_sk_` since the owner's decision of 2026-12-20 (docs/PLAN.md, Decisions,
+"The Jacamar rename, option A (2026-12-20)"). A key with the old tag `loom_sk_` is
+malformed here, so it is refused like any other malformed token; migration 0013 revoked
+the old rows and makes the database refuse a new `loom_sk_` prefix.
 
 The 40-character secret carries 238 bits of entropy, so a single unsalted SHA-256 is
 the right hash: there is nothing to brute-force, and the gateway can look a key up by
@@ -18,11 +23,11 @@ import secrets
 import string
 from dataclasses import dataclass
 
-KEY_TAG = "loom_sk_"
+KEY_TAG = "jac_sk_"
 LOOKUP_LEN = 12
 SECRET_LEN = 40
-PREFIX_LEN = len(KEY_TAG) + LOOKUP_LEN  # 20
-KEY_LEN = PREFIX_LEN + 1 + SECRET_LEN  # 61
+PREFIX_LEN = len(KEY_TAG) + LOOKUP_LEN  # 19
+KEY_LEN = PREFIX_LEN + 1 + SECRET_LEN  # 60
 
 _BASE62 = string.digits + string.ascii_uppercase + string.ascii_lowercase
 KEY_RE = re.compile(rf"^{KEY_TAG}[0-9A-Za-z]{{{LOOKUP_LEN}}}_[0-9A-Za-z]{{{SECRET_LEN}}}$")
@@ -30,7 +35,8 @@ PREFIX_RE = re.compile(rf"^{KEY_TAG}[0-9A-Za-z]{{{LOOKUP_LEN}}}$")
 
 
 class InvalidApiKey(ValueError):
-    """Not a Loom API key (wrong shape). Maps to 401 invalid_api_key."""
+    """Not an API key of the current format (wrong shape, or the old `loom_sk_` tag).
+    Maps to 401 invalid_api_key."""
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ import httpx
 import openai
 import pytest
 
+from loom_platform.apikeys import is_well_formed
 from loom_platform.pool import PoolState, Replica, set_pool, wake_key
 from loom_platform.pricing import Price, cost_micros, max_cost_micros, prompt_tokens_upper_bound
 from loom_platform.testing import wait_for_message
@@ -43,11 +44,11 @@ async def test_sdk_chat_non_streaming(stack):
     cost = cost_micros(QWEN, 11, 5, 3)
     assert u.model_extra["cost_micros"] == cost
     h = raw.headers
-    assert h["x-loom-cost-micros"] == str(cost)
-    assert h["x-loom-cost-usd"] == f"0.{cost:06d}"
-    assert h["x-loom-price-version"] == QWEN.version
-    rid = uuid.UUID(h["x-loom-request-id"])
-    assert int(h["x-loom-max-cost-micros"]) > cost
+    assert h["x-jacamar-cost-micros"] == str(cost)
+    assert h["x-jacamar-cost-usd"] == f"0.{cost:06d}"
+    assert h["x-jacamar-price-version"] == QWEN.version
+    rid = uuid.UUID(h["x-jacamar-request-id"])
+    assert int(h["x-jacamar-max-cost-micros"]) > cost
 
     [event] = await stack.wait_events(1)
     assert event.id == rid
@@ -96,8 +97,8 @@ async def test_stream_without_include_usage_shows_no_usage(stack):
         )
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
-    assert "x-loom-cost-micros" not in r.headers
-    assert "x-loom-max-cost-micros" in r.headers
+    assert "x-jacamar-cost-micros" not in r.headers
+    assert "x-jacamar-max-cost-micros" in r.headers
     objs = sse_objects(r.text)
     assert objs[-1] == "[DONE]"
     assert all("usage" not in o for o in objs[:-1])
@@ -150,13 +151,16 @@ async def test_upstream_request_rewrite(stack):
     assert body["model"] == stack.small
     assert "stream_options" not in body  # vLLM refuses it on non-streaming requests
     assert headers["x-loom-pod-token"]
+    # The request id goes to the pod under its internal name, the client's under the new one.
+    assert headers["x-loom-request-id"] == r.headers["x-jacamar-request-id"]
+    assert "x-jacamar-request-id" not in headers
     for h in ("authorization", "x-forwarded-for", "cookie", "openai-organization"):
         assert h not in headers
     # The reservation covered the cap.
     spec = stack.gateway.registry.get(stack.small)
     upper = prompt_tokens_upper_bound(len(r.request.content), spec.max_context)
     expected = max_cost_micros(QWEN, upper, 16384, spec.max_context)
-    assert int(r.headers["x-loom-max-cost-micros"]) == expected
+    assert int(r.headers["x-jacamar-max-cost-micros"]) == expected
 
 
 async def test_max_completion_tokens_is_capped_and_mirrored(stack):
@@ -256,6 +260,7 @@ async def test_models_endpoint(stack, redis_client):
     data = {m["id"]: m for m in r.json()["data"]}
     assert set(data) == {stack.small, stack.big}  # the unpriced row is not offered
     small = data[stack.small]
+    assert small["owned_by"] == "jacamar"
     assert small["context_length"] == 32768
     assert small["status"] == "preview"
     assert small["pricing"]["input_per_mtok_micros"] == 77_000
@@ -286,15 +291,23 @@ def _err(r: httpx.Response) -> dict:
     return body["error"]
 
 
+# A well-formed key that no row holds: refused at the lookup, not at the format check.
+UNKNOWN_KEY = "jac_sk_" + "a" * 12 + "_" + "b" * 40
+# The old format, well formed under the old tag: refused by its shape (no old key works).
+OLD_LOOM_KEY = "loom_sk_" + "a" * 12 + "_" + "b" * 40
+
+
 async def test_401_shapes(stack):
+    assert len(UNKNOWN_KEY) == 60 and is_well_formed(UNKNOWN_KEY)
+    assert not is_well_formed(OLD_LOOM_KEY)
     body = {"model": stack.small, "messages": MESSAGES}
-    for key in (None, "nope", "loom_sk_" + "a" * 12 + "_" + "b" * 40):
+    for key in (None, "nope", UNKNOWN_KEY, OLD_LOOM_KEY):
         r = await _post(stack, key, body)
         assert r.status_code == 401
         assert _err(r)["code"] == "invalid_api_key"
-        assert "x-loom-request-id" in r.headers
+        assert "x-jacamar-request-id" in r.headers
     with pytest.raises(openai.AuthenticationError):
-        await stack.openai("loom_sk_" + "a" * 12 + "_" + "b" * 40).chat.completions.create(
+        await stack.openai(UNKNOWN_KEY).chat.completions.create(
             model=stack.small, messages=MESSAGES
         )
     assert await stack.events() == []
@@ -499,7 +512,7 @@ async def test_cors_exposes_cost_headers(stack):
         assert r.headers["access-control-allow-origin"] == "http://localhost:3000"
         r = await c.get(f"{stack.url}/v1/models", headers={"Origin": "http://localhost:3000"})
         exposed = r.headers["access-control-expose-headers"].lower()
-        assert "x-loom-cost-micros" in exposed and "x-loom-request-id" in exposed
+        assert "x-jacamar-cost-micros" in exposed and "x-jacamar-request-id" in exposed
         r = await c.options(
             f"{stack.url}/v1/chat/completions",
             headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"},

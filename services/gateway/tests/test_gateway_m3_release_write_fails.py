@@ -326,7 +326,7 @@ async def test_g2_release_whose_write_fails_is_retried_until_it_lands(
 
         r = await post(stack, t.key)
         assert_unavailable(r)
-        rid = uuid.UUID(r.headers["x-loom-request-id"])
+        rid = uuid.UUID(r.headers["x-jacamar-request-id"])
         assert proxy.lost == [str(rid).encode()], "the reserve did not run in Redis (setup)"
         assert stack.engine.requests == []
         rsum, n, inflight = await held(stack, t)
@@ -397,7 +397,7 @@ async def test_g2_release_whose_write_never_lands_is_given_up_after_the_grace(
         t_resp = time.perf_counter()
         assert_unavailable(r)
         assert t_resp - t_send < GRACE_S - 1, "the 503 waited for the background release"
-        rid = uuid.UUID(r.headers["x-loom-request-id"])
+        rid = uuid.UUID(r.headers["x-jacamar-request-id"])
         assert proxy.lost == [str(rid).encode()], "the reserve did not run in Redis (setup)"
 
         await asyncio.sleep(max(0.0, t_resp + GRACE_S + GIVE_UP_MARGIN_S - time.perf_counter()))

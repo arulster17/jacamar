@@ -68,7 +68,7 @@ async def test_long_prompt_without_max_tokens_succeeds(make_stack, certs, stream
             content=raw,
         )
     assert r.status_code == 200, r.text
-    assert int(r.headers["X-Loom-Max-Cost-Micros"]) == before
+    assert int(r.headers["X-Jacamar-Max-Cost-Micros"]) == before
     if stream:
         chunks = [json.loads(e[6:]) for e in r.text.split("\n\n") if e.startswith("data: {")]
         usage = chunks[-1]["usage"]

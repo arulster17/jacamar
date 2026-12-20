@@ -149,7 +149,7 @@ class Gateway:
         prompt_text = body["messages"][0]["content"] if chat else body["prompt"]
         prompt = 90 if len(prompt_text) > 200 else 12
         cached = 80 if chat and not body.get("stream") and prompt == 90 else 0
-        headers = {"x-loom-request-id": rid, "x-loom-cost-micros": "40"}
+        headers = {"x-jacamar-request-id": rid, "x-jacamar-cost-micros": "40"}
         if not body.get("stream"):
             u = usage(prompt, 4, cost=40, cached=cached)
             if chat:
@@ -588,7 +588,7 @@ def c17_box(
             yield f"data: {json.dumps({'choices': [], 'usage': usage(20, chunks)})}\n\n".encode()
             yield b"data: [DONE]\n\n"
 
-        return httpx.Response(200, headers={"x-loom-request-id": "rid-17"}, content=stream())
+        return httpx.Response(200, headers={"x-jacamar-request-id": "rid-17"}, content=stream())
 
     ctx.http = public_client(gateway)
     ctx.db = Db()

@@ -281,7 +281,7 @@ class M2:
             json={"model": self.model, **body},
         ) as r:
             check(r.status_code == 200, f"stream: {r.status_code}")
-            rid = r.headers["x-loom-request-id"]
+            rid = r.headers["x-jacamar-request-id"]
             content = 0
             for ev in sse_events(r.iter_lines()):
                 events.append(ev)

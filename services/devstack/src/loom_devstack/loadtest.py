@@ -6,7 +6,7 @@ TTFT from send to first content chunk, TPOT, inter-token latency, per-request ou
 tokens/s, aggregate output tokens/s over the run. Every request streams with
 `include_usage`, so token counts are the gateway's (the engine's) usage, not ours.
 
-    loom-loadtest --base-url http://localhost:8080/v1 --api-key loom_sk_... \\
+    loom-loadtest --base-url http://localhost:8080/v1 --api-key jac_sk_... \\
         --model qwen3-8b --concurrency 8 --requests 200
 
 Closed loop: `--concurrency` workers each send their next request when the previous one

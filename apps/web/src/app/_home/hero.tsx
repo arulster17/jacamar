@@ -74,7 +74,7 @@ function CodeCard({ apiBase }: { apiBase: string }) {
         </pre>
       </figure>
       <p className={`${mono} mt-3 text-[12px] text-home-muted`}>
-        Non-streaming responses carry their cost in the X-Loom-Cost-USD header; streams carry it in the final usage
+        Non-streaming responses carry their cost in the X-Jacamar-Cost-USD header; streams carry it in the final usage
         chunk when you ask for usage.
       </p>
     </div>

@@ -128,8 +128,8 @@ async def _post_many(stack: Any, key: str, n: int) -> list[httpx.Response]:
 
 
 def _rid(r: httpx.Response) -> uuid.UUID:
-    """The request id the gateway answered with (`X-Loom-Request-Id`)."""
-    return uuid.UUID(r.headers["x-loom-request-id"])
+    """The request id the gateway answered with (`X-Jacamar-Request-Id`)."""
+    return uuid.UUID(r.headers["x-jacamar-request-id"])
 
 
 def _released_ids(spy: dict[str, list[Any]]) -> Counter[Any]:

@@ -548,7 +548,7 @@ def stream_all(ctx: SessionCtx, body: dict[str, Any]) -> StreamRead:
     out = StreamRead()
     with _http(ctx).stream("POST", "/chat/completions", json=body) as r:
         check(r.status_code == 200, f"stream: {r.status_code}")
-        out.request_id = r.headers["x-loom-request-id"]
+        out.request_id = r.headers["x-jacamar-request-id"]
         for ev in sse(r.iter_lines()):
             ctx.checkpoint()
             out.take(ev, ctx.clock.monotonic())
@@ -593,7 +593,7 @@ def c4_close(ctx: SessionCtx, res: ItemResult, state: Any) -> None:
     )
     r2 = _http(ctx).post("/chat/completions", json=chat_body(ctx, prompt, max_tokens=16))
     check(r2.status_code == 200, f"repeated prompt: {r2.status_code}")
-    second_id = r2.headers["x-loom-request-id"]
+    second_id = r2.headers["x-jacamar-request-id"]
     usage2 = r2.json().get("usage") or {}
     cached = int((usage2.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
 
@@ -732,7 +732,7 @@ def c5a(ctx: SessionCtx, res: ItemResult) -> None:
     seen = StreamRead()
     with http.stream("POST", "/chat/completions", json=body) as r:
         check(r.status_code == 200, f"C5a stream: {r.status_code}")
-        seen.request_id = r.headers["x-loom-request-id"]
+        seen.request_id = r.headers["x-jacamar-request-id"]
         for ev in sse(r.iter_lines()):
             ctx.checkpoint()
             seen.take(ev, ctx.clock.monotonic())
@@ -822,7 +822,7 @@ def c5b(ctx: SessionCtx, res: ItemResult) -> None:
     try:
         with client.stream("POST", "/chat/completions", json=body) as r:
             check(r.status_code == 200, f"C5b stream: {r.status_code}")
-            rid = r.headers["x-loom-request-id"]
+            rid = r.headers["x-jacamar-request-id"]
             seen.request_id = rid
             # Held in a name: a dropped generator is closed, which closes the response
             # (a hang-up, `client_gone`), not a stalled reader.
@@ -1009,7 +1009,7 @@ def _c6(ctx: SessionCtx, res: ItemResult, http: httpx.Client, old: PodRow, pod: 
     timeout = httpx.Timeout(C6_STREAM_TIMEOUT_S, connect=30)
     with http.stream("POST", "/chat/completions", json=body, timeout=timeout) as r:
         check(r.status_code == 200, f"C6 stream: {r.status_code}")
-        seen.request_id = r.headers["x-loom-request-id"]
+        seen.request_id = r.headers["x-jacamar-request-id"]
         for ev in sse(r.iter_lines()):
             ctx.checkpoint()
             seen.take(ev, ctx.clock.monotonic())

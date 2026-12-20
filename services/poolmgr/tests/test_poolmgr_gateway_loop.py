@@ -619,7 +619,7 @@ async def test_failure_before_first_byte_is_retried_once_on_the_second_replica(
     finally:
         await busy.close()
     assert r.status_code == 200, (r.text, gw.refusals)
-    request_id = r.headers["x-loom-request-id"]
+    request_id = r.headers["x-jacamar-request-id"]
     if stream:
         events = sse(r.text)
         assert events[-1] == "[DONE]"
