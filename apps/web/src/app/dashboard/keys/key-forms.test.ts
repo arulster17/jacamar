@@ -86,6 +86,29 @@ describe("CreateKeyForm's Copy button", () => {
     expect(hooks.setStored).toHaveBeenCalledWith({ text: "lm_key_two", label: "Copied" });
   });
 
+  it("keeps Copy on a new key when the earlier key's write finishes late", async () => {
+    // Key one is shown and its Copy button clicked; the clipboard write is still pending
+    // when key two is created and the form renders again. Then key one's write finishes.
+    hooks.actionState = { ...NEW_KEY, plaintext: "lm_key_one", prefix: "lm_key_o" };
+    let finish: () => void = () => undefined;
+    const write = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    vi.stubGlobal("navigator", { clipboard: { writeText: write } });
+    findCopyButton(CreateKeyForm())!.props.onClick!();
+    expect(write).toHaveBeenCalledWith("lm_key_one");
+
+    hooks.actionState = NEW_KEY;
+    expect(render()).toContain("lm_key_two");
+    finish();
+    await vi.waitFor(() => expect(hooks.setStored).toHaveBeenCalled());
+
+    // The outcome is stored for the key that was copied, so key two still reads Copy.
+    expect(hooks.setStored).toHaveBeenCalledWith({ text: "lm_key_one", label: "Copied" });
+    hooks.stored = hooks.setStored.mock.calls[0][0];
+    const html = render();
+    expect(html).toContain(">Copy</span>");
+    expect(html).not.toContain("Copied");
+  });
+
   it("stores Copy failed, never Copied, when the clipboard write fails", async () => {
     hooks.actionState = NEW_KEY;
     await click(async () => Promise.reject(new Error("NotAllowedError")));

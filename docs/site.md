@@ -16,7 +16,7 @@ publish.
 |---|---|
 | `bench/src/loom_bench/site/` | The builder: `export_snapshot`, `build_site`, `load_snapshot`, the page templates, and the waitlist helpers `waitlist_count` and `record_count` |
 | `bench` CLI: `bench site export`, `bench site build`, `bench waitlist count` | The commands that drive it |
-| `site/config.yaml`, `site/data/` | The builder's settings (its `waitlist` block has `action_url: null`; `publish.experiments` is empty) and an empty snapshot |
+| `site/config.yaml`, `site/data/` | The builder's settings (its `waitlist` block has `action_url: null`; `publish.experiments` is empty) and the last snapshot it exported (2026-12-06), which holds no results (no experiments, `run_count` 0) but does carry price tables: competitors' public list prices (`competitiveness.json`, checked 2026-10-04), cloud instance prices (`prices.json`, checked 2026-11-03), the platform's own per-token prices (also in `competitiveness.json`) and the model registry entries (`models/`) |
 | `.github/workflows/site.yml` | Builds the site on pushes to `main` that touch the site or report code, or when run by hand; its deploy job runs only if the repository variable `LOOM_PAGES_ENABLED` is `true`, which is not set (`gh variable list`, 2026-12-20) |
 | `waitlist_signups` table, `add_waitlist_signup` | The bench results store's table and helper for signups; nothing writes to it |
 | `bench/tests/site/` | The builder's tests |
