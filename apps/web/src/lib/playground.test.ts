@@ -5,11 +5,13 @@ import {
   DEMO_NOTE,
   gatewayBody,
   isRequestId,
+  markDemo,
   parseSse,
   playgroundErrorText,
   playgroundRequest,
   pythonSnippet,
   servedByMock,
+  tagLastTurn,
 } from "./playground";
 
 const valid = {
@@ -152,5 +154,17 @@ describe("playground demo note", () => {
   it("accepts only a uuid as a request id", () => {
     expect(isRequestId("0b6f1a4e-6f3c-4a59-9a61-2f0f6f7a8b9c")).toBe(true);
     for (const s of [null, undefined, "", "1", "0b6f1a4e-6f3c-4a59-9a61-2f0f6f7a8b9", "x' OR 1=1 --"]) expect(isRequestId(s)).toBe(false);
+  });
+
+  it("tags only the last turn with the id, and marks only that turn as demo", () => {
+    expect(tagLastTurn([], "r1")).toEqual([]);
+    const turns = tagLastTurn([{ content: "a" }, { content: "b", requestId: "r0" }, { content: "c" }], "r1");
+    expect(turns).toEqual([{ content: "a" }, { content: "b", requestId: "r0" }, { content: "c", requestId: "r1" }]);
+    expect(markDemo(turns, "r1")).toEqual([
+      { content: "a" },
+      { content: "b", requestId: "r0" },
+      { content: "c", requestId: "r1", demo: true },
+    ]);
+    expect(markDemo(turns, "r9")).toEqual(turns);
   });
 });

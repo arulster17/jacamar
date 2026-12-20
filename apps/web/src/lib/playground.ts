@@ -143,6 +143,60 @@ export function isRequestId(s: string | null | undefined): s is string {
   return typeof s === "string" && UUID.test(s);
 }
 
+/**
+ * The gateway's request id header (docs/phase1-contracts.md §12; its value is the request's
+ * `usage_events.id`). One name for both ends: the chat route forwards it and the page reads
+ * it, so the demo note cannot lose its id to a rename of only one of them.
+ */
+export const REQUEST_ID_HEADER = "x-loom-request-id";
+
+/** The request id the page keeps for a reply: the header's value if it is a uuid, else null. */
+export function replyRequestId(headers: Headers): string | null {
+  const id = headers.get(REQUEST_ID_HEADER);
+  return isRequestId(id) ? id : null;
+}
+
+/** Puts `requestId` on the last turn (the reply being streamed). */
+export function tagLastTurn<T extends { requestId?: string }>(turns: T[], requestId: string): T[] {
+  if (turns.length === 0) return turns;
+  const copy = turns.slice();
+  copy[copy.length - 1] = { ...copy[copy.length - 1], requestId };
+  return copy;
+}
+
+/** Marks the turn with this request id as served by a mock pod (the demo note shows under it). */
+export function markDemo<T extends { requestId?: string; demo?: boolean }>(turns: T[], requestId: string): T[] {
+  return turns.map((t) => (t.requestId === requestId ? { ...t, demo: true } : t));
+}
+
+export interface ServedPoll {
+  fetch: (url: string) => Promise<Response>;
+  wait: (ms: number) => Promise<void>;
+  tries: number;
+  waitMs: number;
+}
+
+/**
+ * True only when GET /api/playground/served says a mock pod served this request. Asks up
+ * to `tries` times, `waitMs` apart, while billing has not stored the usage event yet; an
+ * error, a non-2xx answer, `mock` not true or no event within the tries all give false (no
+ * note).
+ */
+export async function askServedByMock(requestId: string, poll: ServedPoll): Promise<boolean> {
+  for (let i = 0; i < poll.tries; i++) {
+    await poll.wait(poll.waitMs);
+    try {
+      const res = await poll.fetch(`/api/playground/served?id=${encodeURIComponent(requestId)}`);
+      if (!res.ok) return false;
+      const answer = (await res.json()) as Partial<ServedAnswer> | null;
+      if (answer?.found === true) return answer.mock === true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export interface StreamEvent {
   content?: string;
   usage?: { prompt_tokens?: number; completion_tokens?: number; cost_micros?: number };

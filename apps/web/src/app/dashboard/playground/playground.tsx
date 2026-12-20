@@ -5,15 +5,17 @@ import { useRef, useState } from "react";
 import { btn, btnSecondary, input, label } from "@/components/ui";
 import { formatUsdExact } from "@/lib/money";
 import {
+  askServedByMock,
   curlSnippet,
   DEMO_NOTE,
-  isRequestId,
+  markDemo,
   MAX_TOKENS_CAP,
   parseSse,
   playgroundErrorText,
   pythonSnippet,
+  replyRequestId,
+  tagLastTurn,
   type ChatMessage,
-  type ServedAnswer,
   type StreamEvent,
 } from "@/lib/playground";
 
@@ -45,19 +47,13 @@ const SERVED_TRIES = 10;
 const SERVED_WAIT_MS = 500;
 
 /** True only when the gateway's usage event for this request says a mock pod served it. */
-async function servedByMockPod(requestId: string): Promise<boolean> {
-  for (let i = 0; i < SERVED_TRIES; i++) {
-    await new Promise((r) => setTimeout(r, SERVED_WAIT_MS));
-    try {
-      const res = await fetch(`/api/playground/served?id=${encodeURIComponent(requestId)}`, { cache: "no-store" });
-      if (!res.ok) return false;
-      const answer = (await res.json()) as ServedAnswer;
-      if (answer.found) return answer.mock === true;
-    } catch {
-      return false;
-    }
-  }
-  return false;
+function servedByMockPod(requestId: string): Promise<boolean> {
+  return askServedByMock(requestId, {
+    fetch: (url) => fetch(url, { cache: "no-store" }),
+    wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    tries: SERVED_TRIES,
+    waitMs: SERVED_WAIT_MS,
+  });
 }
 
 export function DemoNote({ show }: { show: boolean }) {
@@ -97,8 +93,6 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
     setStreaming(true);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    const update = (requestId: string, patch: Partial<Turn>) =>
-      setMessages((m) => m.map((t) => (t.requestId === requestId ? { ...t, ...patch } : t)));
     let requestId: string | null = null;
     const append = (s: string) =>
       setMessages((m) => {
@@ -119,14 +113,10 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
         setMessages((m) => m.slice(0, -1)); // drop the empty assistant turn
         return;
       }
-      const id = res.headers.get("x-loom-request-id");
-      if (isRequestId(id)) {
+      const id = replyRequestId(res.headers);
+      if (id) {
         requestId = id;
-        setMessages((m) => {
-          const copy = m.slice();
-          copy[copy.length - 1] = { ...copy[copy.length - 1], requestId: id };
-          return copy;
-        });
+        setMessages((m) => tagLastTurn(m, id));
       }
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
@@ -148,7 +138,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
       abortRef.current = null;
     }
     const served = requestId;
-    if (served) void servedByMockPod(served).then((mock) => mock && update(served, { demo: true }));
+    if (served) void servedByMockPod(served).then((mock) => mock && setMessages((m) => markDemo(m, served)));
   }
 
   const snippetInput = {
