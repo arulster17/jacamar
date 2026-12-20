@@ -20,7 +20,7 @@ LOOM_ENV=dev AUTH_SECRET=dev-secret LOOM_ADMIN_EMAILS=you@example.com npm run de
 `LOOM_ENV=dev` is required for local runs: without it the server starts in production
 mode, which refuses to start on a missing or docker-compose default secret (below).
 
-Sign in with a magic link: locally the email goes to Mailpit (web UI on :8025). The
+Sign-in is by email link (magic link) only: locally the email goes to Mailpit (web UI on :8025). The
 first sign-in creates your user and org, waiting for approval; an email listed in
 `LOOM_ADMIN_EMAILS` becomes an admin and can approve itself at `/admin`.
 
@@ -58,8 +58,6 @@ web app and the registry.
 | `EMAIL_SERVER` | `smtp://localhost:1025` | SMTP for magic links; compose: `smtp://mailpit:1025` |
 | `EMAIL_FROM` | `no-reply@localhost` (no default name) | The magic-link sender. Production: `<name> <no-reply@<domain>>`, rendered by `loom-deploy` from the site parameter; compose: `Loom <login@loom.localhost>` |
 | `LOOM_BRAND_NAME` | unset | The product name shown in the page title, the sign-in heading and the dashboard and admin headers. Read on the server at request time (not a `NEXT_PUBLIC_` variable, not at build time), so one image serves any name. Unset: no name is shown (each page uses its own title and a neutral header) |
-| `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | none | Google sign-in appears only when both are set; redirect URI `<AUTH_URL>/api/auth/callback/google`. A Google sign-in is refused unless Google reports `email_verified: true` |
-| `LOOM_GOOGLE_EMAIL_LINKING` | `true` | `true`/`false`: a Google sign-in may attach to an existing user with the same (verified) email, e.g. one who signed up by magic link (Auth.js `allowDangerousEmailAccountLinking`) |
 | `LOOM_ADMIN_EMAILS` | empty | Comma-separated; with `LOOM_ENV=dev` only, these users get `users.role = 'admin'` at sign-in (audited). Elsewhere it grants nothing and the app logs a startup warning if it is set |
 | `LOOM_SIGNUP_PROMO_MICROS` | `5000000` | Credit posted when an admin approves a signup |
 | `LOOM_GATEWAY_URL` | `http://localhost:8080` | Gateway as the server reaches it (compose: `http://gateway:8080`) |
@@ -126,7 +124,7 @@ nonce on its own inline and chunk scripts, so an injected script does not run; `
 dev` adds `'unsafe-eval'` and `ws:` for HMR), `default-src`/`connect-src 'self'`,
 `img-src 'self' data:`, `style-src 'self' 'unsafe-inline'`, `object-src 'none'`,
 `base-uri 'self'`, `frame-ancestors 'none'`, and `form-action 'self'
-https://checkout.stripe.com https://accounts.google.com` (Chrome applies form-action to
+https://checkout.stripe.com` (Chrome applies form-action to
 the redirect after a submission, e.g. to Checkout when JavaScript is off), plus
 `http://localhost:*` with `LOOM_ENV=dev` for the Stripe stub. A nonce only reaches
 pages rendered per request, so the root layout awaits `connection()` (every page was

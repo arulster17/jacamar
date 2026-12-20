@@ -32,6 +32,7 @@ from devstack_m3_kit import (
     ecr_images,
     full_store,
     site,
+    text_files,
 )
 
 SHA_A = "a1" * 20
@@ -499,6 +500,7 @@ class Rerendered:
     google: dict[str, str]
     web_env_first: dict[str, str]
     web_env_second: dict[str, str]
+    root_texts_second: dict[str, str]
     gateway_secrets: set[str]
 
 
@@ -509,7 +511,8 @@ STALE_DIR = "stale-left-over.d"
 @pytest.fixture(scope="module")
 def rerendered() -> Iterator[Rerendered]:
     """Release A applied with an `auth` secret without the Google keys; then the Google
-    keys added and a stale file and directory planted in the gateway's secret directory;
+    keys added (the live `auth` secret still holds them, left from the dropped Google
+    sign-in) and a stale file and directory planted in the gateway's secret directory;
     then release A applied again."""
     store = full_store()
     auth = json.loads(str(store["auth"]))
@@ -539,12 +542,14 @@ def rerendered() -> Iterator[Rerendered]:
             d.chmod(0o500)
         second = box.deploy("apply", "--release", SHA_A)
         env2 = compose_env_file(web.read_text()) if second.returncode == 0 else {}
+        # Every file under the deploy root (run/loom's env and secrets directories,
+        # compose.env, var/lib/loom), not only the env files.
+        texts2: dict[str, str] = {}
+        if second.returncode == 0:
+            texts2 = {str(p): t for p, t in text_files(box.root).items()}
         names = {p.name for p in d.iterdir()} if d.is_dir() else set()
-        google = {
-            "AUTH_GOOGLE_ID": auth["google_id"],
-            "AUTH_GOOGLE_SECRET": auth["google_secret"],
-        }
-        yield Rerendered(box, first, second, google, env1, env2, names)
+        google = {"google_id": auth["google_id"], "google_secret": auth["google_secret"]}
+        yield Rerendered(box, first, second, google, env1, env2, texts2, names)
     finally:
         box.close()
 
@@ -552,7 +557,8 @@ def rerendered() -> Iterator[Rerendered]:
 def test_web_has_no_google_settings_when_the_auth_secret_lacks_them(
     rerendered: Rerendered,
 ) -> None:
-    """§9, §3: Google sign-in is off when its keys are unset: no `AUTH_GOOGLE_*` for web."""
+    """Google sign-in was dropped (the owner, 2026-12-20): an `auth` secret with only
+    `auth_secret` renders, and web gets no `AUTH_GOOGLE_*`."""
     assert_exit(rerendered.first, 0)
     env = rerendered.web_env_first
     assert "AUTH_SECRET" in env, sorted(env)
@@ -560,15 +566,25 @@ def test_web_has_no_google_settings_when_the_auth_secret_lacks_them(
     assert present == [], f"web.env has {present} with no Google keys in the auth secret"
 
 
-def test_web_gets_the_google_settings_when_the_auth_secret_has_them(
+def test_web_gets_no_google_settings_even_when_the_auth_secret_has_them(
     rerendered: Rerendered,
 ) -> None:
-    """§9: `AUTH_GOOGLE_ID`/`AUTH_GOOGLE_SECRET` from the `auth` secret's `google_id` and
-    `google_secret`, rendered at the next apply."""
+    """Google sign-in was dropped (the owner, 2026-12-20). An `auth` secret that still holds
+    `google_id` and `google_secret` (as the live one does) renders without error, web gets
+    no `AUTH_GOOGLE_*`, and neither value is in any file under the deploy root (env files,
+    secret files, compose.env)."""
     assert_exit(rerendered.second, 0)
     env = rerendered.web_env_second
-    for k, v in rerendered.google.items():
-        assert env.get(k) == v, f"web.env {k} is {env.get(k)!r}"
+    assert "AUTH_SECRET" in env, sorted(env)
+    present = sorted(k for k in env if k.startswith("AUTH_GOOGLE"))
+    assert present == [], f"web.env has {present}"
+    texts = rerendered.root_texts_second
+    assert any(path.endswith("/env/web.env") for path in texts), sorted(texts)
+    assert any("/secrets/" in path for path in texts), sorted(texts)
+    for key, value in rerendered.google.items():
+        assert value, key
+        for path, text in texts.items():
+            assert value not in text, f"the auth secret's {key} is in {path}"
 
 
 def test_a_rerender_removes_stale_entries_from_a_secret_directory(

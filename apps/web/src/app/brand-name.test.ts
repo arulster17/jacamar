@@ -30,8 +30,7 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("@/components/nav", () => ({ NavLinks: () => null }));
 vi.mock("@/components/sign-out", () => ({ SignOutButton: () => null }));
-vi.mock("@/auth", () => ({ auth: vi.fn(async () => null), googleEnabled: () => false }));
-vi.mock("@/app/actions", () => ({ signInWithGoogle: vi.fn() }));
+vi.mock("@/auth", () => ({ auth: vi.fn(async () => null) }));
 vi.mock("@/app/signin/email-form", () => ({ EmailForm: () => null }));
 
 const NAME = /(?<![A-Za-z0-9_-])Loom(?![A-Za-z0-9_])/;

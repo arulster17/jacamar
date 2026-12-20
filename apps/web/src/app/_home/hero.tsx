@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { CODE_LINES, codeText, type CodeToken } from "./content";
+import { CODE_LINES, codeText, heroStatusLine, type CodeToken } from "./content";
 import { CopyButton } from "./copy-button";
 import { ArrowShort } from "./icons";
 import { btnGhost, btnMain, container, focusRingInset, mono, textLink } from "./styles";
@@ -120,10 +120,7 @@ export function Hero({ apiBase, promo }: { apiBase: string; promo: string | null
                   Approved accounts start with <span className={`${mono} text-home-text`}>{promo}</span> of free credit.
                 </p>
               )}
-              <p>
-                Today the public API answers from a mock engine; both models have run on real GPUs in paid test
-                sessions.
-              </p>
+              <p>{heroStatusLine()}</p>
               <p className="md:hidden">
                 Have an account?{" "}
                 <Link href="/signin" className={textLink}>

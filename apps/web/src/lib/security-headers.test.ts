@@ -29,12 +29,8 @@ describe("contentSecurityPolicy", () => {
     expect(d["style-src"]).toEqual(["'self'", "'unsafe-inline'"]);
   });
 
-  it("lets forms (and their redirects) reach only us, Stripe Checkout and Google sign-in", () => {
-    expect(directives(contentSecurityPolicy(prod))["form-action"]).toEqual([
-      "'self'",
-      "https://checkout.stripe.com",
-      "https://accounts.google.com",
-    ]);
+  it("lets forms (and their redirects) reach only us and Stripe Checkout", () => {
+    expect(directives(contentSecurityPolicy(prod))["form-action"]).toEqual(["'self'", "https://checkout.stripe.com"]);
   });
 
   it("allows the local Stripe stub only with LOOM_ENV=dev", () => {
