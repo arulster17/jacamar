@@ -1583,9 +1583,8 @@ def build_render(
         "LOOM_REDIS_URL": redis_url(rpw, "web"),
         "LOOM_INTERNAL_TOKEN": token_value,
     }
-    if auth.get("google_id") and auth.get("google_secret"):
-        web_env["AUTH_GOOGLE_ID"] = auth["google_id"]
-        web_env["AUTH_GOOGLE_SECRET"] = auth["google_secret"]
+    # Google sign-in was dropped (the owner, 2026-12-20): web gets no Google variable. An
+    # `auth` secret that still holds `google_id` / `google_secret` renders the same.
     envs = {
         "caddy": caddy_env,
         "web": web_env,
