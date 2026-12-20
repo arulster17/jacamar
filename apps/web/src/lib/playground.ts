@@ -99,6 +99,50 @@ for chunk in stream:
 print()`;
 }
 
+/**
+ * The playground's line for a failed request. A 503 `model_unavailable` (the pool is cold,
+ * warming or has no capacity; docs/phase1-contracts.md §10) becomes one sentence built
+ * from Retry-After alone: the gateway's own text says the same thing again with the model
+ * id, so it is left out here (API users still get it). Any other error keeps the
+ * gateway's message.
+ */
+export function playgroundErrorText(status: number, body: unknown, retryAfter: string | null): string {
+  const err = (body as { error?: { message?: unknown; code?: unknown } } | null)?.error;
+  if (err?.code === "model_unavailable") return `This model is not running right now; try again ${retryWhen(retryAfter)}.`;
+  if (typeof err?.message === "string" && err.message) return err.message;
+  return `Request failed (HTTP ${status}).`;
+}
+
+function retryWhen(retryAfter: string | null): string {
+  const s = /^\s*\d+\s*$/.test(retryAfter ?? "") ? Number(retryAfter) : 0;
+  if (s <= 0) return "later";
+  if (s < 60) return `in about ${s} ${s === 1 ? "second" : "seconds"}`;
+  const min = Math.ceil(s / 60);
+  return `in about ${min} ${min === 1 ? "minute" : "minutes"}`;
+}
+
+/** Shown under a reply that a mock pod served (the owner's wording). */
+export const DEMO_NOTE = "Demo mode: replies come from a mock engine, not the model.";
+
+/**
+ * True when a request's usage event says a mock pod served it. `usage_events.cloud` is the
+ * gateway's `LOOM_CLOUD` (default `local`): `local` with the `local` provider, whose pods are
+ * always the bench mock engine (services/poolmgr/src/loom_poolmgr/local.py); `runpod` in
+ * every M4 mode (loom-deploy's `serving_env`). Anything else, or no event, is not a mock.
+ */
+export function servedByMock(cloud: string | null | undefined): boolean {
+  return cloud === "local";
+}
+
+/** GET /api/playground/served's answer. */
+export type ServedAnswer = { found: boolean; mock: boolean };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isRequestId(s: string | null | undefined): s is string {
+  return typeof s === "string" && UUID.test(s);
+}
+
 export interface StreamEvent {
   content?: string;
   usage?: { prompt_tokens?: number; completion_tokens?: number; cost_micros?: number };
