@@ -52,7 +52,7 @@ def api(monkeypatch: pytest.MonkeyPatch) -> tuple[FakeRedis, list[str], dict[str
 
     def create_key(b: object, name: str) -> str:
         calls.append(f"key {name}")
-        return "loom_sk_test_m3g"
+        return "jac_sk_test_m3g"
 
     def openai_client(stack: object, key: str) -> str:
         calls.append(f"client {key}")
@@ -78,11 +78,11 @@ def test_one_cheap_request_with_a_new_key_loads_the_org(api: Any) -> None:
     assert calls == [
         f"ready {model}",
         "key m3-g",
-        "client loom_sk_test_m3g",
+        "client jac_sk_test_m3g",
         "prompt",
         f"chat {model} stream=False max_tokens=1",
     ]
-    assert "loom_sk_test_m3g" in acc.report.canaries  # the key is a log canary (m3-i)
+    assert "jac_sk_test_m3g" in acc.report.canaries  # the key is a log canary (m3-i)
 
 
 def test_an_org_still_not_in_redis_after_the_request_fails(api: Any) -> None:

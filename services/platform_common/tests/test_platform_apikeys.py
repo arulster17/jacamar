@@ -4,7 +4,9 @@ import pytest
 
 from loom_platform.apikeys import (
     KEY_LEN,
+    KEY_TAG,
     PREFIX_LEN,
+    PREFIX_RE,
     InvalidApiKey,
     bearer_token,
     generate_api_key,
@@ -16,10 +18,13 @@ from loom_platform.apikeys import (
 
 def test_generated_key_shape_and_hash():
     k = generate_api_key()
-    assert len(k.plaintext) == KEY_LEN == 61
-    assert k.plaintext.startswith("loom_sk_")
+    # jac_sk_ (the owner, 2026-12-20): 7 + 12 + 1 + 40 = 60 characters, prefix 7 + 12 = 19.
+    assert KEY_TAG == "jac_sk_"
+    assert len(k.plaintext) == KEY_LEN == 60
+    assert k.plaintext.startswith("jac_sk_")
     assert k.prefix == k.plaintext[:PREFIX_LEN]
-    assert len(k.prefix) == 20
+    assert len(k.prefix) == 19
+    assert PREFIX_RE.match(k.prefix)
     assert k.key_hash == hashlib.sha256(k.plaintext.encode()).digest()
     assert len(k.key_hash) == 32
     assert is_well_formed(k.plaintext)
@@ -39,12 +44,16 @@ def test_keys_are_unique_and_secret_not_in_repr():
     [
         "",
         "sk-abc",
-        "loom_sk_short_x",
-        "loom_sk_" + "a" * 12 + "_" + "b" * 39,  # secret too short
-        "loom_sk_" + "a" * 12 + "_" + "b" * 41,
-        "loom_sk_" + "a" * 12 + "-" + "b" * 40,
-        "loom_sk_" + "a" * 11 + "!_" + "b" * 40,
-        " loom_sk_" + "a" * 12 + "_" + "b" * 40,
+        "jac_sk_short_x",
+        "jac_sk_" + "a" * 12 + "_" + "b" * 39,  # secret too short
+        "jac_sk_" + "a" * 12 + "_" + "b" * 41,
+        "jac_sk_" + "a" * 12 + "-" + "b" * 40,
+        "jac_sk_" + "a" * 11 + "!_" + "b" * 40,
+        " jac_sk_" + "a" * 12 + "_" + "b" * 40,
+        # The old tag, otherwise well-formed: not accepted (the owner, 2026-12-20: "do not
+        # allow old loom keys").
+        "loom_sk_" + "a" * 12 + "_" + "b" * 40,
+        "loom_sk_" + "a" * 11 + "_" + "b" * 40,  # old tag, cut to the new length (60)
     ],
 )
 def test_malformed_keys_are_rejected_before_hashing(bad):
@@ -53,6 +62,14 @@ def test_malformed_keys_are_rejected_before_hashing(bad):
         hash_api_key(bad)
     with pytest.raises(InvalidApiKey):
         key_prefix(bad)
+
+
+def test_good_base_shape_is_well_formed_and_old_tag_cut_has_new_length():
+    """The bad cases' base shape (`jac_sk_`, 12 and 40 base62 characters) is a well-formed
+    key, and the old-tag case cut to the new length is exactly KEY_LEN long, so the old tag
+    alone is what refuses it."""
+    assert is_well_formed("jac_sk_" + "a" * 12 + "_" + "b" * 40)
+    assert len("loom_sk_" + "a" * 11 + "_" + "b" * 40) == KEY_LEN
 
 
 def test_hash_is_deterministic():

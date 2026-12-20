@@ -12,6 +12,7 @@ import openai
 import pytest
 
 from loom_gateway.logs import JsonFormatter
+from loom_platform.apikeys import PREFIX_LEN, is_well_formed
 
 pytestmark = [pytest.mark.postgres, pytest.mark.redis]
 
@@ -23,6 +24,8 @@ SECRET_PROMPT = f"my bank PIN is {SECRET_MARKER}, do not repeat it"
 # Tail forced onto every uuid4 during the test: the old marker, and the tail of the
 # request id that failed run 47003552140. Lines carrying ids are still checked.
 ID_TAIL = "4931"
+# A well-formed key that no row holds: its 401 comes from the lookup, not the format check.
+UNKNOWN_KEY = "jac_sk_" + "x" * 12 + "_" + "y" * 40
 
 
 def test_secret_marker_cannot_occur_in_ids_or_numbers():
@@ -39,6 +42,7 @@ def test_secret_marker_cannot_occur_in_ids_or_numbers():
 
 
 async def test_metrics_and_logs(stack, caplog, monkeypatch):
+    assert len(UNKNOWN_KEY) == 60 and is_well_formed(UNKNOWN_KEY)
     t = await stack.tenant()
     real_uuid4 = uuid.uuid4
 
@@ -61,7 +65,7 @@ async def test_metrics_and_logs(stack, caplog, monkeypatch):
             pass
         await stack.wait_events(2)
         with pytest.raises(openai.AuthenticationError):
-            await stack.openai("loom_sk_" + "x" * 12 + "_" + "y" * 40).chat.completions.create(
+            await stack.openai(UNKNOWN_KEY).chat.completions.create(
                 model=stack.small, messages=[{"role": "user", "content": SECRET_PROMPT}]
             )
 
@@ -76,7 +80,7 @@ async def test_metrics_and_logs(stack, caplog, monkeypatch):
     for ln in lines:
         assert SECRET_MARKER not in ln.lower() and "PIN" not in ln
         assert "tok1" not in ln  # completions either
-        assert t.key not in ln and t.key[20:] not in ln
+        assert t.key not in ln and t.key[PREFIX_LEN + 1 :] not in ln  # the secret
 
     text = stack.gateway.metrics.render().decode()
     m = stack.small

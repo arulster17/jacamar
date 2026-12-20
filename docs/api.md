@@ -37,7 +37,7 @@ For a streaming example with the OpenAI Python SDK, see the [README](../README.m
 
 ## Cost and usage
 
-- A non-streaming response carries its cost in the `X-Loom-Cost-USD` header (Loom is the code name).
+- A non-streaming response carries its cost in the `X-Jacamar-Cost-USD` header.
 - A stream carries it as `usage.cost_micros` in its final usage chunk when the client asks for usage ([contracts](phase1-contracts.md)).
 - A key can have a spend limit.
 - The dashboard shows usage by day, model and key, and has a playground.

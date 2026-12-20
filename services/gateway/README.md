@@ -73,9 +73,10 @@ Shutdown (SIGTERM): stop accepting, give in-flight requests `LOOM_SHUTDOWN_GRACE
 the tokens received from the engine and releasing their reservations at once; exits
 within about the grace + 8 s. Orchestrator stop timeout: 30 s (contracts §6 "Shutdown").
 
-Cost: `X-Loom-Request-Id`, `X-Loom-Price-Version`, `X-Loom-Max-Cost-Micros` on every
-admitted response; `X-Loom-Cost-Micros` / `X-Loom-Cost-USD` on non-streaming ones;
-`usage.cost_micros` in the response body and in a stream's final usage chunk.
+Cost: `X-Jacamar-Request-Id`, `X-Jacamar-Price-Version`, `X-Jacamar-Max-Cost-Micros` on
+every admitted response; `X-Jacamar-Cost-Micros` / `X-Jacamar-Cost-USD` on non-streaming
+ones; `usage.cost_micros` in the response body and in a stream's final usage chunk. The
+request id also goes to the pod, under the internal name `X-Loom-Request-Id`.
 
 Logs are JSON lines with ids, model, status, tokens, cost and timings. Prompts,
 completions, keys and headers are never logged. Each dispatched request's `request` line

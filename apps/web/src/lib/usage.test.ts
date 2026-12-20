@@ -8,7 +8,7 @@ function row(over: Partial<UsageRow>): UsageRow {
     modelId: "qwen3-8b",
     apiKeyId: "k1",
     keyName: "prod",
-    keyPrefix: "loom_sk_AAAAAAAAAAAA",
+    keyPrefix: "jac_sk_AAAAAAAAAAAA",
     playground: false,
     requests: 1,
     promptTokens: 10,
@@ -67,7 +67,7 @@ describe("grouping", () => {
     ]);
     expect(groupUsage(rows, "model").map((g) => g.key)).toEqual(["llama-3.3-70b-instruct-fp8", "qwen3-8b"]);
     const byKey = groupUsage(rows, "key");
-    expect(byKey.map((g) => g.label)).toEqual(["loom_sk_AAAAAAAAAAAA…", "prod (loom_sk_AAAAAAAAAAAA…)", "Playground"]);
+    expect(byKey.map((g) => g.label)).toEqual(["jac_sk_AAAAAAAAAAAA…", "prod (jac_sk_AAAAAAAAAAAA…)", "Playground"]);
     expect(byKey.find((g) => g.key === "playground")?.costMicros).toBe(100n); // rotated keys merge
   });
 });
@@ -77,7 +77,7 @@ describe("CSV export", () => {
     const csv = usageCsv([row({ costMicros: 261n })]);
     const lines = csv.split("\r\n");
     expect(lines[0]).toBe(CSV_HEADER.join(","));
-    expect(lines[1]).toBe("2026-10-30,qwen3-8b,prod,loom_sk_AAAAAAAAAAAA,1,10,5,0,0.000261");
+    expect(lines[1]).toBe("2026-10-30,qwen3-8b,prod,jac_sk_AAAAAAAAAAAA,1,10,5,0,0.000261");
     expect(csv.endsWith("\r\n")).toBe(true);
   });
 

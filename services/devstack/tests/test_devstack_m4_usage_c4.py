@@ -54,7 +54,7 @@ def route_c4(env: Env, *, cached: int = CACHED, missing_usage: int = 0) -> None:
         row = env.db.add(rid, model=env.model, prompt=PROMPT, completion=COMPLETION, cached=cached)
         return httpx.Response(
             200,
-            headers={"x-loom-request-id": rid, "x-loom-cost-micros": str(row["cost_micros"])},
+            headers={"x-jacamar-request-id": rid, "x-jacamar-cost-micros": str(row["cost_micros"])},
             json={
                 "choices": [{"index": 0, "message": {"content": "croissants"}}],
                 "usage": {

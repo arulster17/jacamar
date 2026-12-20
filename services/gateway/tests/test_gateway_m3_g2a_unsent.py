@@ -130,7 +130,7 @@ async def test_g2a_item3_failure_after_the_write_is_still_released(
         r = await post(stack, t.key)
         assert fake.scripts >= 1, "the reserve script call never reached the fake (test setup)"
         assert_unavailable(r)
-        rid = uuid.UUID(r.headers["x-loom-request-id"])
+        rid = uuid.UUID(r.headers["x-jacamar-request-id"])
 
         async def released() -> bool:
             return bool(spy["calls"])

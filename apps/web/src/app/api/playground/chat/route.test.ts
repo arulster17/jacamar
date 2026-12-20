@@ -23,15 +23,25 @@ vi.mock("@/lib/data/playground", () => ({ getPlaygroundKey: vi.fn(async () => "l
 
 const CHUNKS = ['data: {"choices":[{"delta":{"content":"a"}}]}\n\n', "data: [DONE]\n\n"];
 
-// The gateway's request id header, written out as the gateway sends it (contracts §12), not
-// through REQUEST_ID_HEADER: if the page's name and the gateway's ever differ, the test
-// below fails instead of the demo note silently never showing.
 const REQUEST_ID = "0b6f1a4e-6f3c-4a59-9a61-2f0f6f7a8b9c";
+
+/**
+ * The gateway's client headers on a stream start (the cost headers come only on non-streaming
+ * answers). The names are written out as the gateway sends them (contracts §12), not through
+ * REQUEST_ID_HEADER: if the page's name and the gateway's ever differ, the tests below fail
+ * instead of the demo note silently never showing.
+ */
+const GATEWAY_HEADERS = {
+  "x-jacamar-request-id": REQUEST_ID,
+  "x-jacamar-price-version": "7",
+  "x-jacamar-max-cost-micros": "1234",
+};
 
 /** A stub gateway that streams CHUNKS as server-sent events. */
 function stubGateway(): http.Server {
   return http.createServer((req, res) => {
-    res.writeHead(200, { "content-type": "text/event-stream", "x-loom-request-id": REQUEST_ID });
+    // x-loom-request-id: an old-name header the route must not pass on.
+    res.writeHead(200, { "content-type": "text/event-stream", ...GATEWAY_HEADERS, "x-loom-request-id": "old" });
     let i = 0;
     const next = () => {
       if (i < CHUNKS.length) {
@@ -117,6 +127,15 @@ describe("POST /api/playground/chat streaming", () => {
     expect(r.headers.get("content-type")).toBe("text/event-stream");
     expect(r.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(await r.text()).toBe(CHUNKS.join(""));
+  });
+
+  it("passes the gateway's request id, price version and max cost through, under their X-Jacamar- names", async () => {
+    const r = await playgroundResponse();
+    for (const [name, value] of Object.entries(GATEWAY_HEADERS)) {
+      expect(r.headers.get(name)).toBe(value);
+    }
+    expect(r.headers.get("x-loom-request-id")).toBeNull();
+    await r.text();
   });
 
   it("forwards the gateway's request id under the name the page reads", async () => {

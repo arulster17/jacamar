@@ -1,15 +1,15 @@
 // API keys, byte-for-byte the format of services/platform_common/src/loom_platform/apikeys.py:
-// `loom_sk_<12 base62>_<40 base62>` (61 chars). Stored: the first 20 characters
+// `jac_sk_<12 base62>_<40 base62>` (60 chars). Stored: the first 19 characters
 // (`prefix`) and the SHA-256 of the full key (`key_hash`, 32 bytes). The plaintext is
 // returned once at creation and never stored or logged.
 
 import { createHash, randomInt } from "node:crypto";
 
-export const KEY_TAG = "loom_sk_";
+export const KEY_TAG = "jac_sk_";
 export const LOOKUP_LEN = 12;
 export const SECRET_LEN = 40;
-export const PREFIX_LEN = KEY_TAG.length + LOOKUP_LEN; // 20
-export const KEY_LEN = PREFIX_LEN + 1 + SECRET_LEN; // 61
+export const PREFIX_LEN = KEY_TAG.length + LOOKUP_LEN; // 19
+export const KEY_LEN = PREFIX_LEN + 1 + SECRET_LEN; // 60
 
 export const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KEY_RE = new RegExp(`^${KEY_TAG}[0-9A-Za-z]{${LOOKUP_LEN}}_[0-9A-Za-z]{${SECRET_LEN}}$`);
