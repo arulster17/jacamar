@@ -3,11 +3,11 @@
 <p align="center">OpenAI-compatible inference for open-weight LLMs, with a benchmark lab that measures each configuration's cost, latency and quality.</p>
 <p align="center"><a href="https://jacamar.dev">jacamar.dev</a> · <a href="docs/README.md">Docs</a> · <a href="docs/benchmark-lab.md#headline-results">Results</a> · <a href="docs/status.md">Status</a></p>
 
-Each serving configuration (engine, precision, GPU) is benchmarked for throughput at a latency target, blended cost per 1M tokens and quality against BF16; a faster one is selected only if it passes the [quality gate](docs/quality-gate.md). This repository holds the platform (gateway, billing, GPU pool manager, dashboard) and the benchmark lab.
+A faster configuration (engine, precision, GPU) is selected only if it passes the [quality gate](docs/quality-gate.md). This repository holds the platform (gateway, billing, GPU pool manager, dashboard) and the benchmark lab.
 
 - **$0.546 per 1M blended tokens**: Llama 3.3 70B in FP8 on 2x H100 holds 2 req/s within the latency target and passes the quality gate on every task ([results](docs/benchmark-lab.md#headline-results)).
-- **13.83 points** lost on strict tool calling by TensorRT-LLM 1.4.0rc2 (BF16) with Qwen3-8B against vLLM BF16, caught by the quality gate. The cause: its tool parser forced a prefix without the space Qwen3 writes after `"name":`; reported as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), fix submitted in [#21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906) ([details](docs/archive/tensorrt-llm.md)).
-- **3.998 ms** median added by the gateway in front of a real GPU pod (limit 10 ms; 8B session of 2026-12-14; [details](docs/status.md#qwen3-8b-on-one-l40s)).
+- **13.83 points** lower on strict tool calling for TensorRT-LLM 1.4.0rc2 than for vLLM (Qwen3-8B, BF16), caught by the quality gate: its tool parser dropped the space Qwen3 writes after `"name":`. Reported as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), fix submitted in [#21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906) ([details](docs/archive/tensorrt-llm.md)).
+- **3.998 ms** median added by the gateway in front of a real GPU pod (limit 10 ms; Qwen3-8B session of 2026-12-14; [details](docs/status.md#qwen3-8b-on-one-l40s)).
 
 <p align="center"><a href="https://jacamar.dev"><img src="docs/img/jacamar-home.png" width="720" alt="The jacamar.dev home page: the headline &quot;Open-weight models. OpenAI-compatible API. Prices set by measurement.&quot; next to a Python example that calls the API with the OpenAI SDK"></a></p>
 
@@ -99,7 +99,6 @@ flowchart LR
   RE -.->|prices from measured cost| GW
 ```
 
-
 ## Run locally
 
 No GPU or cloud account needed. Requires [uv](https://docs.astral.sh/uv/), which installs the pinned Python 3.12.
@@ -128,14 +127,14 @@ This runs 24 load tests and a small quality gate on a simulated GPU and writes a
 **Not done**
 
 - The public API answers from a mock engine.
-- Llama 3.3 70B (FP8, 2x H100, 2026-12-15) missed three of the project's own p95 time-to-first-token limits under load: by 18.441 ms through the gateway, 3.164 ms straight to the pod and 5.091 ms for the gateway against the direct path. It stays a FAIL; the real-GPU milestone (M4) was closed as not passed on 2026-12-16.
+- Llama 3.3 70B (FP8, 2x H100) failed the project's own latency-under-load check on 2026-12-15: p95 time to first token missed three limits, by 18.441 ms through the gateway, 3.164 ms straight to the pod and 5.091 ms for the gateway against the direct path. It stays a FAIL; the real-GPU milestone (M4) was closed as not passed on 2026-12-16.
 
 Everything else, open items included: [docs/status.md](docs/status.md).
 
 ## Documentation
 
 - Results: [headline results](docs/benchmark-lab.md#headline-results), [run notes](docs/benchmark-lab.md), [reports](reports/) (config hashes and image digests)
-- Write-ups: [70B FP8 on H100](docs/writeups/70b-fp8-on-h100.md), [roofline and profiling](docs/perf/roofline-and-profiling.md), [speculative decoding](docs/perf/speculative-decoding.md), [TensorRT-LLM (archived)](docs/archive/tensorrt-llm.md)
+- Write-ups: [index](docs/writeups/README.md), [70B FP8 on H100](docs/writeups/70b-fp8-on-h100.md), [roofline and profiling](docs/perf/roofline-and-profiling.md), [speculative decoding](docs/perf/speculative-decoding.md), [TensorRT-LLM (archived)](docs/archive/tensorrt-llm.md)
 - Method: [quality gate](docs/quality-gate.md), [cost model](docs/cost-model.md)
 - Platform: [API](docs/api.md), [plan](docs/phase1-runpod-plan.md), [contracts](docs/phase1-contracts.md), [security](docs/security.md), [local development](docs/local-dev.md)
 - Runbooks: [RunPod](docs/runbook-runpod.md), [AWS](docs/runbook.md), [platform](docs/runbook-platform.md)

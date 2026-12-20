@@ -19,7 +19,7 @@
 
 ## Benchmark Lab
 
-- [benchmark-lab.md](benchmark-lab.md): running experiments: commands, experiment YAML, budget rails, provenance, results layout.
+- [benchmark-lab.md](benchmark-lab.md): headline results, how the lab measures and what it found; running experiments: commands, experiment YAML, budget rails, provenance, results layout.
 - [load-generators.md](load-generators.md): the native load generator and the `vllm bench` / `sglang` wrappers.
 - [quality-gate.md](quality-gate.md): eval suites, the gate's decision rule, sample sizes, logprob divergence, sanity checks.
 - [perf/roofline-and-profiling.md](perf/roofline-and-profiling.md): why the numbers come out as they do: decode-step floors (`bench roofline`), achieved share per config, the fp8-kv8 2.4x explained, engine profile windows (`profile:`, `bench profile analyze`).
@@ -29,6 +29,7 @@
 
 ## Write-ups
 
+- [writeups/README.md](writeups/README.md): index of the one-page write-ups (platform and benchmark lab).
 - [writeups/70b-fp8-on-h100.md](writeups/70b-fp8-on-h100.md): serving Llama 3.3 70B under a 50 ms TPOT SLO: the cross-socket 4x L40S dead end, FP8 on 2x H100 SXM, and making the quality gate decide.
 - README charts: drawn by [`scripts/readme_charts.py`](../scripts/readme_charts.py) from the committed report CSVs into [img/](img/).
 
