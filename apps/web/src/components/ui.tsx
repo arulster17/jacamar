@@ -1,44 +1,53 @@
 import type { ReactNode } from "react";
 
-// Small shared building blocks. Plain Tailwind; no component library.
+import { btnGhost, btnMain, focusRing, mono, tableHeadText, textLink } from "@/app/_home/styles";
 
-export const btn =
-  "inline-flex items-center justify-center gap-2 rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50";
-export const btnSecondary =
-  "inline-flex items-center justify-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50";
-export const btnDanger =
-  "inline-flex items-center justify-center gap-2 rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50";
-export const input =
-  "block w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-sm shadow-xs focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500";
-export const label = "block text-sm font-medium text-zinc-700";
-export const th = "px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-zinc-500";
-export const td = "px-3 py-2 text-sm text-zinc-800";
-export const tdNum = "px-3 py-2 text-right text-sm tabular-nums text-zinc-800";
-export const thNum = "px-3 py-2 text-right text-xs font-medium uppercase tracking-wide text-zinc-500";
+// Small shared building blocks for the signed-in pages. Plain Tailwind on the home page's
+// dark tokens (globals.css, home-*) and its class strings (src/app/_home/styles.ts), so
+// these pages share the home page's colours, type and buttons; no component library.
+
+const disabled = "disabled:cursor-not-allowed disabled:opacity-50";
+
+/** The main action: the home page's rufous button at the app's size. */
+export const btn = `${btnMain} px-3 py-1.5 text-sm disabled:hover:bg-home-rufous ${disabled}`;
+/** Other actions: the home page's outlined button. */
+export const btnSecondary = `${btnGhost} px-3 py-1.5 text-sm disabled:hover:border-home-line disabled:hover:text-home-text ${disabled}`;
+export const btnDanger = `inline-flex items-center justify-center gap-2 rounded-[3px] border border-home-danger/60 px-3 py-1.5 text-sm font-semibold text-home-danger transition-colors hover:border-home-danger hover:bg-home-danger/10 disabled:hover:border-home-danger/60 disabled:hover:bg-transparent ${focusRing} ${disabled}`;
+export const input = `block w-full rounded-[3px] border border-home-line bg-home-surface px-2.5 py-1.5 text-sm text-home-text placeholder:text-home-muted/70 focus:border-home-gold focus:outline-2 focus:outline-offset-1 focus:outline-home-gold focus:outline-solid disabled:cursor-not-allowed disabled:opacity-60`;
+export const label = "block text-sm font-medium text-home-text";
+export const th = `${tableHeadText} px-3 text-left`;
+export const td = "px-3 py-2 text-sm text-home-text";
+export const tdNum = `${mono} px-3 py-2 text-right text-sm text-home-text`;
+export const thNum = `${tableHeadText} px-3 text-right`;
+
+/** A link inside the app: underlined, so it is not told apart by colour alone. */
+export const link = `${textLink} underline`;
+/** A code block (curl and Python snippets): the home page's code card colours. */
+export const codeBlock = `${mono} overflow-x-auto rounded-[3px] border border-home-line bg-home-surface p-3 text-xs text-home-text`;
 
 export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="mb-6">
-      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-      {children ? <div className="mt-1 text-sm text-zinc-600">{children}</div> : null}
+      <h1 className="font-display text-[28px] font-bold leading-tight tracking-[-0.02em] text-balance">{title}</h1>
+      {children ? <div className="mt-1 max-w-[80ch] text-sm text-home-muted">{children}</div> : null}
     </div>
   );
 }
 
 export function Card({ title, children, className = "" }: { title?: string; children: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-lg border border-zinc-200 bg-white p-5 ${className}`}>
-      {title ? <h2 className="mb-3 text-sm font-semibold text-zinc-900">{title}</h2> : null}
+    <section className={`rounded-[3px] border border-home-line bg-home-surface p-5 ${className}`}>
+      {title ? <h2 className="mb-3 text-sm font-semibold text-home-text">{title}</h2> : null}
       {children}
     </section>
   );
 }
 
 const tones = {
-  ok: "bg-emerald-50 text-emerald-800 ring-emerald-200",
-  wait: "bg-amber-50 text-amber-800 ring-amber-200",
-  bad: "bg-red-50 text-red-800 ring-red-200",
-  muted: "bg-zinc-100 text-zinc-700 ring-zinc-200",
+  ok: "bg-home-emerald/10 text-home-emerald ring-home-emerald/40",
+  wait: "bg-home-gold/10 text-home-gold ring-home-gold/40",
+  bad: "bg-home-danger/10 text-home-danger ring-home-danger/40",
+  muted: "bg-home-raised text-home-muted ring-home-line",
 } as const;
 
 export function Badge({ tone = "muted", children }: { tone?: keyof typeof tones; children: ReactNode }) {
@@ -50,11 +59,11 @@ export function Badge({ tone = "muted", children }: { tone?: keyof typeof tones;
 }
 
 export function Notice({ tone = "muted", children }: { tone?: keyof typeof tones; children: ReactNode }) {
-  return <div className={`rounded-md px-3 py-2 text-sm ring-1 ring-inset ${tones[tone]}`}>{children}</div>;
+  return <div className={`rounded-[3px] px-3 py-2 text-sm ring-1 ring-inset ${tones[tone]}`}>{children}</div>;
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="py-6 text-center text-sm text-zinc-500">{children}</p>;
+  return <p className="py-6 text-center text-sm text-home-muted">{children}</p>;
 }
 
 export function formatDate(d: Date | null | undefined): string {

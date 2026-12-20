@@ -7,8 +7,8 @@ import { btn, btnDanger, btnSecondary, input, label } from "@/components/ui";
 import { adjustCreditsAction, orgStatusAction } from "./actions";
 
 function Result({ state }: { state: { ok?: string; error?: string } | undefined }) {
-  if (state?.error) return <p className="mt-1 text-xs text-red-700">{state.error}</p>;
-  if (state?.ok) return <p className="mt-1 text-xs text-emerald-700">{state.ok}</p>;
+  if (state?.error) return <p className="mt-1 text-xs text-home-danger">{state.error}</p>;
+  if (state?.ok) return <p className="mt-1 text-xs text-home-emerald">{state.ok}</p>;
   return null;
 }
 
@@ -52,7 +52,7 @@ export function SuspendForm({ orgId, status }: { orgId: string; status: string }
       </form>
     );
   }
-  if (status !== "active") return <p className="text-sm text-zinc-500">Only active orgs can be suspended.</p>;
+  if (status !== "active") return <p className="text-sm text-home-muted">Only active orgs can be suspended.</p>;
   return (
     <form
       action={action}
@@ -98,7 +98,7 @@ export function AdjustCreditsForm({ orgId, formToken }: { orgId: string; formTok
           <input id="memo" name="memo" required maxLength={500} className={`${input} mt-1`} />
         </div>
       </div>
-      <p className="text-xs text-zinc-500">Positive adds credit (a grant); negative removes it (a correction).</p>
+      <p className="text-xs text-home-muted">Positive adds credit (a grant); negative removes it (a correction).</p>
       <button type="submit" disabled={pending} className={btn}>
         Post adjustment
       </button>

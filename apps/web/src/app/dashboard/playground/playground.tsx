@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 
-import { btn, btnSecondary, input, label } from "@/components/ui";
+import { focusRing } from "@/app/_home/styles";
+import { btn, btnSecondary, codeBlock, input, label } from "@/components/ui";
 import { formatUsdExact } from "@/lib/money";
 import { curlSnippet, MAX_TOKENS_CAP, parseSse, pythonSnippet, type ChatMessage, type StreamEvent } from "@/lib/playground";
 
@@ -116,7 +117,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
     <div className="grid gap-6 lg:grid-cols-[18rem_1fr]">
       <aside className="space-y-4">
         {gatewayDown ? (
-          <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200">
+          <p className="rounded-[3px] bg-home-gold/10 px-3 py-2 text-xs text-home-gold ring-1 ring-home-gold/40 ring-inset">
             The API is not reachable right now, so this list comes from the catalog and requests may fail.
           </p>
         ) : null}
@@ -131,7 +132,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
               </option>
             ))}
           </select>
-          {current?.note ? <p className="mt-1 text-xs text-zinc-500">{current.note}</p> : null}
+          {current?.note ? <p className="mt-1 text-xs text-home-muted">{current.note}</p> : null}
         </div>
         <div>
           <label htmlFor="system" className={label}>
@@ -174,49 +175,49 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
         </div>
       </aside>
 
-      <section className="flex min-h-[28rem] min-w-0 flex-col rounded-lg border border-zinc-200 bg-white">
+      <section className="flex min-h-[28rem] min-w-0 flex-col rounded-[3px] border border-home-line bg-home-surface">
         {showCode ? (
-          <div className="border-b border-zinc-200 p-4">
+          <div className="border-b border-home-line p-4">
             <div className="mb-2 flex gap-2 text-sm">
               {(["curl", "python"] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setShowCode(t)}
-                  className={`rounded px-2 py-1 ${showCode === t ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-zinc-100"}`}
+                  className={`cursor-pointer rounded-[3px] px-2 py-1 transition-colors ${focusRing} ${showCode === t ? "bg-home-raised text-home-gold" : "text-home-text hover:text-home-gold"}`}
                 >
                   {t === "curl" ? "curl" : "Python (OpenAI SDK)"}
                 </button>
               ))}
             </div>
-            <pre className="max-h-80 overflow-auto rounded-md bg-zinc-900 p-3 text-xs text-zinc-100">
+            <pre className={`max-h-80 overflow-y-auto ${codeBlock}`}>
               {showCode === "curl" ? curlSnippet(snippetInput) : pythonSnippet(snippetInput)}
             </pre>
-            <p className="mt-2 text-xs text-zinc-500">Set LOOM_API_KEY to a key from the API keys page.</p>
+            <p className="mt-2 text-xs text-home-muted">Set LOOM_API_KEY to a key from the API keys page.</p>
           </div>
         ) : null}
         <div className="flex-1 space-y-4 overflow-y-auto p-4" aria-live="polite">
-          {messages.length === 0 ? <p className="text-sm text-zinc-500">Send a message to start.</p> : null}
+          {messages.length === 0 ? <p className="text-sm text-home-muted">Send a message to start.</p> : null}
           {messages.map((m, i) => (
             <div key={i} className={m.role === "user" ? "ml-auto max-w-[85%]" : "max-w-[85%]"}>
-              <div className="mb-1 text-xs text-zinc-500">{m.role === "user" ? "You" : model}</div>
+              <div className="mb-1 text-xs text-home-muted">{m.role === "user" ? "You" : model}</div>
               <div
-                className={`whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${m.role === "user" ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-900"}`}
+                className={`whitespace-pre-wrap rounded-[3px] px-3 py-2 text-sm ${m.role === "user" ? "bg-home-emerald-deep text-home-text" : "border border-home-line bg-home-raised text-home-text"}`}
               >
                 {m.content || (streaming && i === messages.length - 1 ? "…" : "")}
               </div>
             </div>
           ))}
-          {error ? <p className="text-sm text-red-700">{error}</p> : null}
+          {error ? <p className="text-sm text-home-danger">{error}</p> : null}
           {usage ? (
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-home-muted">
               {usage.prompt_tokens ?? 0} input + {usage.completion_tokens ?? 0} output tokens
               {typeof usage.cost_micros === "number" ? `, cost ${formatUsdExact(usage.cost_micros)}` : ""}
             </p>
           ) : null}
         </div>
         <form
-          className="flex gap-2 border-t border-zinc-200 p-3"
+          className="flex gap-2 border-t border-home-line p-3"
           onSubmit={(e) => {
             e.preventDefault();
             void send();
@@ -257,7 +258,7 @@ function Slider(props: { id: string; label: string; value: number; min: number; 
         <label htmlFor={props.id} className={label}>
           {props.label}
         </label>
-        <span className="text-sm tabular-nums text-zinc-600">{props.value.toFixed(2)}</span>
+        <span className="font-code text-sm tabular-nums text-home-muted">{props.value.toFixed(2)}</span>
       </div>
       <input
         id={props.id}

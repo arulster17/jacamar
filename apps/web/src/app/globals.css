@@ -5,13 +5,14 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
+/* Every page is on the home page's dark ground, so overscroll never shows a light body. */
 body {
-  @apply bg-zinc-50 text-zinc-900;
+  @apply bg-home-ground text-home-text;
 }
 
-/* The home page's dark palette and fonts (src/app/_home). They only add utilities
-   (bg-home-ground, font-display, ...), so no other page changes. The font variables
-   are defined only on the home page's wrapper, by next/font (src/app/_home/fonts.ts). */
+/* The dark palette and fonts of the home page (src/app/_home), shared by the signed-in
+   pages (src/components/ui.tsx, app-frame.tsx). The font variables are defined on each
+   page's wrapper, by next/font (src/app/_home/fonts.ts). danger is for errors only. */
 @theme {
   --color-home-ground: #0a1411;
   --color-home-surface: #11201b;
@@ -25,15 +26,11 @@ body {
   --color-home-rufous: #e0722f;
   --color-home-rufous-hover: #ec8a4b;
   --color-home-ink: #1b0e05;
+  --color-home-danger: #f2877d;
 }
 
 @theme inline {
   --font-display: var(--font-home-display), "Segoe UI", system-ui, sans-serif;
   --font-body: var(--font-home-body), system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-code: var(--font-home-code), ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-
-/* Overscroll on the home page shows its ground, not the app's light body. */
-body:has([data-landing]) {
-  background: #0a1411;
 }

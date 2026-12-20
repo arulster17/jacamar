@@ -32,6 +32,8 @@ vi.mock("@/components/nav", () => ({ NavLinks: () => null }));
 vi.mock("@/components/sign-out", () => ({ SignOutButton: () => null }));
 vi.mock("@/auth", () => ({ auth: vi.fn(async () => null) }));
 vi.mock("@/app/signin/email-form", () => ({ EmailForm: () => null }));
+// The pages share the home page's fonts; outside the Next compiler the loaders are not functions.
+vi.mock("@/app/_home/fonts", () => ({ fontVariables: "" }));
 
 const NAME = /(?<![A-Za-z0-9_-])Loom(?![A-Za-z0-9_])/;
 

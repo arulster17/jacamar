@@ -31,14 +31,14 @@ export function CreateKeyForm() {
           {pending ? "Creating…" : "Create key"}
         </button>
       </form>
-      {state && !state.ok ? <p className="text-sm text-red-700">{state.error}</p> : null}
+      {state && !state.ok ? <p className="text-sm text-home-danger">{state.error}</p> : null}
       {state?.ok ? (
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-4">
-          <p className="text-sm font-medium text-amber-900">
+        <div className="rounded-[3px] border border-home-gold/60 bg-home-gold/10 p-4">
+          <p className="text-sm font-medium text-home-gold">
             Copy your new key{state.name ? ` “${state.name}”` : ""} now. It will not be shown again.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <code className="break-all rounded bg-white px-2 py-1 font-mono text-xs ring-1 ring-amber-200" data-testid="new-key">
+            <code className="break-all rounded-[3px] bg-home-ground px-2 py-1 font-code text-xs text-home-text ring-1 ring-home-gold/40" data-testid="new-key">
               {state.plaintext}
             </code>
             <button
@@ -73,7 +73,7 @@ export function RevokeKeyButton({ keyId, keyLabel }: { keyId: string; keyLabel: 
       <button type="submit" disabled={pending} className={btnDanger}>
         {pending ? "Revoking…" : "Revoke"}
       </button>
-      {state?.error ? <p className="mt-1 text-xs text-red-700">{state.error}</p> : null}
+      {state?.error ? <p className="mt-1 text-xs text-home-danger">{state.error}</p> : null}
     </form>
   );
 }

@@ -49,24 +49,24 @@ export default async function BillingPage(props: PageProps<"/dashboard/billing">
       ) : null}
       <div className="grid gap-4 md:grid-cols-[16rem_1fr]">
         <Card title="Balance">
-          <p className="text-3xl font-semibold tabular-nums" data-testid="balance">
+          <p className="text-3xl font-code font-semibold tabular-nums" data-testid="balance">
             {formatUsd(balance.balanceMicros)}
           </p>
-          <p className="mt-2 text-xs text-zinc-500">
+          <p className="mt-2 text-xs text-home-muted">
             {formatUsd(balance.creditMicros)} added, {formatCost(balance.usageMicros)} used.
           </p>
           {balance.balanceMicros <= 0n ? (
-            <p className="mt-2 text-sm text-red-700">Requests are refused until you add credit.</p>
+            <p className="mt-2 text-sm text-home-danger">Requests are refused until you add credit.</p>
           ) : null}
         </Card>
         <Card title="Add credit">
-          {manage ? null : <p className="mb-3 text-sm text-zinc-600">Only org owners and admins can buy credit.</p>}
+          {manage ? null : <p className="mb-3 text-sm text-home-muted">Only org owners and admins can buy credit.</p>}
           <AddCreditForm disabled={!manage} />
-          <p className="mt-3 text-xs text-zinc-500">You pay on a Stripe checkout page; your card details never reach this site.</p>
+          <p className="mt-3 text-xs text-home-muted">You pay on a Stripe checkout page; your card details never reach this site.</p>
         </Card>
       </div>
       <Card title="Auto-recharge" className="mt-6">
-        <p className="mb-3 text-xs text-zinc-500">
+        <p className="mb-3 text-xs text-home-muted">
           Your settings are saved now; automatic charging of a saved card is not switched on yet.
         </p>
         <AutoRechargeForm
@@ -81,7 +81,7 @@ export default async function BillingPage(props: PageProps<"/dashboard/billing">
           <Empty>Nothing yet.</Empty>
         ) : (
           <div className="-mx-5 overflow-x-auto">
-            <table className="min-w-full divide-y divide-zinc-200">
+            <table className="min-w-full divide-y divide-home-line">
               <thead>
                 <tr>
                   <th className={th}>Date</th>
@@ -91,7 +91,7 @@ export default async function BillingPage(props: PageProps<"/dashboard/billing">
                   <th className={thNum}>Amount</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-home-line/60">
                 {history.map((h) => (
                   <tr key={h.id}>
                     <td className={td}>{formatDate(h.createdAt)}</td>
@@ -99,7 +99,7 @@ export default async function BillingPage(props: PageProps<"/dashboard/billing">
                       <Badge tone={h.amountMicros > 0n ? "ok" : "muted"}>{KIND_LABEL[h.kind]}</Badge>
                     </td>
                     <td className={td}>{h.memo ?? ""}</td>
-                    <td className={`${td} font-mono text-xs`}>{h.externalRef ?? ""}</td>
+                    <td className={`${td} font-code text-xs`}>{h.externalRef ?? ""}</td>
                     <td className={tdNum}>{formatUsd(h.amountMicros)}</td>
                   </tr>
                 ))}
