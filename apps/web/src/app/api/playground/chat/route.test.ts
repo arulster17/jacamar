@@ -14,6 +14,8 @@ import { Readable } from "node:stream";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { REQUEST_ID_HEADER, replyRequestId } from "@/lib/playground";
+
 vi.mock("@/lib/session", () => ({
   currentOrgContext: vi.fn(async () => ({ userId: "u1", orgId: "o1", orgStatus: "active" })),
 }));
@@ -21,9 +23,16 @@ vi.mock("@/lib/data/playground", () => ({ getPlaygroundKey: vi.fn(async () => "l
 
 const CHUNKS = ['data: {"choices":[{"delta":{"content":"a"}}]}\n\n', "data: [DONE]\n\n"];
 
-/** The gateway's client headers on a stream start (the cost headers come only on non-streaming answers). */
+const REQUEST_ID = "0b6f1a4e-6f3c-4a59-9a61-2f0f6f7a8b9c";
+
+/**
+ * The gateway's client headers on a stream start (the cost headers come only on non-streaming
+ * answers). The names are written out as the gateway sends them (contracts §12), not through
+ * REQUEST_ID_HEADER: if the page's name and the gateway's ever differ, the tests below fail
+ * instead of the demo note silently never showing.
+ */
 const GATEWAY_HEADERS = {
-  "x-jacamar-request-id": "0b6f2c1e-4d1a-4f43-9a51-1c2d3e4f5a6b",
+  "x-jacamar-request-id": REQUEST_ID,
   "x-jacamar-price-version": "7",
   "x-jacamar-max-cost-micros": "1234",
 };
@@ -126,6 +135,13 @@ describe("POST /api/playground/chat streaming", () => {
       expect(r.headers.get(name)).toBe(value);
     }
     expect(r.headers.get("x-loom-request-id")).toBeNull();
+    await r.text();
+  });
+
+  it("forwards the gateway's request id under the name the page reads", async () => {
+    const r = await playgroundResponse();
+    expect(r.headers.get(REQUEST_ID_HEADER)).toBe(REQUEST_ID);
+    expect(replyRequestId(r.headers)).toBe(REQUEST_ID);
     await r.text();
   });
 

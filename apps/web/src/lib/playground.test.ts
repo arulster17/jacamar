@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { curlSnippet, gatewayBody, parseSse, playgroundRequest, pythonSnippet } from "./playground";
+import {
+  curlSnippet,
+  DEMO_NOTE,
+  gatewayBody,
+  isRequestId,
+  markDemo,
+  parseSse,
+  playgroundErrorText,
+  playgroundRequest,
+  pythonSnippet,
+  servedByMock,
+  tagLastTurn,
+} from "./playground";
 
 const valid = {
   model: "qwen3-8b",
@@ -88,5 +100,71 @@ describe("View code snippets", () => {
     expect(s).toContain('os.environ["JACAMAR_API_KEY"]');
     expect(s).toContain('"content": "It\'s \\"quoted\\"\\nand multi-line"');
     expect(s).toContain("temperature=0.5");
+  });
+});
+
+describe("playground error text", () => {
+  // The gateway's 503 as it reaches the page (loom_platform.errors.model_unavailable).
+  const unavailable = {
+    error: {
+      message: "The model 'qwen3-8b' is temporarily unavailable: it is starting up. Retry in about 240 s.",
+      type: "server_error",
+      param: null,
+      code: "model_unavailable",
+    },
+  };
+
+  it("says a cold model in one sentence with one time figure and no model id", () => {
+    const text = playgroundErrorText(503, unavailable, "240");
+    expect(text).toBe("This model is not running right now; try again in about 4 minutes.");
+    expect(text.match(/[.!?]/g)).toEqual(["."]); // one sentence
+    expect(text.match(/\d+/g)).toEqual(["4"]); // one time figure
+    expect(text).not.toContain("qwen3-8b");
+    expect(text).not.toContain("240");
+  });
+
+  it("uses seconds under a minute, singular units, and no figure without a usable header", () => {
+    expect(playgroundErrorText(503, unavailable, "15")).toBe("This model is not running right now; try again in about 15 seconds.");
+    expect(playgroundErrorText(503, unavailable, "1")).toBe("This model is not running right now; try again in about 1 second.");
+    expect(playgroundErrorText(503, unavailable, "60")).toBe("This model is not running right now; try again in about 1 minute.");
+    expect(playgroundErrorText(503, unavailable, "61")).toBe("This model is not running right now; try again in about 2 minutes.");
+    for (const h of [null, "", "0", "abc", "1.5", "-5", "Wed, 21 Oct 2026 07:28:00 GMT"]) {
+      expect(playgroundErrorText(503, unavailable, h)).toBe("This model is not running right now; try again later.");
+    }
+  });
+
+  it("keeps the gateway's message for other errors, and a generic one without a body", () => {
+    const limited = { error: { message: "Rate limit reached.", code: "rate_limit_exceeded" } };
+    expect(playgroundErrorText(429, limited, "3")).toBe("Rate limit reached.");
+    expect(playgroundErrorText(502, null, null)).toBe("Request failed (HTTP 502).");
+    expect(playgroundErrorText(500, "not json", null)).toBe("Request failed (HTTP 500).");
+  });
+});
+
+describe("playground demo note", () => {
+  it("is the owner's sentence", () => {
+    expect(DEMO_NOTE).toBe("Demo mode: replies come from a mock engine, not the model.");
+  });
+
+  it("counts only cloud local (the mock backend) as a mock, never runpod or a missing event", () => {
+    expect(servedByMock("local")).toBe(true);
+    for (const c of ["runpod", "aws", "", "LOCAL", null, undefined]) expect(servedByMock(c)).toBe(false);
+  });
+
+  it("accepts only a uuid as a request id", () => {
+    expect(isRequestId("0b6f1a4e-6f3c-4a59-9a61-2f0f6f7a8b9c")).toBe(true);
+    for (const s of [null, undefined, "", "1", "0b6f1a4e-6f3c-4a59-9a61-2f0f6f7a8b9", "x' OR 1=1 --"]) expect(isRequestId(s)).toBe(false);
+  });
+
+  it("tags only the last turn with the id, and marks only that turn as demo", () => {
+    expect(tagLastTurn([], "r1")).toEqual([]);
+    const turns = tagLastTurn([{ content: "a" }, { content: "b", requestId: "r0" }, { content: "c" }], "r1");
+    expect(turns).toEqual([{ content: "a" }, { content: "b", requestId: "r0" }, { content: "c", requestId: "r1" }]);
+    expect(markDemo(turns, "r1")).toEqual([
+      { content: "a" },
+      { content: "b", requestId: "r0" },
+      { content: "c", requestId: "r1", demo: true },
+    ]);
+    expect(markDemo(turns, "r9")).toEqual(turns);
   });
 });
