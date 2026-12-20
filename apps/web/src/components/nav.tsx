@@ -8,7 +8,7 @@ import { focusRing } from "@/app/_home/styles";
 export function NavLinks({ links }: { links: { href: string; label: string }[] }) {
   const path = usePathname();
   return (
-    <nav aria-label="Dashboard" className="flex flex-wrap gap-x-1 text-[15px]">
+    <nav aria-label="Dashboard" className="flex flex-wrap gap-x-1 text-[15px] lg:flex-nowrap">
       {links.map((l) => {
         const active = l.href === "/dashboard" ? path === l.href : path.startsWith(l.href);
         return (

@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import { navLink } from "@/app/_home/styles";
-import { AppFrame, AppHeader, appMain } from "@/components/app-frame";
+import { accountEmail, accountGroup, AppFrame, AppHeader, appMain } from "@/components/app-frame";
 import { SignOutButton } from "@/components/sign-out";
 import { brandName } from "@/lib/brand";
 import { requireAdmin } from "@/lib/session";
@@ -19,8 +19,10 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
           </Link>
         }
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-home-muted">
-          <span className="min-w-0 break-all">{actor.email}</span>
+        <div className={accountGroup}>
+          <span title={actor.email} className={accountEmail}>
+            {actor.email}
+          </span>
           <SignOutButton />
         </div>
       </AppHeader>

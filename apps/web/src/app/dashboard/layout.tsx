@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { AppFrame, AppHeader, appMain, headerLink } from "@/components/app-frame";
+import { accountEmail, accountGroup, AppFrame, AppHeader, appMain, headerLink } from "@/components/app-frame";
 import { NavLinks } from "@/components/nav";
 import { SignOutButton } from "@/components/sign-out";
 import { brandName } from "@/lib/brand";
@@ -20,13 +20,15 @@ export default async function DashboardLayout({ children }: LayoutProps<"/dashbo
   return (
     <AppFrame>
       <AppHeader logoHref="/dashboard" logoText={brandName() ?? "Dashboard"} nav={<NavLinks links={LINKS} />}>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-home-muted">
+        <div className={accountGroup}>
           {ctx.userRole === "admin" ? (
             <Link href="/admin" className={headerLink}>
               Admin
             </Link>
           ) : null}
-          <span title={ctx.orgName} className="min-w-0 break-all">{ctx.email}</span>
+          <span title={`${ctx.email} (${ctx.orgName})`} className={accountEmail}>
+            {ctx.email}
+          </span>
           <SignOutButton />
         </div>
       </AppHeader>
