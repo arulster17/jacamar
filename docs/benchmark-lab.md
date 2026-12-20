@@ -755,8 +755,8 @@ and gate, below); `reports/70b-h100-v1/` is the report as first run.
   figure is untrusted (TTFT p95 varies 21.8% across the three repetitions at goodput) and
   so indicative only: rerun before relying on it.
 - **FP8 is 4x the goodput for the same pod on fixed-1k-1k**, against a BF16 figure that is
-  untrusted (TTFT p95 CV 21.8%), so indicative only: 2 req/s (2,037 output tok/s per
-  replica vs 470); on shared-prefix FP8 holds 4 req/s against BF16's untrusted 2 req/s
+  untrusted (TTFT p95 CV 21.8%), so indicative only. FP8 holds 2 req/s against BF16's 0.5
+  (2,037 output tok/s per replica vs 470); on shared-prefix FP8 holds 4 req/s against BF16's untrusted 2 req/s
   (CV 10.8%). Both FP8 figures are trusted. Blended cost $0.546 per
   1M tokens at 1k/1k and $0.263 on shared-prefix. Against public list prices for Llama
   3.3 70B (the FP8 row is compared with its base model's listings), that is 2.60× and

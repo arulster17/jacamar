@@ -69,12 +69,11 @@ The platform runs on one EC2 instance with Postgres on RDS, provisioned with Ter
 flowchart LR
   CL["Client"] --> GW["Gateway"]
   GW -->|usage| BL["Billing"]
-  GW -->|wake| PM["Pool manager"]
   GW -->|mTLS| POD["GPU pod"]
-  PM -->|starts, stops| POD
+  GW -->|wake| PM["Pool manager"]
 ```
 
-The GPU pod runs a pod proxy in front of the engine. [Architecture in detail](docs/architecture-overview.md)
+The pool manager starts and stops the GPU pods; each runs a pod proxy in front of the engine. [Architecture in detail](docs/architecture-overview.md)
 
 ## Run locally
 

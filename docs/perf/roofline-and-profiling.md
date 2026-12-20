@@ -89,9 +89,10 @@ fp8-kv8 handles 2.4x the prompts, and FP8 prefill is only 1.3x faster per token 
 So steps carrying a prompt chunk take 33% of its GPU time against 17% for bf16, and those
 60-70 ms steps are the slow tokens the p95 counts.
 
-**"On 2x H100 the 4x FP8 gain was mostly memory capacity, not speed."** The 4x compares
-with a BF16 goodput that is untrusted (its TTFT p95 varied 21.8% across repetitions, over
-the 10% limit), so it is indicative only. Llama 3.3 70B
+**"On 2x H100 the 4x FP8 gain was mostly memory capacity, not speed."** The 4x is FP8's
+2 req/s against BF16's 0.5 req/s on fixed-1k-1k (on shared-prefix it is 2x), and that BF16
+goodput is untrusted (its TTFT p95 varied 21.8% across repetitions, over the lab's 10%
+trust limit), so it is indicative only. Llama 3.3 70B
 BF16 fills 141 GB of the pod's 160 GB, leaving room for only about 42k cached tokens,
 about twenty 2k-token requests. At 0.6 req/s requests start queueing for cache space and
 TTFT blows through 1 s while TPOT is still a comfortable 31 ms (9f0853d7). FP8 halves
