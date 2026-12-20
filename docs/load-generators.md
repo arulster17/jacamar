@@ -30,7 +30,7 @@ on which one produced the load.
 
 | Key | What runs | Source |
 |---|---|---|
-| `native` | Loom's own async driver (`loadgen/native.py`) over the hand-parsed SSE client | this repo |
+| `native` | Jacamar's own async driver (`loadgen/native.py`) over the hand-parsed SSE client | this repo |
 | `vllm_bench` | `vllm bench serve` | vLLM v0.30.0, `vllm/benchmarks/serve.py`, `vllm/benchmarks/datasets/datasets.py` |
 | `sglang_bench` | `python -m sglang.benchmark.serving` | SGLang v0.5.21, `python/sglang/benchmark/serving.py`, `python/sglang/benchmark/datasets/` |
 
@@ -38,7 +38,7 @@ on which one produced the load.
 replays every arrival pattern exactly, honours `request_timeout_s` and the
 open-loop drain deadline, and timestamps every request on one clock.
 
-**Use a wrapped tool** to check that Loom's numbers agree with the tools
+**Use a wrapped tool** to check that Jacamar's numbers agree with the tools
 engine teams quote, or to reproduce a figure published with one of them. Run
 the same job with `native` and with the wrapper, then compare. Both
 wrappers can drive any OpenAI-compatible server, so vLLM's tool can benchmark
@@ -52,9 +52,9 @@ Workloads (`prompts_source` says whose prompts were sent):
 |---|---|---|
 | `synthetic` | `random` dataset (tool prompts); needs `ignore_eos: true` | `random-ids` dataset (tool prompts) |
 | `shared_prefix` | `prefix_repetition` (tool prompts); `range_ratio: 0` only | `generated-shared-prefix` (tool prompts); `range_ratio: 0` only |
-| `chat_dataset` | `custom` JSONL (Loom prompts); single-turn conversations only | `openai` JSONL (Loom prompts), multi-turn included |
-| `long_context_needle`, `long_generation` | `custom` (Loom prompts) | `openai` (Loom prompts) on the chat endpoint; completions endpoint rejected |
-| `code_completion`, `trace` | `custom` (Loom prompts) | rejected (completions endpoint, no order-preserving dataset) |
+| `chat_dataset` | `custom` JSONL (Jacamar prompts); single-turn conversations only | `openai` JSONL (Jacamar prompts), multi-turn included |
+| `long_context_needle`, `long_generation` | `custom` (Jacamar prompts) | `openai` (Jacamar prompts) on the chat endpoint; completions endpoint rejected |
+| `code_completion`, `trace` | `custom` (Jacamar prompts) | rejected (completions endpoint, no order-preserving dataset) |
 
 Load:
 
@@ -70,11 +70,11 @@ starts, rather than running a different experiment.
 
 Details that differ from `native`:
 
-- **Prompts.** With Loom prompts, the tool replays exactly the requests the
+- **Prompts.** With Jacamar prompts, the tool replays exactly the requests the
   native driver would measure: requests after the warmup ones, in send order.
   vLLM's `custom` rows are sent without a client-side chat template. With tool
   prompts, the text is the tool's own random tokens. Lengths match the profile,
-  except that SGLang's `--random-range-ratio` means `[len*r, len]`, which Loom
+  except that SGLang's `--random-range-ratio` means `[len*r, len]`, which Jacamar
   maps from its `[len*(1-r), len*(1+r)]` to within one token.
 - **Arrivals.** The tool samples its own open-loop arrival times from the same
   process and rate, so the schedule differs from `plan.arrivals`
@@ -119,7 +119,7 @@ request:
   usage block when the tool gets one. SGLang on the completions endpoint
   reports the requested length (`meta["output_lens_source"] = "requested"`),
   because asking for a usage chunk there crashes its parser.
-- Window: `[0, duration]`, the tool's own benchmark duration, so Loom's
+- Window: `[0, duration]`, the tool's own benchmark duration, so Jacamar's
   throughput uses the same denominator as the tool. The tool's aggregates are
   kept in `meta["tool_summary"]` for cross-checking.
 - TTFT and ITL follow each tool's chunk rules. vLLM's chat client counts the
@@ -190,7 +190,7 @@ The plug-in slot is `loom_bench.loadgen.external.ExternalTool`:
 2. In `parse`, map the tool's per-request output to the arrays
    `result_from_arrays` takes (`ttfts`, `itls`, `input_lens`, `output_lens`,
    `errors`, plus `start_times`, `latencies` and `queue_times` when available).
-   If the tool exports only aggregates, it can't be used: Loom's metrics need
+   If the tool exports only aggregates, it can't be used: Jacamar's metrics need
    per-request records.
 3. Add a `generator()` factory returning `ExternalLoadGenerator(YourTool())`,
    and register it lazily in `LOAD_GENERATORS` next to `vllm_bench`.

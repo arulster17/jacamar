@@ -1,12 +1,12 @@
 # Competitor benchmarking
 
-Loom benchmarks only infrastructure it runs itself. It ships no tooling, credentials,
+Jacamar benchmarks only infrastructure it runs itself. It ships no tooling, credentials,
 endpoint presets or scripts for load-testing or evaluating third-party inference APIs.
 
 ## Why
 
 Several providers' terms restrict benchmarking or competitive use of their services,
-including Together AI, DeepInfra, and Groq's service agreement. Running Loom's load
+including Together AI, DeepInfra, and Groq's service agreement. Running Jacamar's load
 generator or eval harness against those endpoints could breach those terms, so the
 repository does not make it easy to do.
 

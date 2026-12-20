@@ -1,6 +1,6 @@
 # Why the numbers come out the way they do: roofline and profiling
 
-This page explains Loom's measured latency and throughput from first principles: how
+This page explains Jacamar's measured latency and throughput from first principles: how
 fast the hardware could possibly go (the *roofline*), how close the runs came, and where
 the rest of the time goes. It starts with the plain-language version you can say in an
 interview, then shows the math. Every measured figure names the run it came from; the
@@ -273,7 +273,7 @@ need the draft model and the verification batch in it.
 ## Profiling: measuring where the rest goes
 
 The client-side data can say how much time is beyond the floor, not what it is. A trace
-of the GPU can. Loom captures one through vLLM's built-in torch profiler.
+of the GPU can. Jacamar captures one through vLLM's built-in torch profiler.
 
 **How a profile window works** (`loom_bench/profile/`, experiment `profile:` section):
 
@@ -311,7 +311,7 @@ plain process in the pod's container, so nsys would have to be installed into th
 at pod start and wrap the engine command; CUDA kernel tracing uses CUPTI and needs no
 extra privileges, but CPU sampling needs `perf_event_paranoid` ≤ 2 and GPU hardware
 metrics need admin profiling rights, neither of which RunPod's containers are known to
-grant. Loom uses the torch profiler (no install, kernel-level timing, small traces);
+grant. Jacamar uses the torch profiler (no install, kernel-level timing, small traces);
 nsys stays an option to try on one pod if the torch trace leaves a gap.
 
 ### The profiling run (14d959e5, ran 2026-11-03)
