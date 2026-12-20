@@ -88,7 +88,7 @@ describe("View code snippets", () => {
 
   it("curl quotes the body safely for a POSIX shell and never embeds a key", () => {
     const s = curlSnippet(input);
-    expect(s).toContain("$LOOM_API_KEY");
+    expect(s).toContain("$JACAMAR_API_KEY");
     expect(s).toContain("http://localhost:8080/v1/chat/completions");
     expect(s).toContain(`'\\''`); // the apostrophe in It's
     expect(s).not.toMatch(/loom_sk_/);
@@ -97,7 +97,7 @@ describe("View code snippets", () => {
   it("Python uses the OpenAI SDK with the Loom base URL", () => {
     const s = pythonSnippet(input);
     expect(s).toContain('base_url="http://localhost:8080/v1"');
-    expect(s).toContain('os.environ["LOOM_API_KEY"]');
+    expect(s).toContain('os.environ["JACAMAR_API_KEY"]');
     expect(s).toContain('"content": "It\'s \\"quoted\\"\\nand multi-line"');
     expect(s).toContain("temperature=0.5");
   });

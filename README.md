@@ -26,7 +26,7 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url="https://api.jacamar.dev/v1",
-    api_key=os.environ["LOOM_API_KEY"],
+    api_key=os.environ["JACAMAR_API_KEY"],
 )
 
 stream = client.chat.completions.create(

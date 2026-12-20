@@ -88,7 +88,7 @@ describe("code sample", () => {
 
   it("uses the real base URL, key variable and model id, with the guarded loop", () => {
     expect(code).toContain(`base_url="${base}"`);
-    expect(code).toContain('os.environ["LOOM_API_KEY"]');
+    expect(code).toContain('os.environ["JACAMAR_API_KEY"]');
     expect(code).toContain('model="qwen3-8b"');
     expect(code).toContain("if chunk.choices and chunk.choices[0].delta.content:");
   });
@@ -102,7 +102,7 @@ describe("code sample", () => {
     const marked = CODE_LINES(base)
       .filter((l) => l.highlight)
       .map((l) => l.tokens.map((x) => x.text).join("").trim());
-    expect(marked).toEqual([`base_url="${base}",`, 'api_key=os.environ["LOOM_API_KEY"],', 'model="qwen3-8b",']);
+    expect(marked).toEqual([`base_url="${base}",`, 'api_key=os.environ["JACAMAR_API_KEY"],', 'model="qwen3-8b",']);
   });
 
   it("calls the model tagged Preview", () => {

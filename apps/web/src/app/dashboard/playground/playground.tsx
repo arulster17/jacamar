@@ -230,7 +230,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
             <pre className="max-h-80 overflow-auto rounded-md bg-zinc-900 p-3 text-xs text-zinc-100">
               {showCode === "curl" ? curlSnippet(snippetInput) : pythonSnippet(snippetInput)}
             </pre>
-            <p className="mt-2 text-xs text-zinc-500">Set LOOM_API_KEY to a key from the API keys page.</p>
+            <p className="mt-2 text-xs text-zinc-500">Set JACAMAR_API_KEY to a key from the API keys page.</p>
           </div>
         ) : null}
         <div className="flex-1 space-y-4 overflow-y-auto p-4" aria-live="polite">
