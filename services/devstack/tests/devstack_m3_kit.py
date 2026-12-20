@@ -293,8 +293,9 @@ def full_store() -> dict[str, str | None]:
     `pod-ca-next` (M4-1) exists without a value, as in normal operation. `pod-ca` and
     `poolmgr-client` are a real CA and a client certificate it signed (`kit_pod_ca`).
     `auth` holds `google_id` and `google_secret` as the live secret does, left from the
-    dropped Google sign-in (the owner, 2026-12-20): `loom-deploy` must ignore them, and the
-    secret scans still check that `google_secret` is never rendered or printed.
+    dropped Google sign-in (the owner, 2026-12-20): `loom-deploy` must ignore them. The
+    secret scans still check that `google_secret` is never on a command line or printed,
+    and the strength test checks that neither Google value is rendered.
     The master password holds characters a URL must percent-encode."""
     tok = lambda: "s" + secrets.token_urlsafe(24)  # noqa: E731
     return {

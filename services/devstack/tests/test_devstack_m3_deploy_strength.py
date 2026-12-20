@@ -32,6 +32,7 @@ from devstack_m3_kit import (
     ecr_images,
     full_store,
     site,
+    text_files,
 )
 
 SHA_A = "a1" * 20
@@ -499,7 +500,7 @@ class Rerendered:
     google: dict[str, str]
     web_env_first: dict[str, str]
     web_env_second: dict[str, str]
-    env_texts_second: dict[str, str]
+    root_texts_second: dict[str, str]
     gateway_secrets: set[str]
 
 
@@ -541,12 +542,11 @@ def rerendered() -> Iterator[Rerendered]:
             d.chmod(0o500)
         second = box.deploy("apply", "--release", SHA_A)
         env2 = compose_env_file(web.read_text()) if second.returncode == 0 else {}
+        # Every file under the deploy root (run/loom's env and secrets directories,
+        # compose.env, var/lib/loom), not only the env files.
         texts2: dict[str, str] = {}
         if second.returncode == 0:
-            for p in sorted((box.run_loom / "env").iterdir()):
-                texts2[str(p)] = p.read_text()
-            compose_env = box.run_loom / "compose.env"
-            texts2[str(compose_env)] = compose_env.read_text()
+            texts2 = {str(p): t for p, t in text_files(box.root).items()}
         names = {p.name for p in d.iterdir()} if d.is_dir() else set()
         google = {"google_id": auth["google_id"], "google_secret": auth["google_secret"]}
         yield Rerendered(box, first, second, google, env1, env2, texts2, names)
@@ -571,14 +571,16 @@ def test_web_gets_no_google_settings_even_when_the_auth_secret_has_them(
 ) -> None:
     """Google sign-in was dropped (the owner, 2026-12-20). An `auth` secret that still holds
     `google_id` and `google_secret` (as the live one does) renders without error, web gets
-    no `AUTH_GOOGLE_*`, and neither value is in any rendered env file or compose.env."""
+    no `AUTH_GOOGLE_*`, and neither value is in any file under the deploy root (env files,
+    secret files, compose.env)."""
     assert_exit(rerendered.second, 0)
     env = rerendered.web_env_second
     assert "AUTH_SECRET" in env, sorted(env)
     present = sorted(k for k in env if k.startswith("AUTH_GOOGLE"))
     assert present == [], f"web.env has {present}"
-    texts = rerendered.env_texts_second
-    assert any(path.endswith("web.env") for path in texts), sorted(texts)
+    texts = rerendered.root_texts_second
+    assert any(path.endswith("/env/web.env") for path in texts), sorted(texts)
+    assert any("/secrets/" in path for path in texts), sorted(texts)
     for key, value in rerendered.google.items():
         assert value, key
         for path, text in texts.items():
