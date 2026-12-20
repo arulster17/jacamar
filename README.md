@@ -5,11 +5,13 @@
 
 A faster configuration (engine, precision, GPU) is selected only if it passes the [quality gate](docs/quality-gate.md). This repository holds the platform (gateway, billing, GPU pool manager, dashboard) and the benchmark lab.
 
-- **$0.546 per 1M blended tokens**: Llama 3.3 70B in FP8 on 2x H100 holds 2 req/s within the latency target and passes the quality gate on every task ([results](docs/benchmark-lab.md#headline-results)).
-- **13.83 points** lower on strict tool calling for TensorRT-LLM 1.4.0rc2 than for vLLM (Qwen3-8B, BF16), caught by the quality gate: its tool parser dropped the space Qwen3 writes after `"name":`. Reported as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), fix submitted in [#21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906) ([details](docs/archive/tensorrt-llm.md)).
-- **3.998 ms** median added by the gateway in front of a real GPU pod (limit 10 ms; Qwen3-8B session of 2026-12-14; [details](docs/status.md#qwen3-8b-on-one-l40s)).
-
 <p align="center"><a href="https://jacamar.dev"><img src="docs/img/jacamar-home.png" width="720" alt="The jacamar.dev home page: the headline &quot;Open-weight models. OpenAI-compatible API. Prices set by measurement.&quot; next to a Python example that calls the API with the OpenAI SDK"></a></p>
+
+## What it measured
+
+- The quality gate caught a tool-calling bug in TensorRT-LLM (about 13.8 points lost); reported upstream with a fix submitted ([write-up](docs/writeups/tensorrt-llm-upstream-bug.md)).
+- Llama 3.3 70B in FP8 on 2x H100: about $0.55 per 1M tokens within the latency target, quality gate passed ([results](docs/benchmark-lab.md#headline-results)).
+- The gateway adds about 4 ms median in front of a real GPU pod (limit 10 ms; [details](docs/status.md#qwen3-8b-on-one-l40s)).
 
 ## Quickstart
 
@@ -50,7 +52,7 @@ Goodput: the highest tested request rate within the latency target (p95 time to 
 | Qwen3-8B, BF16, 1x L40S (chat) | 2.213 req/s (fails at 2.449) | $0.1032 | reference | selected |
 | Qwen3-8B, FP8 + FP8 KV cache, 1x L40S (chat) | 5.239 req/s (fails at 5.511) | $0.0467 | inconclusive; failed IFEval on AWS | blocked by the gate |
 
-On AWS the gate also blocked SGLang 0.5.21 for strict tool calling, 11.11 points below vLLM ([result](docs/benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)).
+On AWS the gate also blocked two engines for strict tool calling with Qwen3-8B: SGLang 0.5.21 (11.11 points below vLLM; [result](docs/benchmark-lab.md#qwen3-8b-vllm-vs-sglang-on-aws-g6exlarge-result-fccf9ed3-2026-10-12)) and TensorRT-LLM 1.4.0rc2 in BF16 (13.83 points; reported as [NVIDIA/TensorRT-LLM#21903](https://github.com/NVIDIA/TensorRT-LLM/issues/21903), fix submitted in [#21906](https://github.com/NVIDIA/TensorRT-LLM/pull/21906)).
 
 [All results](docs/benchmark-lab.md#headline-results) · [How the lab measures](docs/benchmark-lab.md#how-the-lab-measures) · [Cost model](docs/cost-model.md) · [Quality gate](docs/quality-gate.md)
 
@@ -64,40 +66,19 @@ On AWS the gate also blocked SGLang 0.5.21 for strict tool calling, 11.11 points
 The platform runs on one EC2 instance with Postgres on RDS, provisioned with Terraform. Package and command names use the internal code name `loom`. Code: `bench/` lab · `services/` platform · `apps/web/` dashboard · `infra/aws/` Terraform · `deploy/` production config.
 
 ```mermaid
-flowchart LR
-  subgraph Lab["Benchmark lab"]
-    Y["experiment YAML + model registry"] --> R["runner: cost estimate, budget guard"]
-    R --> GP["GPU hosts: RunPod pods or AWS EC2 instances, vLLM or SGLang"]
-    R --> MK["simulated engine (free)"]
-    GP --> LG["load search at the latency target"]
-    MK --> LG
-    GP --> EV["quality gate: evals, logprob divergence"]
-    MK --> EV
-    LG --> DB[("results DB")]
-    EV --> DB
-    DB --> RE["reports, compare, reproduce, roofline"]
+flowchart TD
+  CL["client"] --> CD["Caddy"]
+  CD --> GW["gateway"]
+  GW -->|usage events| BL["billing"]
+  GW -->|wake| PM["pool manager"]
+  GW -->|mTLS| PP
+  subgraph Pod["GPU pod"]
+    PP["pod proxy"] --> EN["engine"]
   end
-  subgraph Platform["Platform: jacamar.dev"]
-    subgraph Box["one AWS box"]
-      CD["Caddy (HTTPS)"]
-      CD --> WB["web app: sign-in, keys, playground, usage, billing, models, admin"]
-      CD --> GW["gateway: keys, rate limits, balance reserve"]
-      GW --> RD[("Redis")]
-      GW --> BL["billing: usage stream, double-entry ledger, Stripe (test mode)"]
-      GW -->|mTLS| MP["mock pods on the box (default)"]
-      PM["pool manager: starts and stops pods, leases, pod certificates, idle stop"] --> MP
-    end
-    CL["OpenAI SDK client"] --> CD
-    BR["browser"] --> CD
-    BL --> PG[("Postgres on RDS")]
-    WB --> PG
-    GW -->|mTLS| RP["RunPod GPU pods: pod proxy + vLLM (paid test sessions)"]
-    PM --> RP
-    TF["Terraform + deploy tooling"] -.->|builds| Box
-    TF -.->|builds| PG
-  end
-  RE -.->|prices from measured cost| GW
+  PM -->|starts, stops| Pod
 ```
+
+[Architecture in detail](docs/architecture-overview.md)
 
 ## Run locally
 

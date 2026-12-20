@@ -6,6 +6,7 @@
 - [api.md](api.md): using the API: accounts, models, prices, cold starts, cost headers.
 - [PLAN.md](PLAN.md): decisions, stack, phase plan, Postgres schemas, registry schema, open questions.
 - [architecture.md](architecture.md): Phase 0 components, data flow, module contracts, where each measurement lives.
+- [architecture-overview.md](architecture-overview.md): the benchmark lab and the platform as two diagrams, with what each part does.
 - [phase1-runpod-plan.md](phase1-runpod-plan.md): Phase 1 serving on RunPod: where things run, gateway-to-pod security, replicas, costs, milestones. Results per milestone are in the acceptance records below and in [status.md](status.md).
 - [phase1-contracts.md](phase1-contracts.md): Phase 1 M1 contracts: services and env, schema and ledger, Redis keys and reserve/settle, usage stream, gateway-to-pod, errors, cost headers.
 - [phase1-m1-acceptance.md](phase1-m1-acceptance.md): M1 (the platform on the mock backend): acceptance results, with how to reproduce each for free.
