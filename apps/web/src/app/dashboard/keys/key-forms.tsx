@@ -3,12 +3,14 @@
 import { useActionState, useState } from "react";
 
 import { btn, btnDanger, btnSecondary, input, label } from "@/components/ui";
+import { copyButtonLabel, copyLabel, type CopyResult } from "@/lib/clipboard";
 
 import { createKeyAction, revokeKeyAction } from "./actions";
 
 export function CreateKeyForm() {
   const [state, action, pending] = useActionState(createKeyAction, undefined);
-  const [copied, setCopied] = useState(false);
+  // Keyed by the key it copied: a newly created key shows "Copy" again (copyButtonLabel).
+  const [lastCopy, setLastCopy] = useState<CopyResult>(null);
 
   return (
     <div className="space-y-4">
@@ -43,10 +45,11 @@ export function CreateKeyForm() {
               type="button"
               className={btnSecondary}
               onClick={() => {
-                void navigator.clipboard.writeText(state.plaintext).then(() => setCopied(true));
+                const text = state.plaintext;
+                void copyLabel(text, (s) => navigator.clipboard.writeText(s)).then((l) => setLastCopy({ text, label: l }));
               }}
             >
-              {copied ? "Copied" : "Copy"}
+              <span aria-live="polite">{copyButtonLabel(lastCopy, state.plaintext)}</span>
             </button>
           </div>
         </div>

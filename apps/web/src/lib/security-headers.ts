@@ -21,10 +21,10 @@ export interface CspOptions {
 /**
  * Where a form may submit, including the redirects after a submission (Chrome applies
  * form-action to them): ourselves, then the external pages our server actions redirect
- * to when JavaScript is off (Stripe Checkout; Google sign-in), and the local Stripe stub.
+ * to when JavaScript is off (Stripe Checkout), and the local Stripe stub.
  */
 export function formActionSources(loomDev: boolean): string[] {
-  const sources = ["'self'", "https://checkout.stripe.com", "https://accounts.google.com"];
+  const sources = ["'self'", "https://checkout.stripe.com"];
   if (loomDev) sources.push("http://localhost:*", "http://127.0.0.1:*");
   return sources;
 }

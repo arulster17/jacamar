@@ -465,6 +465,8 @@ def set_up(st: Stack) -> None:
     assert init.returncode == 0, f"secrets init: exit {init.returncode}\n{init.stderr[-3000:]}"
     store = box.load_store()
     auth = json.loads(str(store.get("auth") or "{}"))
+    # The live `auth` secret still holds the Google keys of the dropped Google sign-in (the
+    # owner, 2026-12-20): the apply must start the stack with them in it, and ignore them.
     auth.update(
         google_id="m3prod-test.apps.googleusercontent.com", google_secret="GOCSPX-" + "x" * 28
     )

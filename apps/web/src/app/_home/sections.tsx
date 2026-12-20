@@ -9,24 +9,26 @@ import { btnMain, container, fieldLabel, h2, h2Small, mono, tableHeadText, textL
 
 const figure = `${mono} text-home-text`;
 
-/** One of the lab's two rules: its limits as figures, then the rule in a sentence. */
+/** One of the lab's two rules: its limits as figures (if it shows any), then the rule in a sentence. */
 function RuleGroup({ group, children }: { group: LimitGroup; children: ReactNode }) {
   return (
     <div className="border-t border-home-line pt-5">
       <p className={`${mono} text-[12px] tracking-[0.06em] text-home-muted uppercase`}>{group.label}</p>
-      <div className="mt-3 flex gap-8">
-        {group.figures.map((f) => (
-          <div key={f.value} className="flex flex-col gap-1.5">
-            <p
-              className={`${mono} text-[clamp(26px,3.2vw,34px)] leading-none font-medium tracking-[-0.03em] whitespace-nowrap`}
-            >
-              {f.value}
-              <span className="text-[16px] tracking-normal text-home-muted">{f.unit}</span>
-            </p>
-            <p className="text-[13px] text-home-muted">{f.caption}</p>
-          </div>
-        ))}
-      </div>
+      {group.figures.length === 0 ? null : (
+        <div className="mt-3 flex gap-8">
+          {group.figures.map((f) => (
+            <div key={f.value} className="flex flex-col gap-1.5">
+              <p
+                className={`${mono} text-[clamp(26px,3.2vw,34px)] leading-none font-medium tracking-[-0.03em] whitespace-nowrap`}
+              >
+                {f.value}
+                <span className="text-[16px] tracking-normal text-home-muted">{f.unit}</span>
+              </p>
+              <p className="text-[13px] text-home-muted">{f.caption}</p>
+            </div>
+          ))}
+        </div>
+      )}
       <p className="mt-4 max-w-[52ch] text-[15px] text-pretty text-home-muted">{children}</p>
     </div>
   );
@@ -239,7 +241,7 @@ export function Results() {
       <div className={`${container} flex flex-col gap-10 py-16 lg:py-24`}>
         <div className="flex flex-wrap items-baseline-last justify-between gap-x-12 gap-y-4">
           <h2 id="results-heading" className={h2}>
-            Measured, then priced.
+            Measured before priced.
           </h2>
           <a href={RESULTS_URL} className={`${textLink} inline-flex min-h-11 items-center font-semibold underline`}>
             See all results
@@ -251,7 +253,8 @@ export function Results() {
             target. Every price is set at that load.
           </RuleGroup>
           <RuleGroup group={LIMITS[1]}>
-            A faster config is selected only if it passes the quality gate against BF16. On Qwen3 8B chat, FP8 weights
+            A faster config is selected only if it passes the quality gate: its next-token probabilities and task
+            scores are compared with BF16&apos;s. On Qwen3 8B chat, FP8 weights
             with an FP8 KV cache held <span className={figure}>{METHOD_FIGURES.loadRatio}</span> BF16&apos;s load for{" "}
             <span className={figure}>{METHOD_FIGURES.costShare}</span> of its blended cost. Its gate was inconclusive on
             RunPod and failed IFEval on AWS, so it was not selected.

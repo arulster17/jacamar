@@ -19,6 +19,7 @@ import {
   RESULTS_URL,
   SAMPLE_MODEL_ID,
   codeText,
+  heroStatusLine,
   homeModels,
 } from "./content";
 
@@ -63,6 +64,21 @@ describe("homeModels", () => {
   it("omits a reviewed id the catalog no longer offers", () => {
     const ids = homeModels(catalog.filter((m) => m.id !== "llama-3.3-70b-instruct-fp8")).map((m) => m.id);
     expect(ids).toEqual(["qwen3-8b"]);
+  });
+});
+
+describe("heroStatusLine", () => {
+  it("names the HOME_MODELS rows by their short names", () => {
+    expect(heroStatusLine()).toBe(
+      "Today the public API answers from a mock engine; Qwen3 8B and Llama 3.3 70B have run on real GPUs in paid test sessions.",
+    );
+  });
+
+  it("names the catalog's model for each row (the short name starts its display name)", () => {
+    for (const spec of HOME_MODELS) {
+      const m = catalog.find((c) => c.id === spec.id)!;
+      expect(m.displayName.startsWith(spec.shortName), spec.id).toBe(true);
+    }
   });
 });
 

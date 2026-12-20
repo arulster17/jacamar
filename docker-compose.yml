@@ -387,8 +387,6 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-loom-dev-auth-secret-not-for-production}
       AUTH_URL: http://localhost:${LOOM_WEB_PORT:-3000}
       AUTH_TRUST_HOST: "true"
-      AUTH_GOOGLE_ID: ${AUTH_GOOGLE_ID:-}
-      AUTH_GOOGLE_SECRET: ${AUTH_GOOGLE_SECRET:-}
       EMAIL_SERVER: smtp://mailpit:1025
       EMAIL_FROM: Loom <login@loom.localhost>
       # Comma-separated emails granted admin at sign-in (contracts §4).

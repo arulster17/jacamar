@@ -2,25 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { copyLabel, type CopyLabel } from "@/lib/clipboard";
+
 import { focusRingInset } from "./styles";
 
-export type CopyLabel = "Copy" | "Copied" | "Copy failed";
+export { copyLabel, type CopyLabel };
 
 /** How long "Copied" or "Copy failed" stays before the label goes back to "Copy". */
 export const RESET_MS = 2000;
-
-/**
- * Writes `text` with `write` and gives the label to show: "Copied", or "Copy failed" when
- * the write rejects or throws (no clipboard in an insecure context, permission denied).
- */
-export async function copyLabel(text: string, write: (s: string) => Promise<void>): Promise<CopyLabel> {
-  try {
-    await write(text);
-    return "Copied";
-  } catch {
-    return "Copy failed";
-  }
-}
 
 /** Copies `text` (the code sample's exact text) and says "Copied" for 2 s. */
 export function CopyButton({ text }: { text: string }) {

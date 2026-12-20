@@ -154,8 +154,25 @@ describe("home page with a brand", () => {
     expect(start).toBeGreaterThan(-1);
     const hero = text(html.slice(start, html.indexOf('id="pricing"')));
     expect(hero).toContain(
-      "Today the public API answers from a mock engine; both models have run on real GPUs in paid test sessions.",
+      "Today the public API answers from a mock engine; Qwen3 8B and Llama 3.3 70B have run on real GPUs in paid test sessions.",
     );
+  });
+
+  it("names the models in that line even when the catalog cannot be read", () => {
+    expect(text(render("Acme Test", null))).toContain(
+      "Qwen3 8B and Llama 3.3 70B have run on real GPUs in paid test sessions.",
+    );
+  });
+
+  it("heads the results Measured before priced, with the latency target and a gate rule without numbers", () => {
+    const results = text(byId(html, "results"));
+    expect(text(part(byId(html, "results"), "h2"))).toBe("Measured before priced.");
+    expect(results).toContain("Latency target, p95");
+    expect(results).toMatch(/1 s to first token/);
+    expect(results).toMatch(/50 ms per output token/);
+    expect(results).toContain("Quality gate, against BF16");
+    expect(results).toContain("A faster config is selected only if it passes the quality gate");
+    for (const s of ["nats", "0.05", "KL divergence", "top-1", "hard limits"]) expect(results).not.toContain(s);
   });
 
   it("does not present the GPU path as what serves the public API today", () => {

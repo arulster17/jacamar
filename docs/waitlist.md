@@ -1,25 +1,14 @@
-# Waitlist signups
+# Waitlist (dropped)
 
-Signups from the waitlist form on the public results page, recorded as a demand signal.
+The waitlist was dropped (the owner's decision, 2026-12-20), together with the results
+site it was part of ([site.md](site.md)). There is no waitlist form, no backend and no
+signups to count.
 
-**No waitlist backend is live yet.** Until `waitlist.action_url` is set in
-`site/config.yaml`, the results page shows "Waitlist opens soon" and no form (see
-[site.md](site.md#waitlist-endpoint)). The backend is still to be chosen: a form
-service (Formspree, Buttondown) or a small Loom endpoint writing to the
-`waitlist_signups` table.
-
-Record a count with `loom_bench.site.waitlist.record_count`, taking it from
-`waitlist_count(session)` when signups are in `waitlist_signups`, or from the form
-service's dashboard otherwise. Recording the same source twice on one date replaces
-that row.
-
-```python
-from loom_bench.site import record_count, waitlist_count
-from loom_bench.store.db import session_scope
-
-with session_scope() as s:
-    record_count(None, waitlist_count(s), "waitlist_signups table")
-```
+The bench test `test_repo_waitlist_doc_has_an_empty_table`
+(`bench/tests/site/test_site_waitlist.py`) still reads this file: it looks for the words
+"No waitlist backend is live yet" and the empty table below. Both stay because that test
+reads them; they are not a plan. Whether the leftover waitlist code (and this test) is
+removed is not decided yet (an open question to the owner).
 
 | Date | Count | Source |
 |---|---|---|
