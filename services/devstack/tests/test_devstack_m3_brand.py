@@ -3,8 +3,10 @@
 The name is undecided: it comes from `LOOM_BRAND_NAME` at request time, or a sentence is
 reworded without one. A scan of the string literals and JSX text of `apps/web/src`
 (tests excluded), billing's `stripe_api.py` and `loom_platform/errors.py` finds no
-`Loom` other than in `X-Loom-*` header names. Not user-facing, so not scanned: comments,
-docstrings and identifiers (`LoomEnv`, `loom_sk_`, `LOOM_*`). The web half (the title
+`Loom` other than in `X-Loom-*` header names (internal ones, such as the pod token; the
+client headers are `X-Jacamar-*` since 2026-12-20, and this scan does not look for that
+name). Not user-facing, so not scanned: comments, docstrings and identifiers (`LoomEnv`,
+`LOOM_*`). The web half (the title
 template, the sign-in heading, the headers with and without the name) is in
 `apps/web/src/app/brand-name.test.ts`.
 """

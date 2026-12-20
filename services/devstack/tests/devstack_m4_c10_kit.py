@@ -48,7 +48,7 @@ from loom_devstack.m4_session import (
 )
 
 REPO = Path(__file__).resolve().parents[3]
-KEY = "loom_sk_c10tenantsecret"
+KEY = "jac_sk_c10tenantsecret"
 TOKEN = "podtoken-c10secret"
 RATE_8B = 2.213363839400643  # reports/8b-config-sweep-v1/leaderboard.csv, bf16 on chat-sharegpt
 WORDS = (

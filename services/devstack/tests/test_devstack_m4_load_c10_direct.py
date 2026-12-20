@@ -13,6 +13,7 @@ import contextlib
 import importlib
 import json
 import os
+import re
 import signal
 import socket
 import stat
@@ -28,7 +29,7 @@ import pytest
 from loom_devstack import m4_c10_direct as direct
 
 TOKEN = "podtoken-direct-secret"
-KEY = "loom_sk_gatewaypathsecret"
+KEY = "jac_sk_gatewaypathsecret"
 SECRET_PROMPT = "the quick secret prompt text"
 
 
@@ -83,7 +84,7 @@ class Server:
 
     def __init__(self, *, refuse_salt: bool = False, request_ids: bool = False) -> None:
         self.refuse_salt = refuse_salt
-        self.request_ids = request_ids  # answer `X-Loom-Request-Id: gw-<n>`, as the gateway
+        self.request_ids = request_ids  # answer `X-Jacamar-Request-Id: gw-<n>`, as the gateway
         self.accepted = 0
         self.bodies: list[dict[str, Any]] = []
         self.headers: list[dict[str, str]] = []
@@ -197,7 +198,7 @@ class Server:
                     )
                     await writer.drain()
                     continue
-                rid = f"x-loom-request-id: gw-{len(self.bodies)}\r\n" if self.request_ids else ""
+                rid = f"x-jacamar-request-id: gw-{len(self.bodies)}\r\n" if self.request_ids else ""
                 writer.write(
                     b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
                     + rid.encode()
@@ -443,6 +444,23 @@ def test_upstream_payload_equals_what_the_gateway_sends(
     sent = json.loads(prep.upstream_body)
     ours = direct.upstream_payload(dict(body, stream_options={"include_usage": True}), endpoint)
     assert ours == sent
+
+
+GATEWAY_SRC = Path(__file__).resolve().parents[2] / "gateway" / "src" / "loom_gateway"
+
+
+def test_the_request_id_headers_are_the_gateways() -> None:
+    """The direct path sends the pod the request id header the gateway's upstream request
+    carries (`loom_gateway.proxy`), and the gateway path reads the one the gateway answers
+    a client with (`loom_gateway.app`): two names since the owner's decision 3 of
+    2026-12-20 (the client header renamed, the upstream one kept)."""
+    proxy = (GATEWAY_SRC / "proxy.py").read_text(encoding="utf-8")
+    pod = re.escape(f'"{direct.POD_REQUEST_ID_HEADER}"')
+    assert re.search(pod + r"\s*:\s*str\(ctx\.request_id\)", proxy)
+    app = (GATEWAY_SRC / "app.py").read_text(encoding="utf-8").lower()
+    assert f'"{direct.GATEWAY_REQUEST_ID_HEADER.lower()}"' in app
+    assert f'"{direct.POD_REQUEST_ID_HEADER.lower()}"' not in app  # no longer the answer's
+    assert direct.POD_REQUEST_ID_HEADER.lower() != direct.GATEWAY_REQUEST_ID_HEADER.lower()
 
 
 # ---------------------------------------------------------------------------- a repetition

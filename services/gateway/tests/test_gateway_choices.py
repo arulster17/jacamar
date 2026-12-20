@@ -130,7 +130,7 @@ async def test_n_choices_complete_stream_and_non_stream(make_stack, certs):
         usage["prompt_tokens"],
         usage["completion_tokens"],
     )
-    assert int(r.headers["X-Loom-Cost-Micros"]) == non_stream.cost_micros
+    assert int(r.headers["X-Jacamar-Cost-Micros"]) == non_stream.cost_micros
     assert stream.status == "ok"
     assert stream.completion_tokens == final["usage"]["completion_tokens"]
     assert stream.cost_micros == final["usage"]["cost_micros"]

@@ -79,6 +79,7 @@ import httpx
 import psycopg
 import redis
 
+from loom_platform import apikeys
 from loom_platform.ledger import STRIPE_CLEARING
 from loom_platform.limiter import org_key
 
@@ -330,10 +331,18 @@ def sign_in(stack: Stack, email: str) -> Browser:
     return b
 
 
+def unknown_well_formed_key() -> str:
+    """A key of the current format (`apikeys.KEY_LEN` characters, it passes the format
+    check) that no `api_keys` row holds: M1 item j's unknown key."""
+    return apikeys.KEY_TAG + "A" * apikeys.LOOKUP_LEN + "_" + "B" * apikeys.SECRET_LEN
+
+
 def create_key(b: Browser, name: str) -> str:
     r = b.submit("/dashboard/keys", lambda f: f.has("name", "spend_limit"), {"name": name})
     check(r.status_code == 200, f"create key: {r.status_code}")
-    m = re.search(r'data-testid="new-key"[^>]*>(loom_sk_[A-Za-z0-9_]+)<', r.text)
+    m = re.search(
+        rf'data-testid="new-key"[^>]*>({re.escape(apikeys.KEY_TAG)}[A-Za-z0-9_]+)<', r.text
+    )
     check(m, f"create key: no key shown; errors {page_errors(r.text)}")
     assert m is not None
     return m.group(1)
@@ -841,11 +850,11 @@ def sdk_chat(client: Any, model: str, prompt: str, *, stream: bool, max_tokens: 
         )
         resp = raw.parse()
         u = resp.usage
-        cost = int(raw.headers["x-loom-cost-micros"])
+        cost = int(raw.headers["x-jacamar-cost-micros"])
         check(cost == u.model_extra.get("cost_micros"), "cost header != usage.cost_micros")
         cached = (u.prompt_tokens_details.cached_tokens or 0) if u.prompt_tokens_details else 0
         return Call(
-            raw.headers["x-loom-request-id"],
+            raw.headers["x-jacamar-request-id"],
             model,
             u.prompt_tokens,
             u.completion_tokens,
@@ -870,7 +879,7 @@ def sdk_chat(client: Any, model: str, prompt: str, *, stream: bool, max_tokens: 
     assert usage is not None
     cached = (usage.prompt_tokens_details.cached_tokens or 0) if usage.prompt_tokens_details else 0
     return Call(
-        raw.headers["x-loom-request-id"],
+        raw.headers["x-jacamar-request-id"],
         model,
         usage.prompt_tokens,
         usage.completion_tokens,
@@ -885,12 +894,12 @@ def sdk_completion(client: Any, model: str, prompt: str) -> Call:
     resp = raw.parse()
     u = resp.usage
     return Call(
-        raw.headers["x-loom-request-id"],
+        raw.headers["x-jacamar-request-id"],
         model,
         u.prompt_tokens,
         u.completion_tokens,
         0,
-        int(raw.headers["x-loom-cost-micros"]),
+        int(raw.headers["x-jacamar-cost-micros"]),
         resp.choices[0].text,
     )
 
@@ -1130,7 +1139,7 @@ class Acceptance:
             "POST", "/api/playground/chat", json=body, headers={"Origin": b.web}
         ) as r:
             check(r.status_code == 200, f"playground: {r.status_code}")
-            rid = r.headers["x-loom-request-id"]
+            rid = r.headers["x-jacamar-request-id"]
             for ev in sse_events(r.iter_lines()):
                 if isinstance(ev, dict):
                     if ev.get("usage"):
@@ -1181,7 +1190,7 @@ class Acceptance:
             ) as r,
         ):
             check(r.status_code == 200, f"abort stream: {r.status_code}")
-            rid = r.headers["x-loom-request-id"]
+            rid = r.headers["x-jacamar-request-id"]
             for ev in sse_events(r.iter_lines()):
                 if isinstance(ev, dict) and ev.get("choices"):
                     last_seen = ev.get("usage")
@@ -1254,7 +1263,7 @@ class Acceptance:
             ) as r,
         ):
             check(r.status_code == 200, f"kill stream: {r.status_code}")
-            rid2 = r.headers["x-loom-request-id"]
+            rid2 = r.headers["x-jacamar-request-id"]
             content = 0
             for ev in sse_events(r.iter_lines()):
                 events.append(ev)
@@ -1342,7 +1351,7 @@ class Acceptance:
             ) as r,
         ):
             check(r.status_code == 200, f"slow reader: {r.status_code}")
-            rid = r.headers["x-loom-request-id"]
+            rid = r.headers["x-jacamar-request-id"]
             # Held in a name, not iterated as a temporary: `break` drops a temporary
             # generator, closing it closes the generators under it down to httpcore's,
             # and httpcore then closes the connection: a client that hung up
@@ -1570,8 +1579,8 @@ class Acceptance:
                 async with http.stream("POST", url, json=body, headers=hdr) as resp:
                     statuses[str(resp.status_code)] += 1
                     if resp.status_code == 200:
-                        ids.append(resp.headers["x-loom-request-id"])
-                        max_costs.append(int(resp.headers["x-loom-max-cost-micros"]))
+                        ids.append(resp.headers["x-jacamar-request-id"])
+                        max_costs.append(int(resp.headers["x-jacamar-max-cost-micros"]))
                         # A third of the streams hang up early (aborted, billed partially).
                         if stream and n % 2 == 0:
                             async for _ in resp.aiter_lines():
@@ -1751,7 +1760,7 @@ class Acceptance:
                 check(err["code"] == "model_unavailable", f"cold: code {err['code']}")
                 check("temporarily unavailable" in err["message"], f"message {err['message']!r}")
                 retry_after = int(r.headers["retry-after"])
-                rid = r.headers["x-loom-request-id"]
+                rid = r.headers["x-jacamar-request-id"]
                 states = []
                 seen = None
                 while time.monotonic() - t0 < 90:
@@ -1871,7 +1880,7 @@ class Acceptance:
             check(s == 404, f"Bob GET {path}: {s}")
             checks[f"GET {path}"] = str(s)
         # Bob's pages and CSV show nothing of Alice's.
-        a_prefix = a_key[:20]
+        a_prefix = a_key[: apikeys.PREFIX_LEN]  # the stored prefix (api_keys.prefix)
         for path in ("/dashboard/keys", "/dashboard/usage", "/api/usage.csv", "/dashboard"):
             text = bob.get(path).text
             check(a_prefix not in text and "acceptance" not in text, f"{path} leaks Alice's key")
@@ -1921,7 +1930,8 @@ class Acceptance:
             name = docker("inspect", "-f", "{{.Name}}", cid).strip().lstrip("/")
             for c in self.report.canaries:
                 if c in text:
-                    hits.setdefault(name, []).append(c[:24])
+                    # A key's stored prefix, its `_` and 3 secret characters, at most.
+                    hits.setdefault(name, []).append(c[: apikeys.PREFIX_LEN + 4])
         res.numbers.update(
             containers=len(ids),
             log_lines=lines,
@@ -1948,16 +1958,17 @@ class Acceptance:
             check(r.status_code == 200, f"long prompt: {r.status_code} {r.text[:200]}")
             usage = r.json()["usage"]
             check(usage["prompt_tokens"] > 16_384, f"long prompt: {usage['prompt_tokens']}")
-            row = self.db.usage([r.headers["x-loom-request-id"]])[r.headers["x-loom-request-id"]]
+            rid = r.headers["x-jacamar-request-id"]
+            row = self.db.usage([rid])[rid]
             check(row["status"] == "ok", f"long prompt: status {row['status']}")
             check(
-                int(r.headers["x-loom-max-cost-micros"]) >= row["cost_micros"],
+                int(r.headers["x-jacamar-max-cost-micros"]) >= row["cost_micros"],
                 "long prompt: cost above its reservation",
             )
             res.numbers["long_prompt"] = {
                 "prompt_tokens": usage["prompt_tokens"],
                 "completion_tokens": usage["completion_tokens"],
-                "reserved_micros": int(r.headers["x-loom-max-cost-micros"]),
+                "reserved_micros": int(r.headers["x-jacamar-max-cost-micros"]),
                 "cost_micros": row["cost_micros"],
             }
 
@@ -1973,7 +1984,7 @@ class Acceptance:
 
         # 3. An unknown key is refused before its (never sent) 1 MB body.
         root = httpx.URL(self.stack.gateway_root)
-        unknown = "loom_sk_" + "A" * 12 + "_" + "B" * 40
+        unknown = unknown_well_formed_key()
         with socket.create_connection((root.host, root.port or 80), timeout=10) as s:
             s.sendall(
                 b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
@@ -2131,7 +2142,7 @@ class Acceptance:
             ) as r,
         ):
             check(r.status_code == 200, f"stream: {r.status_code}")
-            rid = r.headers["x-loom-request-id"]
+            rid = r.headers["x-jacamar-request-id"]
             content = 0
             for ev in sse_events(r.iter_lines()):
                 events.append(ev)
@@ -2193,7 +2204,7 @@ class Acceptance:
                 ) as r,
             ):
                 check(r.status_code == 200, f"stream: {r.status_code}")
-                rid = r.headers["x-loom-request-id"]
+                rid = r.headers["x-jacamar-request-id"]
                 content = 0
                 for ev in sse_events(r.iter_lines()):
                     events.append(ev)
@@ -2286,7 +2297,7 @@ class Acceptance:
                     time.sleep(min(int(r.headers.get("retry-after", "1")), 2))
             check(r.status_code == 200, f"after FLUSHALL: never served ({statuses[-5:]})")
             served_after = time.monotonic() - t0
-            rid = r.headers["x-loom-request-id"]
+            rid = r.headers["x-jacamar-request-id"]
             row = self.db.usage([rid], timeout_s=60)[rid]  # billing recreated its group
             check(row["status"] == "ok", f"after FLUSHALL: status {row['status']}")
             _, pg_usage, _ = self.db.balance(org)

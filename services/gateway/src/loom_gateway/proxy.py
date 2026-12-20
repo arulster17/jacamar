@@ -108,8 +108,8 @@ async def wait_background(timeout_s: float) -> int:
 
 def cost_headers(cost: int) -> dict[str, str]:
     return {
-        "X-Loom-Cost-Micros": str(cost),
-        "X-Loom-Cost-USD": f"{cost // 1_000_000}.{cost % 1_000_000:06d}",
+        "X-Jacamar-Cost-Micros": str(cost),
+        "X-Jacamar-Cost-USD": f"{cost // 1_000_000}.{cost % 1_000_000:06d}",
     }
 
 

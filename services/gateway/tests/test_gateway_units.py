@@ -8,6 +8,7 @@ import logging
 
 import pytest
 
+from loom_gateway.authn import Authenticator
 from loom_gateway.logs import JsonFormatter
 from loom_gateway.metrics import GatewayMetrics
 from loom_gateway.proxy import _engine_error, cost_headers
@@ -15,6 +16,7 @@ from loom_gateway.request_body import Prepared, parse_json_object, prepare
 from loom_gateway.routing import Router
 from loom_gateway.settings import GatewaySettings
 from loom_gateway.sse import ChunkRewriter, client_usage, sse_payloads, token_counts
+from loom_platform.apikeys import is_well_formed
 from loom_platform.errors import ApiError
 from loom_platform.pool import PoolState, Replica
 from loom_platform.pricing import Price, cost_micros, max_cost_micros, prompt_tokens_upper_bound
@@ -285,9 +287,21 @@ def test_cold_start_estimates():
 
 
 def test_cost_headers():
-    assert cost_headers(261) == {"X-Loom-Cost-Micros": "261", "X-Loom-Cost-USD": "0.000261"}
-    assert cost_headers(12_345_678)["X-Loom-Cost-USD"] == "12.345678"
-    assert cost_headers(0)["X-Loom-Cost-USD"] == "0.000000"
+    assert cost_headers(261) == {"X-Jacamar-Cost-Micros": "261", "X-Jacamar-Cost-USD": "0.000261"}
+    assert cost_headers(12_345_678)["X-Jacamar-Cost-USD"] == "12.345678"
+    assert cost_headers(0)["X-Jacamar-Cost-USD"] == "0.000000"
+
+
+async def test_old_loom_key_is_refused_by_its_shape():
+    # A key of the old format, well formed under the old tag (61 characters). No old key
+    # is accepted: it is refused as malformed, before any cache or database lookup (the
+    # authenticator here has neither, so a lookup would raise something else).
+    old = "loom_sk_" + "a" * 12 + "_" + "b" * 40
+    assert len(old) == 61 and not is_well_formed(old)
+    auth = Authenticator(None, None, redis_ttl_s=4, local_ttl_s=1.0)  # type: ignore[arg-type]
+    with pytest.raises(ApiError) as e:
+        await auth.authenticate(f"Bearer {old}")
+    assert (e.value.status, e.value.code) == (401, "invalid_api_key")
 
 
 def test_engine_error_mapping():

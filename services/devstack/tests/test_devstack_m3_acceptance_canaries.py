@@ -19,8 +19,11 @@ import pytest
 
 from loom_devstack import m3_acceptance as m3
 from loom_devstack.acceptance import AcceptanceError, ItemResult, Report, Stack
+from loom_platform import apikeys
 
-CANARIES = {"m1canary0011223344556677", "loom_sk_" + "b" * 40}
+# A well-formed key (the current format) among the canaries.
+KEY = apikeys.KEY_TAG + "b" * apikeys.LOOKUP_LEN + "_" + "c" * apikeys.SECRET_LEN
+CANARIES = {"m1canary0011223344556677", KEY}
 
 DOCKER = r"""#!__PYTHON__ -IS
 import json, sys
@@ -119,7 +122,10 @@ def test_a_canary_in_a_container_log_fails_m3_i_and_no_file_is_written(
 
 def test_a_key_in_a_container_log_fails_m3_i(tools: Path) -> None:
     """Keys are canaries too (§10 m3-i: no API key in any container's logs)."""
-    key = next(c for c in CANARIES if c.startswith("loom_sk_"))
-    (tools / "logs.json").write_text(json.dumps({"gateway": f"auth {key}\n"}))
-    with pytest.raises(AcceptanceError):
+    assert apikeys.is_well_formed(KEY)
+    (tools / "logs.json").write_text(json.dumps({"gateway": f"auth {KEY}\n"}))
+    with pytest.raises(AcceptanceError) as e:
         acceptance(tools).item_m3_i(ItemResult("m3-i", "logs"))
+    # The hit names the key by its stored prefix, its `_` and 3 secret characters only.
+    shown = KEY[: apikeys.PREFIX_LEN] + "_ccc"
+    assert f"'{shown}'" in str(e.value) and KEY[: len(shown) + 1] not in str(e.value)

@@ -100,7 +100,7 @@ class FullStream:
                 ) as r,
             ):
                 self.status = r.status_code
-                self.request_id = r.headers.get("x-loom-request-id")
+                self.request_id = r.headers.get("x-jacamar-request-id")
                 async for line in r.aiter_lines():
                     if not line.startswith("data: "):
                         continue

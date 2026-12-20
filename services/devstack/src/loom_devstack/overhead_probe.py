@@ -27,7 +27,7 @@ the measured times. Nothing is subtracted from either path. The probe stops afte
 first epoch whose rotation was not verified (`stopped_early`): that result cannot pass,
 and each further epoch could spend `ROTATE_WINDOW_S` more on hang-ups.
 
-    python overhead_probe.py --api-key loom_sk_... --pairs 300
+    python overhead_probe.py --api-key jac_sk_... --pairs 300
 """
 
 from __future__ import annotations

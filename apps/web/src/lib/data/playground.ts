@@ -74,7 +74,7 @@ export async function getPlaygroundKey(ctx: OrgContext): Promise<string> {
 
 /**
  * The `cloud` of one of the caller's own playground requests (`usage_events.id` is the
- * gateway's X-Loom-Request-Id), or null while billing has not stored its event yet, or if
+ * gateway's X-Jacamar-Request-Id), or null while billing has not stored its event yet, or if
  * it is not the caller's. Bounded to the last day so only recent partitions are read.
  */
 export async function playgroundRequestCloud(ctx: OrgContext, requestId: string, db: Db = getPool()): Promise<string | null> {
