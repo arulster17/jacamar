@@ -62,7 +62,7 @@ export function curlSnippet(i: SnippetInput): string {
   );
   return [
     `curl ${i.apiBase}/chat/completions \\`,
-    `  -H "Authorization: Bearer $LOOM_API_KEY" \\`,
+    `  -H "Authorization: Bearer $JACAMAR_API_KEY" \\`,
     `  -H "Content-Type: application/json" \\`,
     `  -d ${shellSingleQuote(body)}`,
   ].join("\n");
@@ -80,7 +80,7 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url=${py(i.apiBase)},
-    api_key=os.environ["LOOM_API_KEY"],
+    api_key=os.environ["JACAMAR_API_KEY"],
 )
 
 stream = client.chat.completions.create(

@@ -55,7 +55,7 @@ export default async function OverviewPage() {
         </p>
         <pre className="mt-3 overflow-x-auto rounded-md bg-zinc-900 p-3 text-xs text-zinc-100">
           {`curl ${publicApiBase()}/chat/completions \\
-  -H "Authorization: Bearer $LOOM_API_KEY" \\
+  -H "Authorization: Bearer $JACAMAR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"model": "qwen3-8b", "messages": [{"role": "user", "content": "Hello"}]}'`}
         </pre>
