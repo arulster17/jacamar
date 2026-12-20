@@ -16,7 +16,7 @@ removed. Nothing below is a plan to publish.
 | `bench/src/loom_bench/site/` | The builder: `export_snapshot`, `build_site`, `load_snapshot`, the page templates, and the waitlist helpers `waitlist_count` and `record_count` |
 | `bench` CLI: `bench site export`, `bench site build`, `bench waitlist count` | The commands that drive it |
 | `site/config.yaml`, `site/data/` | The builder's settings (its `waitlist` block has `action_url: null`; `publish.experiments` is empty) and an empty snapshot |
-| `.github/workflows/site.yml` | Builds the site on pushes to `main` that touch it; its deploy job runs only if the repository variable `LOOM_PAGES_ENABLED` is `true`, which is not set |
+| `.github/workflows/site.yml` | Builds the site on pushes to `main` that touch it; its deploy job runs only if the repository variable `LOOM_PAGES_ENABLED` is `true`, which is not set (`gh variable list`, 2026-12-20) |
 | `waitlist_signups` table, `add_waitlist_signup` | The bench results store's table and helper for signups; nothing writes to it |
 | `bench/tests/site/` | The builder's tests |
 
@@ -43,8 +43,9 @@ Not done: the site is not published (above). Results are written up in
 
 ## Deployment
 
-None. GitHub Pages was never enabled and `LOOM_PAGES_ENABLED` was never set, so the
-workflow's deploy job has never run. The workflow is to be removed with the builder.
+None. GitHub Pages is not enabled on the repository (its Pages API answers 404,
+2026-12-20) and `LOOM_PAGES_ENABLED` is not set, so the workflow's deploy job is skipped.
+The workflow is to be removed with the builder.
 
 ## Waitlist endpoint
 
