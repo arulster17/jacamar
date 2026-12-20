@@ -66,6 +66,7 @@ On AWS the gate also blocked two engines for strict tool calling with Qwen3-8B: 
 The platform runs on one EC2 instance with Postgres on RDS, provisioned with Terraform. Package and command names use the internal code name `loom`. Code: `bench/` lab · `services/` platform · `apps/web/` dashboard · `infra/aws/` Terraform · `deploy/` production config.
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 15}}}%%
 flowchart LR
   CL["Client"] --> GW["Gateway"]
   GW -->|usage| BL["Billing"]
