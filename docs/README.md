@@ -26,7 +26,7 @@
 - [perf/roofline-and-profiling.md](perf/roofline-and-profiling.md): why the numbers come out as they do: decode-step floors (`bench roofline`), achieved share per config, the fp8-kv8 2.4x explained, engine profile windows (`profile:`, `bench profile analyze`).
 - [cost-model.md](cost-model.md): $/1M tokens at SLO: goodput, allocation, CIs, what the hourly price includes, margins.
 - [perf/speculative-decoding.md](perf/speculative-decoding.md): speculative decoding in plain words, the Qwen3-8B n-gram vs EAGLE3 study (measured, 53e4c107) and why EAGLE3 did not help the 70B on 4x L40S.
-- [site.md](site.md): the public results site: snapshot export, build, deployment, waitlist form.
+- [site.md](site.md): the static results site, dropped and never published (the owner's decision, 2026-12-20): what its code still in the repository does.
 
 ## Write-ups
 
@@ -56,4 +56,4 @@
 ## Policy
 
 - [legal/competitor-benchmarking.md](legal/competitor-benchmarking.md): no tooling for third-party APIs; public list prices only.
-- [waitlist.md](waitlist.md): waitlist signup counts, recorded as a demand signal.
+- [waitlist.md](waitlist.md): the waitlist, dropped with the results site (the owner's decision, 2026-12-20).

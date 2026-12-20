@@ -17,7 +17,7 @@ How the lab measures, and what it found: [benchmark-lab.md](benchmark-lab.md#how
 - It has swept engines (vLLM, SGLang), precisions and GPUs on RunPod and AWS.
 - For each setup it finds the highest load held within the latency target, prices it per 1M tokens and gates it on quality.
 - Every run records its config hash and full provenance, and `bench reproduce <id>` re-runs a stored run.
-- Of its 19 acceptance items, 16 met, 1 changed by a recorded decision, 1 deferred to a later phase by the original project brief, and 1 partly done (the results site, below) ([record](phase0-acceptance.md)).
+- Of its 19 acceptance items, 16 met, 1 changed by a recorded decision, 1 deferred to a later phase by the original project brief, and 1 partly done: the results site, never published and since dropped (the owner's decision, 2026-12-20; [site.md](site.md)) ([record](phase0-acceptance.md)).
 
 ### The platform on a laptop with mock GPUs (M1)
 
@@ -108,10 +108,12 @@ Of the five, the f6ed82b miss is the one that bears on the pod-hop allowance bel
 - The lab's paid smoke run has not yet passed end to end on v2, and some v2 checks have never been seen live ([spec](runpod-v2-migration-spec.md), §9).
 - Re-running the headline findings by id: not possible. The database of the first 41 experiments was lost, and the reports' `bench reproduce` lines name runs from it; their config hashes and image digests stay in [reports/](../reports/) ([bench/budget.yaml](../bench/budget.yaml)).
 - Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval, and settling that verdict needs more IFEval-like items or a second host, which has not been done ([write-up](perf/speculative-decoding.md)).
-- A separate static benchmark-results site (not the jacamar.dev web app) and its waitlist form: built, not published; no waitlist backend ([site.md](site.md), [record](phase0-acceptance.md)).
 - Live payments: payments run in Stripe test mode, so no real money changes hands ([record](phase1-m3-acceptance.md)).
-- Google sign-in: not open yet; sign in with an email link instead.
-- The Google consent screen is recorded in Google's testing mode, which admits only listed test users ([AWS deployment record](phase1-m3-acceptance.md), the secrets row, B4; [AWS deployment spec](phase1-m3-spec.md), the Google OAuth client row).
+
+### Dropped (the owner's decisions, 2026-12-20)
+
+- A separate static benchmark-results site (not the jacamar.dev web app) and its waitlist form: built in Phase 0, never published, and dropped ([site.md](site.md), [waitlist.md](waitlist.md)).
+- Google sign-in: dropped; sign-in is by email link only ([contracts](phase1-contracts.md)).
 
 ## What it costs
 

@@ -382,7 +382,7 @@ python -m http.server 8000 --directory site/_build
 ```
 
 To preview mock results, export a snapshot of the experiments you name somewhere other
-than `site/data` (the default `--out`, which is the committed, published snapshot). Without
+than `site/data` (the default `--out`, the committed snapshot). Without
 `-e` the export takes only the experiments pinned in `site/config.yaml`:
 
 ```bash
@@ -390,7 +390,8 @@ uv run bench site export -e <experiment id> --out /tmp/loom-site-data
 uv run bench site build --data /tmp/loom-site-data --out /tmp/loom-site
 ```
 
-See [site.md](site.md) for publishing.
+The site is not published, and publishing was dropped (the owner's decision, 2026-12-20;
+[site.md](site.md)).
 
 ## Lint and format
 
@@ -422,8 +423,8 @@ job checks `apps/web`: `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`
 `npm run build`. A third job, `pod-client-env`, runs `pytest -m network bench/tests/deps`
 (above).
 `.github/workflows/site.yml` builds the results site on pushes to `main` that touch the
-site or report code, and deploys it to GitHub Pages once Pages is enabled
-([site.md](site.md#deployment)).
+site or report code; its deploy job runs only if the repository variable
+`LOOM_PAGES_ENABLED` is `true`, which is not set ([site.md](site.md#deployment)).
 
 Run the CI checks locally before pushing:
 

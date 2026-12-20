@@ -90,7 +90,8 @@ So steps carrying a prompt chunk take 33% of its GPU time against 17% for bf16, 
 60-70 ms steps are the slow tokens the p95 counts.
 
 **"On 2x H100 the 4x FP8 gain was mostly memory capacity, not speed."** The 4x is FP8's
-2 req/s against BF16's 0.5 req/s on fixed-1k-1k (on shared-prefix it is 2x), and that BF16
+2 req/s against BF16's 0.5 req/s on fixed-1k-1k (on shared-prefix it is 2x, against a BF16 figure
+that is also untrusted, CV 10.8%), and that BF16
 goodput is untrusted (its TTFT p95 varied 21.8% across repetitions, over the lab's 10%
 trust limit), so it is indicative only. Llama 3.3 70B
 BF16 fills 141 GB of the pod's 160 GB, leaving room for only about 42k cached tokens,
