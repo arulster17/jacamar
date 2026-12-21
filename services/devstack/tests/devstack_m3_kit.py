@@ -21,7 +21,12 @@ directory of fake tools put first on `PATH`:
   --rm <svc>`, `compose up -d --no-deps <svc>`, `compose ps -q <svc>` and `inspect` as
   §6.12 describes, M4's `compose exec <svc>`, and M4's detached driver: `compose run -d
   --name <name>`, then `logs`, `wait`, `rm` and `inspect` of that name, from a small
-  config) or a wrapper
+  config, and the prune's calls: an image store in `<state>/images.json` that `compose
+  pull` fills with the release's images (read from the release's manifest in the fake
+  bucket, its sha the cwd's name) and `compose up` points each service's container
+  `cid-<svc>` at; `image ls`, `image inspect`, `image rm` (no `-f`; refused for an image a
+  container uses when it is the last reference), `ps -a -q`, `container inspect` and
+  `info`) or a wrapper
   around the real docker that records
   and answers only `login` and `compose pull` (A15's harness).
 
@@ -470,6 +475,27 @@ AWS_PARSER_SRC = (
     f"AWS_BOOL_FLAGS = frozenset({sorted(AWS_BOOL_FLAGS)!r})\n" + inspect.getsource(parse_aws_argv)
 )
 
+
+def fake_image(value: str) -> tuple[str, str, str]:
+    """(image id, `RepoTags` or `RepoDigests`, the reference as Docker prints it) of the
+    image a manifest value names, as the fake docker stores what `compose pull` brings.
+    Like Docker: a Docker Hub reference in its short form (`redis@sha256:...`,
+    `prom/prometheus@sha256:...`), a reference pulled by digest kept without its tag,
+    `latest` added to a name with no tag. The id is a hash of that reference, so a value
+    two releases share (the third-party images) is one image."""
+    name, at, digest = value.partition("@")
+    head, sep, last = name.rpartition("/")
+    if at:
+        ref, kind = f"{head}{sep}{last.split(':', 1)[0]}@{digest}", "RepoDigests"
+    else:
+        ref, kind = (name if ":" in last else f"{name}:latest"), "RepoTags"
+    for prefix in ("docker.io/library/", "docker.io/"):
+        if ref.startswith(prefix):
+            ref = ref[len(prefix) :]
+            break
+    return "sha256:" + hashlib.sha256(ref.encode()).hexdigest(), kind, ref
+
+
 _DOCKER_SETS = (
     f"SERVING_NAMES = frozenset({sorted(SERVING_NAMES)!r})\n"
     f"COMPOSE_VALUED = frozenset({sorted(COMPOSE_VALUED)!r})\n"
@@ -634,12 +660,50 @@ printf '{"tool": "chown", "argv": [%s]}\n' "$j" >> "$D/timeline.jsonl"
 # `docker`, faked (A13's unit tests).
 FAKE_DOCKER = (
     r"""#!__PYTHON__ -IS
-import json, os, sys
+import glob, hashlib, json, os, sys
 D = __DIR__
 """
     + _LOG
     + _DOCKER_SETS
+    + inspect.getsource(fake_image)
     + r"""
+# The image store (the prune's reads and removals), apart from docker.json: tests rewrite
+# docker.json from a copy they hold, which must not drop images. `images`: id -> RepoTags,
+# RepoDigests, Size; `containers`: id -> Name, Image (an image id), Running.
+IMG = os.path.join(D, "images.json")
+
+def img_state():
+    try:
+        st = json.load(open(IMG))
+    except (OSError, ValueError):
+        st = {}
+    st.setdefault("images", {})
+    st.setdefault("containers", {})
+    return st
+
+def img_save(st):
+    json.dump(st, open(IMG, "w"))
+
+def release_images(sha):
+    # The release's manifest `images`, as Box.publish put it in the fake bucket.
+    for p in sorted(glob.glob(os.path.join(D, "s3", "*", "releases", sha + ".json"))):
+        try:
+            doc = json.load(open(p))
+        except (OSError, ValueError):
+            continue
+        imgs = doc.get("images") if isinstance(doc, dict) else None
+        if isinstance(imgs, dict):
+            return {k: v for k, v in imgs.items() if isinstance(v, str) and v}
+    return {}
+
+def add_image(st, value):
+    iid, kind, ref = fake_image(value)
+    size = 1000000 + int(iid[7:11], 16) * 1000
+    im = st["images"].setdefault(iid, {"RepoTags": [], "RepoDigests": [], "Size": size})
+    if ref not in im[kind]:
+        im[kind].append(ref)
+    return iid
+
 argv = sys.argv[1:]
 cfg = json.load(open(os.path.join(D, "docker.json")))
 # Where and with which compose variables it ran: a compose project and files may be given
@@ -687,7 +751,16 @@ if argv[:1] == ["compose"]:
     if sub == "version":
         print("Docker Compose version v2.30.0"); sys.exit(0)
     if sub == "pull":
-        sys.exit(int(cfg.get("pull_exit", 0)))
+        # The whole release's images arrive (`pull_skip`: manifest keys that do not).
+        code = int(cfg.get("pull_exit", 0))
+        if code == 0:
+            st = img_state()
+            skip = cfg.get("pull_skip", [])
+            for key, value in release_images(os.path.basename(os.getcwd())).items():
+                if key not in skip:
+                    add_image(st, value)
+            img_save(st)
+        sys.exit(code)
     if sub == "run":
         names = positional(rest, RUN_VALUED)
         svc = names[0] if names else ""
@@ -719,7 +792,16 @@ if argv[:1] == ["compose"]:
         # image or config, which this fake does not model): a changed bind-mounted file
         # alone does not restart it. A (re)start records what the service loaded: the
         # sha256 of each file in its secret directory (M4-1 review round 3).
-        import hashlib
+        # Each service's container `cid-<svc>` runs the image the cwd's release names for
+        # it (compose recreates a container whose image changed).
+        rel = release_images(os.path.basename(os.getcwd()))
+        st = img_state()
+        for svc in positional(rest, UP_VALUED):
+            if svc in rel:
+                st["containers"]["cid-" + svc] = {"Name": "/loom-" + svc + "-1",
+                                                  "Image": fake_image(rel[svc])[0],
+                                                  "Running": True}
+        img_save(st)
         started = cfg.setdefault("started", {})
         for svc in positional(rest, UP_VALUED):
             if started.get(svc) and "--force-recreate" not in rest:
@@ -791,9 +873,39 @@ if argv[:1] == ["inspect"] or argv[:2] == ["container", "inspect"]:
         elif not w.startswith("-"):
             ids.append(w)
         i += 1
+    STORE = img_state()["containers"]
+    if not fmt:
+        # The full JSON, one array for every id (the prune reads Id, Name, Image, State).
+        objs = []
+        for cid in ids:
+            c = STORE.get(cid)
+            if c is not None:
+                run = bool(c.get("Running"))
+                objs.append({"Id": cid, "Name": c.get("Name", "/" + cid), "Image": c["Image"],
+                             "State": {"Status": "running" if run else "exited",
+                                       "Running": run}})
+            elif cid in CONTAINERS:
+                status = CONTAINERS[cid].get("status", "exited")
+                objs.append({"Id": cid, "Name": "/" + cid, "Image": "",
+                             "State": {"Status": status, "Running": status == "running"}})
+            elif cid.startswith("cid-"):
+                n = cfg.get("started", {}).get(cid[4:], 0)
+                objs.append({"Id": cid, "Name": "/loom-" + cid[4:] + "-1", "Image": "",
+                             "State": {"Status": "running", "Running": True,
+                                       "StartedAt": f"2026-11-18T00:00:{n:02d}Z",
+                                       "Health": {"Status": health(cid[4:])}}})
+            else:
+                print(json.dumps(objs))
+                sys.stderr.write(f"Error: No such object: {cid}\n")
+                sys.exit(1)
+        print(json.dumps(objs))
+        sys.exit(0)
     for cid in ids:
         if cid in CONTAINERS:
             print(CONTAINERS[cid].get("status", "exited"))
+            continue
+        if cid in STORE and not cid.startswith("cid-"):
+            print("running" if STORE[cid].get("Running") else "exited")
             continue
         if not cid.startswith("cid-"):
             sys.stderr.write(f"Error: No such object: {cid}\n")
@@ -810,6 +922,71 @@ if argv[:1] == ["inspect"] or argv[:2] == ["container", "inspect"]:
             print(json.dumps([{"Id": cid, "State": {"Status": "running",
                                "StartedAt": f"2026-11-18T00:00:{n:02d}Z",
                                "Health": {"Status": health(svc)}}}]))
+    sys.exit(0)
+
+# The prune's calls, on the image store.
+if argv[:1] == ["ps"]:
+    every = "-a" in argv or "--all" in argv
+    for cid, c in img_state()["containers"].items():
+        if every or c.get("Running"):
+            print(cid)
+    sys.exit(0)
+
+if argv[:1] == ["info"]:
+    print(D)  # as DockerRootDir: a directory that exists
+    sys.exit(0)
+
+if argv[:1] == ["image"]:
+    sub = argv[1] if len(argv) > 1 else ""
+    words = [w for w in argv[2:] if not w.startswith("-")]
+    st = img_state()
+    imgs = st["images"]
+    if sub == "ls":  # `-q`: one line per reference, as Docker prints one row per tag
+        for iid, im in imgs.items():
+            for _ in (im["RepoTags"] + im["RepoDigests"]) or [None]:
+                print(iid)
+        sys.exit(0)
+    if sub == "inspect":
+        print(json.dumps([dict(imgs[i], Id=i) for i in words if i in imgs]))
+        missing = [i for i in words if i not in imgs]
+        if missing:
+            sys.stderr.write(f"Error: No such image: {missing[0]}\n")
+            sys.exit(1)
+        sys.exit(0)
+    if sub == "rm":
+        if any(w in ("-f", "--force") for w in argv[2:]):
+            sys.stderr.write("the fake docker never removes an image with -f\n")
+            sys.exit(125)
+        code = 0
+        for ref in words:
+            if ref in cfg.get("rm_fail", []):  # a removal Docker refuses, naming the reference
+                sys.stderr.write(f"Error response from daemon: cannot remove {ref}: fake\n")
+                code = 1
+                continue
+            hit = next((i for i, im in imgs.items()
+                        if ref in im["RepoTags"] + im["RepoDigests"]), None)
+            if hit is None:
+                sys.stderr.write(f"Error response from daemon: No such image: {ref}\n")
+                code = 1
+                continue
+            im = imgs[hit]
+            users = [c for c, v in st["containers"].items() if v.get("Image") == hit]
+            if users and len(im["RepoTags"] + im["RepoDigests"]) == 1:
+                sys.stderr.write(
+                    f'Error response from daemon: conflict: unable to remove repository '
+                    f'reference "{ref}" (must force) - container {users[0]} is using its '
+                    f'referenced image {hit[7:19]}\n')
+                code = 1
+                continue
+            for kind in ("RepoTags", "RepoDigests"):
+                if ref in im[kind]:
+                    im[kind].remove(ref)
+            print(f"Untagged: {ref}")
+            if not im["RepoTags"] and not im["RepoDigests"]:
+                del imgs[hit]
+                print(f"Deleted: {hit}")
+        img_save(st)
+        sys.exit(code)
     sys.exit(0)
 sys.exit(0)
 """
@@ -945,6 +1122,44 @@ class Box:
     def load_docker(self) -> dict[str, Any]:
         data: dict[str, Any] = json.loads((self.state / "docker.json").read_text())
         return data
+
+    # -- the fake docker's image store (`images.json`)
+
+    def image_state(self) -> dict[str, Any]:
+        p = self.state / "images.json"
+        doc: dict[str, Any] = json.loads(p.read_text()) if p.exists() else {}
+        doc.setdefault("images", {})
+        doc.setdefault("containers", {})
+        return doc
+
+    def save_image_state(self, doc: dict[str, Any]) -> None:
+        (self.state / "images.json").write_text(json.dumps(doc))
+
+    def image_ids(self) -> set[str]:
+        return set(self.image_state()["images"])
+
+    def plant_image(self, refs: Iterable[str], size: int = 5_000_000) -> str:
+        """An image in the store with these references, as Docker prints them (none: a
+        dangling image). Returns its id."""
+        refs = list(refs)
+        iid = (
+            "sha256:"
+            + hashlib.sha256(f"planted {refs} {secrets.token_hex(8)}".encode()).hexdigest()
+        )
+        doc = self.image_state()
+        doc["images"][iid] = {
+            "RepoTags": [r for r in refs if "@" not in r],
+            "RepoDigests": [r for r in refs if "@" in r],
+            "Size": size,
+        }
+        self.save_image_state(doc)
+        return iid
+
+    def plant_container(self, cid: str, image_id: str, *, running: bool) -> None:
+        """A container (`docker ps -a` lists it) using the image `image_id`."""
+        doc = self.image_state()
+        doc["containers"][cid] = {"Name": f"/{cid}", "Image": image_id, "Running": running}
+        self.save_image_state(doc)
 
     # -- the release
 

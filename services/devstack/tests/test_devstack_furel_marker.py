@@ -54,7 +54,7 @@ from devstack_m3_kit import (
 SHA_A = "1a" * 20
 SHA_B = "2b" * 20
 SHA_C = "3c" * 20
-STEPS = ("apply", "manifest", "render", "pull", "migrate", "update", "record")
+STEPS = ("apply", "manifest", "render", "pull", "migrate", "update", "record", "prune")
 STATUSES = ("start", "ok", "failed", "refused")
 FAST = {"LOOM_DEPLOY_HEALTH_TIMEOUT_S": "1"}  # loom-deploy's minimum
 # M4-1 adds `pod_ca_pending` (the pod CA material of each manager an unfinished apply may
