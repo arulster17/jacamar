@@ -21,7 +21,8 @@ _ARITHMETIC_RE = re.compile(r"What is (-?\d+) ([-+*]) (-?\d+)\?")
 
 # The self-explaining reply (docs/phase1-contracts.md §5, "Playground keys"): a chat
 # request whose `metadata` holds MOCK_REPLY_KEY = MOCK_REPLY_VALUE gets DEMO_REPLY as its
-# text. The web playground adds that marker on the server; real engines ignore `metadata`.
+# text. The web playground adds that marker on the server. Real engines are expected to
+# ignore `metadata` (not yet checked on a real pod).
 MOCK_REPLY_KEY = "loom_mock_reply"
 MOCK_REPLY_VALUE = "demo"
 # Split over lines on purpose: no source line holds the 48-character prefix that M1's log

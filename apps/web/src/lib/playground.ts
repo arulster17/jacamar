@@ -24,7 +24,8 @@ export type ChatMessage = z.infer<typeof chatMessage>;
 /**
  * The playground's mock-reply marker (docs/phase1-contracts.md §5, "Playground keys"). The
  * bench mock engine answers a chat request carrying it with a fixed short reply that says it
- * is a mock; real engines ignore `metadata`. Added here on the server only: the browser
+ * is a mock. Real engines are expected to ignore `metadata` (not yet checked on a real
+ * pod). Added here on the server only: the browser
  * cannot set it (playgroundRequest drops unknown fields) and the "View code" snippets leave
  * it out.
  */
