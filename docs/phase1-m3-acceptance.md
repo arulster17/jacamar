@@ -83,6 +83,10 @@ This note records the Stage A results and holds the places for Stage B. After th
 the final verification at the branch head (2a2c23e) passed and every CI job on PR #15
 passed; Stage A was merged into `main` on 2026-11-20 (merge commit eabdc7e).
 
+## From CLAUDE.md (moved 2026-12-21)
+
+M3 (the AWS control plane; spec `docs/phase1-m3-spec.md`, results `docs/phase1-m3-acceptance.md`): Stage A (free) is merged into `main` (PR #15), and so are the post-M3 follow-ups: the deploy apply-in-progress marker and `loom-deploy acceptance` refusing `--help` after `--` (PR #16), the g2a cap test's flake fix (PR #17), the split flake-check (PR #18) and TensorRT-LLM's removal from the bench (PR #20).
+
 ## How to reproduce (free)
 
 The CI commands (`.github/workflows/ci.yml` job `bench`; root `CLAUDE.md`), from the repository root:
