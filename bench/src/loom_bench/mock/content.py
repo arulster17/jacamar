@@ -30,7 +30,7 @@ MOCK_REPLY_VALUE = "demo"
 DEMO_REPLY = (
     "This reply comes from a mock engine, "
     "not from the model you picked. "
-    "Everything around it is real: your API key, the gateway, the token stream, "
+    "Everything around it is real: your playground key, the gateway, the token stream, "
     "and the usage and cost counted for these tokens."
 )
 
