@@ -28,7 +28,18 @@ const valid = {
 describe("playground request", () => {
   it("accepts a normal chat and always streams with usage", () => {
     const req = playgroundRequest.parse(valid);
-    expect(gatewayBody(req)).toEqual({ ...valid, stream: true, stream_options: { include_usage: true } });
+    expect(gatewayBody(req)).toEqual({
+      ...valid,
+      stream: true,
+      stream_options: { include_usage: true },
+      metadata: { loom_mock_reply: "demo" },
+    });
+  });
+
+  it("sets the mock-reply marker itself, whatever metadata the browser sends", () => {
+    const req = playgroundRequest.parse({ ...valid, metadata: { loom_mock_reply: "x", other: "y" } });
+    expect(req).not.toHaveProperty("metadata");
+    expect(gatewayBody(req).metadata).toEqual({ loom_mock_reply: "demo" });
   });
 
   it("refuses out-of-range settings and extra roles", () => {
@@ -100,6 +111,11 @@ describe("View code snippets", () => {
     expect(s).toContain('os.environ["JACAMAR_API_KEY"]');
     expect(s).toContain('"content": "It\'s \\"quoted\\"\\nand multi-line"');
     expect(s).toContain("temperature=0.5");
+  });
+
+  it("leaves the mock-reply marker out of both snippets", () => {
+    expect(curlSnippet(input)).not.toContain("loom_mock_reply");
+    expect(pythonSnippet(input)).not.toContain("loom_mock_reply");
   });
 });
 
