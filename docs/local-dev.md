@@ -432,3 +432,17 @@ Run the CI checks locally before pushing:
 uv run ruff format --check . && uv run ruff check . && uv run mypy bench/src \
   && uv run pytest -q -n auto
 ```
+
+### The M2 split's history and measurements (moved from CLAUDE.md, 2026-12-21)
+
+The M2 split (PR #136, which also added ci.yml's `concurrency`). Before it, M2 was one
+leg, `m2`, running every check in one `uv run loom-m2-acceptance`. Why the M2 split:
+measured on 2026-12-10 over the 34 successful runs among ci runs 48438577059 to
+48644974678, the m2 leg ended last in 32 (median 15.8 min; stack build about 148 s, the
+suite 770 s, of which idle_stop is a fixed ~324 s wait). The two M2 legs in one run,
+PR #136's run 48667690465 (one run's numbers): leg m2-pool 10.4 min (stack 151 s, M2 pool
+step 446 s), leg m2-idle 9.0 min (stack 163 s, idle-stop step 354 s); in the same run leg
+m1 took 11.4 min and leg m4-rehearsal 14.9 min, which ended last. In PR #136's later run
+48670616919 (one run's numbers): leg m2-pool 10.4 min (stack 160 s, M2 pool step 445 s),
+leg m2-idle 8.4 min (stack 128 s, idle-stop step 352 s), leg m1 10.4 min, leg m4-rehearsal
+14.1 min, which again ended last.
