@@ -93,6 +93,21 @@ after `LOOM_PLAYGROUND_KEY_TTL_S` (the old one revoked) and revoked at sign-out.
 gateway needs nothing new: limits, credit, suspension and usage apply as for any key.
 Usage shows it as "Playground"; the API keys page hides it.
 
+**Playground cold start** (`src/lib/playground-wait.ts`). When the chat answers 503
+`model_unavailable`, that answer has already asked the pool manager to start the model.
+The page keeps the reply bubble, shows "Waking the model (N s so far)" and asks
+`GET /api/playground/status?model=<id>` every 5 s. That route checks the session, takes
+only a catalog model id, and reads only the gateway's public `GET /v1/models/{id}`
+availability (no key, no reservation, no rate-limit token; no Redis fallback). On `ready`
+the page sends the chat once more. On a `cold` that lasts 3 checks, or comes back after
+`warming`, it sends the chat once more to wake the model again. On `unavailable` it stops:
+the public entry cannot tell "no GPU free" from a hold an admin must clear. The limit is
+twice the start estimate, at least 60 s, at most 20 minutes after the wait began. An
+estimate from a `cold` answer or a 503 counts from the start of the wait, so a model that
+never starts is given up on at twice its estimate; one from `warming` counts from when it
+was seen. Stop ends the wait at once, and so does leaving the page. The chat route itself
+is unchanged.
+
 **Checkout** (billing's contract, `services/billing/README.md`). The Billing page calls
 `POST {LOOM_BILLING_URL}/internal/checkout-sessions` with the shared bearer token and
 `{"org_id", "amount_micros", "success_url", "cancel_url", "customer_email"}`, then

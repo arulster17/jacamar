@@ -76,9 +76,6 @@ export function catalogFromGateway(body: unknown): CatalogEntry[] {
   return (data as Row[]).map((m) => {
     const id = String(m.id);
     const pricing = (m.pricing ?? {}) as Row;
-    const avail = (m.availability ?? {}) as Row;
-    const retry = Number(avail.retry_after_s);
-    const state = String(avail.state ?? "");
     return {
       model: {
         id,
@@ -90,12 +87,24 @@ export function catalogFromGateway(body: unknown): CatalogEntry[] {
         status: String(m.status ?? ""),
         startupNote: startupNote(id),
       },
-      pool: {
-        state: POOL_STATES.has(state) ? (state as PoolState) : "unknown",
-        retryAfterS: Number.isFinite(retry) && retry > 0 ? retry : undefined,
-      },
+      pool: poolFromAvailability(m.availability),
     };
   });
+}
+
+/**
+ * One gateway model entry's `availability {state, ready_replicas, retry_after_s}` (the
+ * public model list, docs/phase1-contracts.md: a `ready` hash with no replica already shows
+ * as `cold` there). A missing or unknown state reads "unknown".
+ */
+export function poolFromAvailability(availability: unknown): PoolStatus {
+  const avail = (availability ?? {}) as Row;
+  const retry = Number(avail.retry_after_s);
+  const state = String(avail.state ?? "");
+  return {
+    state: POOL_STATES.has(state) ? (state as PoolState) : "unknown",
+    retryAfterS: Number.isFinite(retry) && retry > 0 ? retry : undefined,
+  };
 }
 
 /** A `loom:pool:<model>` hash (contracts §10). "ready" needs at least one replica. */
