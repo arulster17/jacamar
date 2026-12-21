@@ -21,6 +21,16 @@ export const playgroundRequest = z.object({
 export type PlaygroundRequest = z.infer<typeof playgroundRequest>;
 export type ChatMessage = z.infer<typeof chatMessage>;
 
+/**
+ * The playground's mock-reply marker (docs/phase1-contracts.md §5, "Playground keys"). The
+ * bench mock engine answers a chat request carrying it with a fixed short reply that says it
+ * is a mock. Real engines are expected to ignore `metadata` (not yet checked on a real
+ * pod). Added here on the server only: the browser
+ * cannot set it (playgroundRequest drops unknown fields) and the "View code" snippets leave
+ * it out.
+ */
+export const MOCK_REPLY_METADATA = { loom_mock_reply: "demo" } as const;
+
 /** The exact body sent to the gateway: always streaming, always with a usage chunk. */
 export function gatewayBody(req: PlaygroundRequest) {
   return {
@@ -31,6 +41,7 @@ export function gatewayBody(req: PlaygroundRequest) {
     max_tokens: req.max_tokens,
     stream: true,
     stream_options: { include_usage: true },
+    metadata: MOCK_REPLY_METADATA,
   };
 }
 

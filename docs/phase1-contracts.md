@@ -423,6 +423,11 @@ posts to the web app's `POST /api/playground/chat` with its session cookie (a cr
   (the app's button, or Auth.js's own `POST /api/auth/signout`) revokes the user's
   playground keys at once.
 
+The handler also adds `metadata` `{"loom_mock_reply": "demo"}` to that call, which the
+browser cannot set. The bench mock engine answers such a request with a fixed short reply
+saying it is a mock. The gateway passes `metadata` on as for any client. Real engines are
+expected to ignore it (not yet checked on a real pod).
+
 ## 6. Redis
 
 One Redis node (no Cluster: scripts derive key names). Never evict, never `FLUSHALL`

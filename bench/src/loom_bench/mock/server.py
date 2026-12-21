@@ -24,6 +24,7 @@ from loom_bench import __version__
 from loom_bench.mock import bytelevel
 from loom_bench.mock.config import TIMING_FIELDS, MockConfig
 from loom_bench.mock.content import (
+    DEMO_REPLY,
     TOKENIZER,
     Output,
     arithmetic_answer,
@@ -33,6 +34,7 @@ from loom_bench.mock.content import (
     message_text,
     render_chat_prompt,
     seeded_rng,
+    wants_demo_reply,
 )
 from loom_bench.mock.engine import AsyncEngine
 from loom_bench.mock.logprobs import MAX_LOGPROBS, VOCAB, TokenLogprob, token_logprobs
@@ -228,9 +230,11 @@ class MockServer:
         tool: FunctionDef | None = None,
         continuation: bool = False,
         choice: int = 0,
+        demo: bool = False,
     ) -> Generation:
         """One choice's output; choices after the first are seeded apart from it, so
-        siblings differ in text and length as sampled choices do."""
+        siblings differ in text and length as sampled choices do. `demo`: the text is
+        DEMO_REPLY (`_natural_text`)."""
         cfg = self.config
         pieces = tuple(TOKENIZER.pieces(prompt))
         if max_tokens is None:
@@ -248,7 +252,7 @@ class MockServer:
             raise ApiError(400, "min_tokens must not exceed max_tokens.", param="min_tokens")
 
         key = prompt if choice == 0 else f"{prompt}\x00choice={choice}"
-        text = self._natural_text(key, question, request.response_format, tool)
+        text = self._natural_text(key, question, request.response_format, tool, demo=demo)
         if continuation:
             # Completions continue the prompt; the space joins the first token, adding none.
             text = " " + text
@@ -272,8 +276,12 @@ class MockServer:
         question: str,
         response_format: ResponseFormat | None,
         tool: FunctionDef | None,
+        *,
+        demo: bool = False,
     ) -> str:
         seed, degrade = self.config.seed, self.config.degrade
+        # A tool call or a JSON response format keeps its JSON: the fixed reply replaces
+        # only plain text (the playground sends neither).
         if tool is not None:
             return json_text(
                 tool.parameters, seed=seed, prompt=prompt, degrade=degrade, purpose="tool"
@@ -282,6 +290,8 @@ class MockServer:
             spec = response_format.json_schema
             schema = spec.schema_ if response_format.type == "json_schema" and spec else None
             return json_text(schema, seed=seed, prompt=prompt, degrade=degrade, purpose="json")
+        if demo:
+            return DEMO_REPLY
         answer = arithmetic_answer(question, seed=seed, prompt=prompt, degrade=degrade)
         if answer is not None:
             return answer
@@ -560,6 +570,7 @@ async def _chat_completions(server: MockServer, request: Request) -> Response:
             request=req,
             tool=tool,
             choice=c,
+            demo=wants_demo_reply((req.model_extra or {}).get("metadata")),
         )
         for c in range(req.n)
     ]
