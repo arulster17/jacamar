@@ -63,4 +63,13 @@ describe("signInWithEmail", () => {
     expect(store.counts.size).toBe(0);
     expect(signIn).not.toHaveBeenCalled();
   });
+
+  it("uses the shared address check (src/lib/signin-email.ts): trimmed, case kept, attack shapes refused", async () => {
+    expect(await send("  Alice@Example.COM ")).toBeUndefined();
+    expect(vi.mocked(signIn).mock.calls[0][1]).toEqual({ email: "Alice@Example.COM", redirectTo: "/dashboard" });
+    for (const bad of ["free prize at evil.example <victim@victim.com>", "a,".repeat(80000) + "b@x.com"]) {
+      expect(await send(bad)).toEqual({ error: "Enter a valid email address." });
+    }
+    expect(signIn).toHaveBeenCalledTimes(1);
+  });
 });

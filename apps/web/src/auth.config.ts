@@ -8,6 +8,7 @@ import type { UserRole } from "@/lib/authz";
 import { getPool } from "@/lib/db";
 import { ensureUserOrg, syncBootstrapAdmin } from "@/lib/data/orgs";
 import { revokePlaygroundKeys } from "@/lib/data/playground";
+import { normalizeSigninIdentifier } from "@/lib/signin-email";
 import { enforceSigninLimit, handledNow } from "@/lib/signin-send";
 
 // The Auth.js configuration, apart from `NextAuth(...)` itself (src/auth.ts), so tests can
@@ -26,6 +27,12 @@ function magicLink(env: Env): Provider {
   const send = Nodemailer(mail).sendVerificationRequest;
   return Nodemailer({
     ...mail,
+    // Accepts only what the sign-in form accepts (src/lib/signin-email.ts), and throws on
+    // anything else before Auth.js reads the database, counts the limit or calls
+    // nodemailer. In place of @auth/core's defaultNormalizer, which has no length limit and
+    // passes strings that nodemailer's address parser handles slowly or reads as a display
+    // name.
+    normalizeIdentifier: normalizeSigninIdentifier,
     // Every magic-link email Auth.js sends passes the per-email and per-IP limit first
     // (src/lib/signin-send.ts): the sign-in form and POST /api/auth/signin/nodemailer.
     sendVerificationRequest(params) {
