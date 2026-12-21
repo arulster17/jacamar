@@ -37,6 +37,26 @@ Integration tests use `LOOM_TEST_DATABASE_URL` (default
 `postgresql://loom:loom@localhost:5432/loom`, the compose server); they skip when that is
 unset and Postgres is down.
 
+## Dependencies
+
+**nodemailer is held at 10.x by an npm override, outside Auth.js's declared peer range.**
+Auth.js sends the magic-link email through nodemailer (`next-auth/providers/nodemailer`,
+`src/auth.config.ts`). next-auth 5.0.0-beta.32 and @auth/core 0.41.3 declare the optional
+peer range `^7.0.7 || ^8.0.5`, and no Auth.js release accepts 10 yet. `npm audit` lists
+nodemailer advisories for every version up to 10.1.3, so `package.json` asks for
+`^10.6.10` and its `"overrides": {"nodemailer": "$nodemailer"}` makes npm use that one
+copy for next-auth and @auth/core too (without the override, `npm ci` fails with
+ERESOLVE). The sign-in address check (`src/lib/signin-email.ts`) already keeps outsider
+strings away from nodemailer's address parser; the newer nodemailer is a second layer
+and clears the audit. `src/auth-magic-link-mail.test.ts` sends a magic link through
+@auth/core's provider and the installed nodemailer to a local SMTP listener, so a
+nodemailer that stops working with the provider fails `npm test`.
+
+Remove the override (and let Auth.js's peer range decide) once the next-auth and
+@auth/core versions in `package-lock.json` declare a peer range that accepts nodemailer
+10; check with `npm view next-auth@<version> peerDependencies` and
+`npm view @auth/core@<version> peerDependencies`.
+
 ## Image
 
 ```bash
