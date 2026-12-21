@@ -372,8 +372,8 @@ web app the same URL with `NODE_EXTRA_CA_CERTS` pointing at the CA file.
 library** (a test enforces it), so it runs on the box with the host's Python 3.12
 (`python3.12 -S`; the host's `python3` is the older system Python, on which the module
 also runs) and calls the `aws` CLI and `docker compose`. Subcommands: `secrets init`,
-`ses-smtp-password`, `apply --release <sha>`, `status`, `rollback`, `acceptance` (paths,
-inputs, the deploy log, exit codes: §6.12). The operator runs `apply`, `rollback` and
+`ses-smtp-password`, `apply --release <sha>`, `status`, `rollback`, `prune [--dry-run]`,
+`acceptance` (paths, inputs, the deploy log, exit codes: §6.12). The operator runs `apply`, `rollback` and
 `acceptance` in an **interactive SSM session** on the box (`aws ssm start-session`, then
 `sudo`): they take minutes, `acceptance` waits for the operator (m3-g, m3-s), and Run
 Command shows no output until a command ends. Short subcommands (`status`, `secrets
@@ -390,7 +390,48 @@ init`) may go through Run Command (`aws ssm send-command`, polled; the runbook w
    (only if its image changed; a full apply also when the marker was already there as it
    started), `billing`, **`gateway`**, **`poolmgr`**, `web`, `caddy`, `prometheus`,
    `grafana`;
-5. record the release as current (`/var/lib/loom/release.json`), then remove the marker.
+5. record the release as current (`/var/lib/loom/release.json`), then remove the marker;
+6. prune the images of older releases (below). Only after a successful full apply (a
+   rollback included), never after an `--only` apply, and not with `apply --no-prune`.
+
+**The prune (step 6, and `loom-deploy prune [--dry-run]`).** Docker keeps every pulled
+image on the root disk, so each release adds its images there; the prune removes the ones
+no release in use needs.
+- Kept: the images of the releases `release.json` names, read again after step 5:
+  `release`, `previous`, and every release in `services` (after an `--only` apply some
+  services run another release, and compose pulled that whole release). The current
+  release's images come from its manifest; each other release's manifest is read from
+  `releases/<sha>.json` in the releases bucket. Also kept: every image a container uses,
+  running or stopped (a stopped one is printed with its name). A manifest value and a
+  local reference are compared in one form: a Docker Hub name in full
+  (`docker.io/library/redis`), the tag dropped when there is a digest (compared as
+  `repository@digest`), else `repository:tag` (`latest` when none).
+- Removed: an image that is not kept and whose every reference is in a repository a kept
+  manifest names (the Loom repositories and the pinned `redis`, `prom/prometheus` and
+  `grafana/grafana`), with `docker image rm <reference>` for each reference, never `-f`;
+  then `docker image inspect <id>` must say the image is gone. No `image prune`, `system
+  prune` or `builder prune`, and nothing on containers, volumes or networks. An image with
+  a reference elsewhere, or with none, is left alone and counted.
+- Nothing is removed when: an image of the current manifest matches no local image; a
+  container's image is not in the image list; a kept release's manifest cannot be read or
+  checked (a JSON object for that sha whose `images` is a map of non-empty strings);
+  or, just before the first removal, `release.json`'s `release`, `previous` or
+  `services` changed or the apply-in-progress marker appeared. The first removal Docker
+  refuses stops the rest.
+- A plan is printed before any removal: one `keep` line per kept release (images, in
+  use, absent), one line per stopped container in use, one `remove` line per image (short
+  id, size, reference with the digest cut short), one `left alone` line; then `REMOVED`
+  or `FAILED` per image and the image sizes removed (shared layers counted per image)
+  with the free bytes of Docker's root directory, which decides nothing. The ECR registry
+  host is printed and logged as `<ecr>`.
+- A prune failure never changes the apply's result: the apply has logged `apply`/`ok`,
+  exits 0 and leaves no marker; the failure is a `prune`/`failed` record and a `warning:
+  prune failed: <reason>` line on stderr.
+- `loom-deploy prune` is the same prune on the recorded release (`release.json`'s own
+  manifest); `--dry-run` prints the plan, removes nothing and logs nothing. It is refused
+  (exit 2, the reason on stderr, no record) while the apply-in-progress marker exists,
+  when no release is recorded, and while M4's driver container `<project>-m4-acceptance`
+  runs.
 
 *(M4-1, `docs/m4-1-ca-rollover-spec.md`.)* Step 2 builds and checks everything in memory
 before it writes a file: the pod CA bundle (`pod-ca` plus `pod-ca-next`, rendered as the
@@ -719,13 +760,17 @@ release but the current one.
 **Deploy log.** `<root>/var/lib/loom/deploy.log`, JSON Lines, appended (and printed), one
 record per step event: `{"ts": <UTC ISO 8601>, "release": <sha>, "step": ..., "status":
 ..., "service": <name> (update only), "only": [...] or null (apply start only), "detail":
-<text> (optional)}`. `step` is `apply`, `manifest`, `render`, `pull`, `migrate`, `update` or
-`record`; `status` is `start`, `ok` or `failed`, or `refused` (apply only). An `update` logs
+<text> (optional)}`. `step` is `apply`, `manifest`, `render`, `pull`, `migrate`, `update`,
+`record` or `prune`; `status` is `start`, `ok` or `failed`, or `refused` (apply only).
+`prune` logs `start`, then `ok` (its detail: the counts, the image sizes removed and the
+free bytes) or `failed` (the reason); after an apply its records follow `apply`/`ok` and
+carry the applied release, after `loom-deploy prune` the recorded one; a `prune --dry-run`
+and a refused `prune` log nothing. `status` prints the last `prune` record on one line. An `update` logs
 `start` before `up -d --no-deps <svc>` and `ok` once the service is healthy. A refused apply
 (P4, D10, the site parameter, not tmpfs, the apply-in-progress marker for `--only`) logs
 one `apply`/`refused` record whose `detail` gives the reason (naming the gateway for P4,
 the marker's path for the marker) and changes nothing. Writing and removing the marker log
-no record of their own (`step` keeps its seven values); a marker that cannot be written
+no record of their own (no `step` value of their own); a marker that cannot be written
 logs only `apply`/`failed`, one that cannot be removed `record`/`failed` then
 `apply`/`failed`. `rollback` logs as an
 apply of the previous release. No record holds a secret. m3-p's order check: from the
@@ -733,7 +778,8 @@ release's last `apply`/`start` record, `update`/`gateway`/`ok` comes before
 `update`/`poolmgr`/`start`.
 
 **Exit codes and entry points.** 0 done, 2 refused (the reason on stderr, nothing changed),
-1 any other failure. `loom_devstack.deploy` (console script `loom-deploy`; also `python -S
+1 any other failure. A failed prune after a successful apply leaves its exit code 0.
+`loom-deploy prune`: 0 when it succeeded (a dry run too), 1 when it failed, 2 refused. `loom_devstack.deploy` (console script `loom-deploy`; also `python -S
 -m loom_devstack.deploy`): `plan_steps(current, target, only)` (manifests as above; steps
 `("migrate",)` and `("up", <service>)`), `check_database_url(url) -> None`, and
 `Refused(Exception)`, raised by both. `ses-smtp-password` reads `aws iam create-access-key`'s

@@ -33,6 +33,10 @@ box: Caddy 80/443 -> web, gateway, billing   | redis, prometheus, grafana, poolm
 RDS PostgreSQL 16 (TLS verify-full), Secrets Manager, SSM parameter /loom/platform/site
 ```
 
+Docker's images and containers are on the root disk (`/`; Docker's root directory is
+`/var/lib/docker` by default, not read on the box), not on the data volume: every release pulled adds its images there
+(section 5, "Old images and a full root disk").
+
 Only 80 and 443 are open. There is no SSH: the operator uses SSM. Grafana and Prometheus
 are on `127.0.0.1` and are reached with port forwarding (section 9).
 
@@ -328,7 +332,15 @@ production certificates (they are kept on the data volume, per CA).
    image changed, or the marker was already there), **billing**, **gateway**, **poolmgr**,
    web, caddy, prometheus, grafana; a service is healthy when `docker inspect` says
    `healthy` (or `running` with no healthcheck) within `LOOM_DEPLOY_HEALTH_TIMEOUT_S` (300);
-6. record the release in `/var/lib/loom/release.json`, then remove the marker.
+6. record the release in `/var/lib/loom/release.json`, then remove the marker;
+7. prune the images of older releases: keep the images of `release.json`'s `release`,
+   `previous` and every release its `services` names (read again after step 6), and every
+   image a container uses, running or stopped; remove the other images of the release
+   repositories (`docker image rm <reference>`, never `-f`). The plan is printed first.
+   Only after a successful full apply (a `rollback` too); an `--only` apply prints
+   `prune: skipped`, and `apply --no-prune` skips it. A failed prune is a `prune`/`failed`
+   record and a `warning: prune failed:` line on stderr; the apply still exits 0 and
+   leaves no marker. `loom_deploy status` shows the last prune on its `last prune:` line.
 
 Exit codes: 0 done, 2 refused (the reason on stderr, nothing changed: not on a tmpfs, the
 site parameter lacks a key, the P4 rule, `--only` while the marker is set, a pod CA problem
@@ -350,6 +362,26 @@ release's (or a later one's). Both helpers run the copy fetched for `$SHA`, and
 `loom_deploy_remote` fetches it again on every call, so keep `SHA` at the failed release,
 in the session and on your laptop, until the full apply succeeds. A copy from a release
 before this rule neither refuses `--only` nor removes the marker.
+
+**Old images and a full root disk.** Step 7 keeps the root disk from filling with old
+releases' images. What it does not cover:
+- An `--only` apply pulls the whole release (compose pulls every image) but does not
+  prune: a run of `--only` applies across releases grows the disk until the next full
+  apply or `loom-deploy prune`.
+- Images a stopped container still uses are kept (the plan names each such container),
+  for example a `loom-m4-acceptance` container left after its log follow was cut off.
+- A prune that fails on every apply shows only as its `prune`/`failed` records, the
+  warning, `status`'s `last prune:` line and, later, alarm D1 (`/` over 80%). Read the
+  `last prune:` line after each apply.
+
+If `/` is full (a pull fails with "no space left on device"), a prune on the box needs the
+owner's yes first, as any other box action. Then, in the session:
+`loom_deploy prune --dry-run` (prints the plan: what it keeps, removes and leaves alone,
+nothing removed, nothing logged), and, with the owner's yes to that plan, `loom_deploy
+prune`. It is refused while the apply-in-progress marker exists (run the full apply
+first, "After a failed apply"), when no release is recorded, and while
+`loom-m4-acceptance` runs. Never `docker image prune -a` or `docker system prune` by hand
+instead: they do not keep the previous release, which `rollback` needs.
 
 **CloudWatch agent.** Install its config on the box once, after the first apply (both files
 are in the extracted release bundle), then start it; do it before the B6 check, because
@@ -467,6 +499,15 @@ clawbacks whose purchase may still come (note them for a hand check after any la
 and each poison event (resolve it, or leave it for M1 only after checking M1's handler
 applies it; otherwise stay on M3 and fix forward). Never make a hand adjustment for a
 resolved clawback: the reopen sweep would take it twice.
+
+What the prune (section 5, step 7) keeps around a rollback: a rollback from C to B is a
+full apply of B, after which `release` is B and `previous` is C, so both releases' images
+stay and rolling forward to C again needs no pull. "The one before" is `release.json`'s
+`previous`: after a rollback to B and then a new release D, `previous` is B, so the
+images of C (the release rolled back from) are removed. An older release's images are
+pulled from ECR again when it is applied; ECR keeps the last 20 images of each repository
+(`infra/aws/platform/ecr.tf`), so a release whose images ECR has expired cannot be
+applied again.
 
 **Changing the name or the domain.** Edit `terraform.tfvars` (`brand_name`, `domain`),
 `terraform apply` (it rewrites the SSM parameter `/loom/platform/site`), then
