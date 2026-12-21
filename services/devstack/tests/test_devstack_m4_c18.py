@@ -1095,7 +1095,7 @@ def test_the_teardown_passes_only_with_a_look_and_the_late_reread() -> None:
     other = pending_doc("teardown")
     assert c18m.apply_look(other, LOOK, LATE_NOW) == "pass"
     assert c18m.c18_item(other)["status"] == PENDING
-    assert "M4's late re-read has not passed" in c18m.c18_item(other)["notes"][-1]
+    assert "the work's late re-read has not passed" in c18m.c18_item(other)["notes"][-1]
 
 
 def test_only_the_teardown_takes_a_late_reread() -> None:

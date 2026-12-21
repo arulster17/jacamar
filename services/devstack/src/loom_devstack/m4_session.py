@@ -130,12 +130,14 @@ MICROS_PER_USD = 1_000_000
 # ---------------------------------------------------------------------------- the new work
 #
 # M4 closed as FAILED on 2026-12-16 (its verdict printed "M4 FAILED (exit 1)"). The owner's
-# answer of 2026-12-20 to "Is the return M4 reopened ... or new work with its own rules, cap
-# and calendar": option chosen "New work (Recommended)" (its description as shown: "Its own
-# cap, calendar and money start point; M4's record stays closed as FAILED."). So this driver
-# now runs the new work: its own cap per track, its own guard, its own money start point
-# (`START_FILE`, never M4's `M4_START_FILE`), and no January block of its own (the guard is
-# built for one month, `TRACK_GUARD_MONTH`). M4's constants below (`M4_CAP_USD`,
+# answer of 2026-12-20 to question 1 (M4 reopened, or new work with its own rules, cap and
+# calendar; the operator's summary of the question, not its exact text): option chosen "New
+# work (Recommended)" (its description as shown begins: "Its own cap, calendar and money
+# start point; M4's record stays closed as FAILED."). So this driver now runs the new work:
+# its own cap per track, its own guard, its own money start point (`START_FILE`, never M4's
+# `M4_START_FILE`), and no January block of its own (the guard is built for one month,
+# `TRACK_GUARD_MONTH`, and a start whose session could pass that month's end is refused,
+# `m4_acceptance.guard_month_problems`). M4's constants below (`M4_CAP_USD`,
 # `SERVING_GUARD_USD`, `FP8_SMOKE_CAP_USD`'s hold-out) are M4's history: no step of the new
 # work is admitted under them. The owner's context of the same day, exact: "I do not need
 # the 8B and the 70B to go live together. The 8B launches on its own first; the 70B joins
@@ -185,26 +187,35 @@ TRACK_CAP_REASON: dict[str, str] = {
 # work's spend from an earlier month. The arithmetic (test_devstack_nw_money.py redoes it):
 # - The wake is admitted. C0 admits a session only when new-work-to-date + its plan
 #   (4.127667) <= 11, so the month-to-date before the wake is at most 11 - 4.127667 =
-#   6.872333; the manager reserves the listed price x `lease_ttl_s` for the create, at most
-#   1.16 x 1200 s / 3600 = 0.386667 (the price ceiling; the listed $1.09/h gives 0.363333):
+#   6.872333; the manager reserves the listed price x `lease_ttl_s` for the create
+#   (`loom_poolmgr.spend.guard_allows`, called by `manager._try_create` with the price
+#   book's listed price, no disk): 1.09 x 1200 s / 3600 = 0.363333 at bench/prices.yaml's
+#   l40s-x1 $1.09/h, and at most 1.16 x 1200 s / 3600 = 0.386667 at the price ceiling:
 #   6.872333 + 0.386667 = 7.259 <= 11.
 # - One lost-manager case stays inside the serving balance (about $29.28 at M4's late
 #   re-read, 2026-12-16). The manager's own create passes at a month-to-date of at most
 #   11 - 0.363333 (the listed price's reserve, the smaller, so the later create) = 10.636667,
 #   and the reaper's tail adds 1.16 x 9000 s / 3600 = 2.90: the month ends at most at
-#   13.536667; with RunPod billing 0.5% above the count (C18's limit), 13.604350 <= 29.28.
+#   13.536667; with RunPod billing 0.5% above the count (C18's limit), 13.604350 <= 29.28,
+#   $2.60 over the guard. (The owner's form said "about $2.58 over the guard": it took the
+#   reserve at the price ceiling, rounded to 0.39, (11 - 0.39 + 2.90) x 1.005 = 13.578;
+#   the manager reserves the listed price, 0.363333, which lets its last create pass a
+#   little later, so 2.60 is the worst case. Both are inside the balance.)
 # C0 and the probe check that the 8B file holds exactly this value, in that month only.
 TRACK_GUARD_USD: dict[str, Decimal] = {"8b": Decimal("11.00")}
-# The UTC month the 8B guard was built for (year, month). Who needs it: the owner, whose
-# guard "equal to the cap" is $11.00 only for a month that holds none of the new work's
-# spend from before it (December would have needed 31.85, the owner's form). Why: the
-# manager's guard counts the calendar month, so the same file in another month is a
-# different rule. Where it comes from: the owner's form ("$11.00 if the release is built
-# for January") and the build choice recorded with it (".claude/return-to-70b.md" §9c:
-# "the session builds the PR for January 2027 and says so"). C0 and the probe refuse in any
-# other month: December (the release is not built for it), and February and later until a
-# code change with the owner's yes sets that month's guard (at most $11 less the new work's
-# spend before that month, the earlier-months check `earlier_months_micros`).
+# The UTC month the 8B guard was built for (year, month). The refusal in every other month
+# is the operator's gate, with the owner's yes of 2026-12-21 (spec §9 item 33: "January
+# only, labelled mine (Recommended)"); it is not M4's rule and is stricter than the owner's
+# words of 2026-12-20 ("No, January is fine (Recommended)"). Who needs it: the owner, whose
+# guard "equal to the cap" (the manager can never out-spend the driver's $11) holds only
+# inside one calendar month: the manager's guard counts the calendar month, so the same
+# file in another month is a different rule. Where it comes from: the owner's form
+# ("$11.00 if the release is built for January") and the operator's build choice for
+# January 2027. C0 and the probe refuse in any other month: December (the release is not
+# built for it; it would have needed 31.85, the owner's form), and February and later until
+# a small PR with the owner's yes sets that month and its guard. A start whose session
+# could run past the end of this month is refused too (`m4_acceptance.guard_month_problems`,
+# the owner's answer of 2026-12-21, "Refuse near month end (Recommended)").
 TRACK_GUARD_MONTH: dict[str, tuple[int, int]] = {"8b": (2027, 1)}
 # The 70B track: no cap and no guard. The owner, 2026-12-20, exact: "The 70B track's cap is
 # decided later, when its hold lifts." Until a code change with the owner's yes sets them,
@@ -302,7 +313,8 @@ SERVING_BALANCE_MAX_USD = Decimal("50")
 # recorded deposit raises the balance C0 expects, so a deposit typed wrong (or twice) would
 # hide spend; the owner has stated one deposit only. Where it comes from: the owner's answer
 # of 2026-12-20 to the top-up question, typed, exact: "i can add 20, tell me when to add
-# it". More needs a code change with the owner's yes (the strict case, an open question).
+# it"; kept by the owner's answer of 2026-12-21, "Keep $20 (Recommended)" (spec §9 item
+# 33). More needs a small PR with the owner's yes.
 DEPOSITS_MAX_USD = Decimal("20")
 # §6 "Lost manager": a pod whose container has not started yet has no watchdog, so if the
 # manager or the box is lost then, only the serving reaper ends it: once it is
@@ -808,8 +820,9 @@ class Deposit:
     balance is expected at the window's base + those deposits − RunPod's bill. A deposit at
     or before a window's start is already in that start's balance, so it is not added. A
     deposit that is not recorded leaves the balance above what the identity expects, so C0
-    and C18 refuse to call it settled (the owner's rule of 2026-12-20, item 6 of the brief:
-    "A deposit that is not recorded must still make C0 refuse")."""
+    and C18 refuse to call it settled (the operator's reading of the owner's answers of
+    2026-12-20 on the deposit, spec §9 item 32: an unrecorded deposit never passes as
+    settled)."""
 
     usd: Decimal
     at: dt.datetime
@@ -897,7 +910,9 @@ class M4Start:
         (later than the driver's clock), a time before the new work's baseline when one is
         recorded (that balance already holds it; recording it would add nothing, so it is
         a typing mistake or a deposit the owner did not mean), the same amount at the same
-        time as one already kept (typed twice), and a total above `DEPOSITS_MAX_USD`."""
+        time as one already kept (typed twice), and a total above `DEPOSITS_MAX_USD`. The
+        time rules are the operator's readings, with the owner's yes of 2026-12-21 ("Yes,
+        all three", spec §9 item 33)."""
         if deposit.at > now:
             return f"its time {deposit.at.isoformat()} is later than now ({now.isoformat()})"
         base_at = self.balance_baseline_at

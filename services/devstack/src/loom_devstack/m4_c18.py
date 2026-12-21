@@ -134,8 +134,10 @@ def with_deposits(
     ctx: SessionCtx, base: Decimal, since: dt.datetime, record: dict[str, Any]
 ) -> Decimal:
     """A window's base for the money identity: the balance at its start plus every deposit
-    the driver recorded after that start (`M4Start.deposits_after`; the brief of 2026-12-20,
-    item 6: baseline + deposits − spend against the balance). Records both in `record`. A
+    the driver recorded after that start (`M4Start.deposits_after`; the operator's reading
+    of the owner's answers of 2026-12-20, "i can add 20, tell me when to add it" and
+    "Tell me when the deposit-counting change has shipped; I add it then.": the balance is
+    checked against the baseline + the recorded deposits − the spend). Records both in `record`. A
     deposit that is not recorded leaves the balance above this base, so the identity never
     settles and C0 and C18 refuse."""
     added = ctx.start.deposits_after(since)
@@ -516,6 +518,23 @@ def c0_balance(
     return read.balance
 
 
+def last_read_at(res: ItemResult) -> dt.datetime:
+    """When the last balance read `c0_balance` recorded in `res` was answered (its `at`):
+    the time a baseline taken from that read is dated at, so that a deposit credited
+    between the start of C0 (or of the probe's preflight) and the read, which the read's
+    balance already holds, is dated before the baseline and cannot be recorded again
+    (`M4Start.deposit_problem`). Raises AcceptanceError when no read time is recorded."""
+    reads = (res.numbers.get("balance_read") or {}).get("reads") or []
+    last = reads[-1] if reads and isinstance(reads[-1], dict) else {}
+    try:
+        at = dt.datetime.fromisoformat(str(last["at"])) if last.get("at") else None
+    except ValueError:
+        at = None
+    if at is None or at.tzinfo is None:
+        raise AcceptanceError("preflight refused: the balance read has no time recorded")
+    return at
+
+
 # ---------------------------------------------------------------------------- C18
 
 
@@ -707,7 +726,7 @@ def money_half(ctx: SessionCtx, res: ItemResult, rows: Sequence[PodRow], spend: 
         on_signal = (
             "a signal stopped C18's wait for a settled balance: this session's money check"
             " was not made and its report stays incomplete; no later command makes it"
-            " (`teardown-money` checks M4's whole window, §9 Q17)"
+            " (`teardown-money` checks the work's whole window, §9 Q17)"
         )
     read = settle(
         ctx,
@@ -860,7 +879,7 @@ def teardown_money(ctx: SessionCtx, res: ItemResult) -> None:
     res.notes.append(
         "the money step passed; next: `loom-deploy apply --serving m3`, then"
         " `loom-m4-acceptance teardown` (it checks this record), the console look over the"
-        " hours above and M4's late re-read (§9 Q17)"
+        " hours above and the work's late re-read (§9 Q17)"
     )
 
 
@@ -993,12 +1012,12 @@ def teardown_c18(ctx: SessionCtx, res: ItemResult) -> None:
             " `loom-m4-acceptance teardown` again (this run checks the mode)"
         )
     step, why, status = money_step(ctx, rows)
-    if status == "FAIL":  # the money step was made and failed: M4's money failed
+    if status == "FAIL":  # the money step was made and failed: the work's money failed
         problems += why
     check(not problems, "; ".join(problems))
     if why or step is None:  # no record that covers this teardown: the check was not made
         raise NotRun(
-            "M4's money check before the switch was not made for this teardown: "
+            "the work's money check before the switch was not made for this teardown: "
             + "; ".join(why)
             + " (§9 Q17, D9)"
         )
@@ -1019,14 +1038,15 @@ def teardown_c18(ctx: SessionCtx, res: ItemResult) -> None:
         },
     )
     res.notes.append(
-        f"RunPod's pods, the lease prefix and M4's money: from {MONEY_FILE} at"
+        f"RunPod's pods, the lease prefix and the work's money: from {MONEY_FILE} at"
         f" {step['checked_at']} (settled at {step['settled_at']})"
     )
     manual_half(ctx, res, spend)
     late = res.numbers["late_needed"]
     raise Pending(
         look_wait(res.numbers["look_needed"], "teardown")
-        + f"; and M4's late re-read, from {late['not_before']} on (25 h after the last pod),"
+        + f"; and the work's late re-read, from {late['not_before']} on (25 h after the last"
+        " pod),"
         " for a data-transfer line, a Global Volumes amount and the balance: `c18-look"
         " --phase teardown --kind late`"
     )
@@ -1049,16 +1069,16 @@ LOOK_PROMPT = (
     " the bill by more than $0.001, or a data-transfer line: FAIL."
 )
 LATE_PROMPT = (
-    "M4's late re-read (§4 C18, §9 Q17, D8): on the serving account's RunPod billing page,"
-    " from {not_before} on (25 h after M4's last pod was gone, {gone}). Answer"
+    "The work's late re-read (§4 C18, §9 Q17, D8): on the serving account's RunPod billing"
+    " page, from {not_before} on (25 h after the work's last pod was gone, {gone}). Answer"
     ' {{"looked_by": "<who looked>", "looked_at": "<UTC time of the look>",'
-    ' "data_transfer_line": <true|false: a data-transfer line anywhere in M4\'s window, from'
-    ' {window_from}>, "global_volumes_usd": "<the Global Volumes tab\'s amounts in M4\'s'
-    ' window, summed, as shown; \\"0\\" when it lists none>", "balance_shown": "<the account'
-    ' balance as the page shows it, to the cent>", "note": "<what the page showed>"}}. It'
-    " passes when made from {not_before} on, with no data-transfer line, no Global Volumes"
-    " amount and the balance equal to the money step's settled balance ${balance} to the"
-    " cent the page shows; any of those charges is a FAIL."
+    ' "data_transfer_line": <true|false: a data-transfer line anywhere in the work\'s window,'
+    ' from {window_from}>, "global_volumes_usd": "<the Global Volumes tab\'s amounts in the'
+    ' work\'s window, summed, as shown; \\"0\\" when it lists none>", "balance_shown":'
+    ' "<the account balance as the page shows it, to the cent>", "note": "<what the page'
+    ' showed>"}}. It passes when made from {not_before} on, with no data-transfer line, no'
+    " Global Volumes amount and the balance equal to the money step's settled balance"
+    " ${balance} to the cent the page shows; any of those charges is a FAIL."
 )
 
 
@@ -1082,7 +1102,7 @@ def pending_item(doc: dict[str, Any], kind: str) -> dict[str, Any]:
         raise LookRefused(f"C18 is {item.get('status')}, not {PENDING}: a look cannot change it")
     n = item.get("numbers") or {}
     if kind == "late" and (doc.get("phase") != "teardown" or not n.get("late_needed")):
-        raise LookRefused("only the teardown's C18 takes M4's late re-read (§9 Q17)")
+        raise LookRefused("only the teardown's C18 takes the work's late re-read (§9 Q17)")
     return item
 
 
@@ -1274,7 +1294,7 @@ def judge_late(
     if answer["data_transfer_line"]:
         charges.append("a data-transfer line")
     if volumes != 0:
-        charges.append(f"Global Volumes ${volumes} in M4's window")
+        charges.append(f"Global Volumes ${volumes} in the work's window")
     if not balance_unchanged(shown, settled_balance):
         charges.append(
             f"the balance ${shown}, not the money step's settled ${settled_balance} at the"
@@ -1285,7 +1305,7 @@ def judge_late(
     if looked < not_before:
         return "not made yet", [
             f"looked_at {looked.isoformat()} is before {not_before.isoformat()} (25 h after"
-            " M4's last pod): Global Volumes may not be billed yet"
+            " the work's last pod): Global Volumes may not be billed yet"
         ]
     return "pass", []
 
@@ -1324,7 +1344,7 @@ def apply_look(
         if doc.get("phase") != "teardown" or both:
             item["status"] = "PASS"
         else:
-            left = "M4's late re-read" if kind == "look" else "the console look"
+            left = "the work's late re-read" if kind == "look" else "the console look"
             notes.append(f"C18 stays {PENDING}: {left} has not passed yet")
     judged = M4Report.judged(doc)
     doc.update(

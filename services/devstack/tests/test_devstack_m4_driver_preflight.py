@@ -196,6 +196,11 @@ def test_the_guard_must_be_exactly_11_in_its_month_and_counts_earlier_months() -
     # month (a code change sets that month's guard).
     later = check(11.0, earlier=1_000_000)
     assert any("earlier UTC months" in p for p in later), later
+    # Lowered to the earlier-months ceiling ($10): that check holds, but the exact-value
+    # check still refuses it (the case the M4 test had at $19.50 after $10 earlier).
+    lowered = check(10.0, earlier=1_000_000)
+    assert any("not the new work's 8b guard $11.00" in p for p in lowered), lowered
+    assert not any("earlier UTC months" in p for p in lowered), lowered
     # December (the release is not built for it) and February are refused.
     for when in (dt.datetime(2026, 12, 31, 23, 59, tzinfo=dt.UTC), T0.replace(month=2, day=1)):
         assert any("built for the UTC month 2027-01 only" in p for p in check(11.0, now=when))
@@ -559,8 +564,11 @@ def test_c0_passes_and_records_m4s_start(tmp_path: Path, monkeypatch: pytest.Mon
     assert res.numbers["lease_writer"]["caller"] == "user/loom-poolmgr-lease-writer"
     start = M4Start.load(ctx.acceptance_dir / START_FILE)
     assert start.started_at == T0  # before the first create
-    # §4 C18: the first paid C0's balance is the teardown's baseline (kept once set).
-    assert start.balance_baseline_usd == Decimal(BALANCE) and start.balance_baseline_at == T0
+    # §4 C18: the first paid C0's balance is the teardown's baseline (kept once set), dated
+    # at its read (after the MANUAL answer at +10 s), not at C0's start (spec §4 C0).
+    read_at = T0 + dt.timedelta(seconds=10)
+    assert res.numbers["balance_read"]["reads"][-1]["at"] == read_at.isoformat()
+    assert start.balance_baseline_usd == Decimal(BALANCE) and start.balance_baseline_at == read_at
     # Nothing secret went into an argv: every exec is the script name or a CLI word.
     for call in k.runner.calls:
         assert "sk-" not in " ".join(call)

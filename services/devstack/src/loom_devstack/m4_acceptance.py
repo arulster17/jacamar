@@ -6,11 +6,13 @@ Runs on the box in the one-shot compose service `acceptance` (`loom-deploy accep
 --driver m4 -- run --phase 8b ...`, started detached; a dropped SSM session ends only the
 log follow), and on the operator's laptop for C3's other-IP probe (`--external`):
 
-    loom-m4-acceptance plan --phase 8b|70b       # estimate vs M4's open cap; exit 3 = refused
+    loom-m4-acceptance plan --phase 8b|70b       # estimate vs the new work's open cap;
+        # exit 3 = refused (the 70B always, until the owner sets the 70B track's cap)
     loom-m4-acceptance plan --phase 70b --before-fp8-smoke [--fp8-smoke-record <path> ...] \\
         [--fp8-smoke-refused <path> ...]
-        # before each FP8 smoke run: at most 2 counted runs, after a pass only for a new
-        # release (§9 answer 21); M4-to-date + $1.25 x counted runs left <= the cap ($52.50)
+        # before each FP8 smoke run: refused (exit 3) until the owner sets the 70B track's
+        # cap; M4's rule was at most 2 counted runs, after a pass only for a new release
+        # (§9 answer 21), and M4-to-date + $1.25 x counted runs left within M4's cap
     loom-m4-acceptance rehearse                 # mode m3, mock backend, free (§3 step 1)
     loom-m4-acceptance run --phase 8b --other-ip <ip> --c3-csr <base64> \\
         [--only c1,c4] [--json <path>]
@@ -29,7 +31,8 @@ log follow), and on the operator's laptop for C3's other-IP probe (`--external`)
     loom-m4-acceptance teardown                  # C18 in mode m3, after the switch
     loom-m4-acceptance c18-look --phase 8b|70b|teardown [--kind look|late]
         # C18's later console look; `--kind late`: the teardown's late re-read (§9 Q17)
-    loom-m4-acceptance verdict                   # M4's verdict from the reports (no spend)
+    loom-m4-acceptance record-deposit --usd <amount> --at <ISO time> --stated-by <who> \\
+        [--words <text>]   # keep one deposit to the serving account (never spends)
     loom-m4-acceptance probe [--cap-usd 2.50] [--time-box-min 90] [--rep 2] [--skip-...]
         # one 8B pod, a diagnostic run with no verdict (m4_probe; mode m4-8b only)
     loom-m4-acceptance --external --c3-prepare --c3-dir <dir>
@@ -50,28 +53,34 @@ by D (`no_cgroup_counter`: no cgroup counter found, or, by the owner's answer of
 2026-12-13T14:39:32.669Z, the pod sampler wrote no line within 60 s after the wake; NOT
 RUN, not a pass and not a FAIL; §3 stop rules): that never passes (§9 Q11, the user's
 rule of 2026-12-05); 6 (`EXIT_INCONCLUSIVE`) C10 INCONCLUSIVE (the noise rule, §9 item 30),
-no item failed and no stop fired, decided before 4: never a pass (`verdict` exits 6 too).
+no item failed and no stop fired, decided before 4: never a pass.
 The teardown is two runs (§9 Q17, D9): `teardown-money` while the box is still in an M4
 mode (the money step; refused by `loom-deploy` in mode m3), then `teardown` after the switch
-(`teardown` in mode m4 exits 1 by design: C18 checks the mode m3). M4 passes only when
-`verdict` exits 0 (§3, §7).
+(`teardown` in mode m4 exits 1 by design: C18 checks the mode m3). There is no `verdict`
+command (deleted with the owner's answer of 2026-12-21, spec §9 item 33): M4's verdict ran
+on 2026-12-16 ("M4 FAILED (exit 1)", its `m4-verdict.json` and sha256 on record), and only
+release ac675c6's code reproduces it; what passes the new work as a whole is decided later,
+with the 70B track.
 
 `run` also needs `--elastic-ip` (`loom-deploy acceptance --driver m4` passes it) and waits
 at most 300 s for a MANUAL step. One driver at a time (`<acceptance dir>/m4.lock`).
 
-The driver's cap is $52.50 (`m4_session.M4_CAP_USD`; the user's answer of 2026-12-11, spec
-§9 Q23: one number for the driver's cap and the user's M4 total; it was $35 from 2026-12-01
-and the M4 total $48 from 2026-12-05; raising the driver's cap is a code change for the
-user to merge); M4's open cap is $52.50 − M4-to-date − $1.25 x the FP8 smoke runs still
-allowed (PR #37). The serving files' guard must be exactly `m4_session.SERVING_GUARD_USD`,
-$29.50 (spec §9 Q24). Stop rules (§3), all enforced here or in `m4_session.SessionCtx`:
-the budget before each step (live pods x (planned length + `lease_ttl_s`) within M4's open
-cap, a step that creates a pod counting it for at least `REAPER_TAIL_S`, 2.5 h), every
-exit path (an error, SIGINT, SIGTERM, SIGHUP) stops the model and waits for no live pod
-with a 630 s fallback terminate from the poolmgr container, a failed or terminated row
-while waiting for readiness stops the wake, a 30 min no-capacity wait, the
-time boxes from the first create (8B 157 min, 70B 135 min), MANUAL steps at most 300 s,
-and the one-a-minute canaried trickle between steps, paused in counter windows.
+The driver runs the new work (spec §9 items 32 and 33), not M4: its cap is the track's
+(`m4_session.TRACK_CAP_USD`: the 8B track's $11, the owner's answer of 2026-12-20; the 70B
+track has none, so every 70B step refuses, `TRACK_70B_NOT_SET`); its open cap is that cap −
+the new work's to-date (no FP8 smoke money held out in the 8B track). The 8B serving file's
+guard must be exactly `m4_session.TRACK_GUARD_USD`, $11.00, in the UTC month it was built
+for (`TRACK_GUARD_MONTH`, 2027-01), and a paid start whose session could run past that
+month's end is refused (`guard_month_problems`). M4's own figures ($52.50 cap, $29.50
+guard) are M4's history (`M4_CAP_USD`, `SERVING_GUARD_USD`). Stop rules (§3), all enforced
+here or in `m4_session.SessionCtx`: the budget before each step (live pods x (planned
+length + `lease_ttl_s`) within the open cap, a step that creates a pod counting it for
+at least `REAPER_TAIL_S`, 2.5 h), every exit path (an error, SIGINT, SIGTERM, SIGHUP)
+stops the model and waits for no live pod with a 630 s fallback terminate from the poolmgr
+container, a failed or terminated row while waiting for readiness stops the wake, a 30 min
+no-capacity wait, the time boxes from the first create (`TIME_BOX_S`: 8B 193.5 min, 70B
+167 min), MANUAL steps at most 300 s, and the one-a-minute canaried trickle between
+steps, paused in counter windows.
 
 Items live in five modules (`m4_items_tls`, `m4_items_usage`, `m4_items_pod`,
 `m4_items_load`, `m4_c18`) behind the contract in `m4_session`; this module owns C0, the order, the
@@ -1039,9 +1048,11 @@ def check_guard(
     only in the UTC month it was built for (`TRACK_GUARD_MONTH`, 2027-01), and at most the
     guard less the new work's spend in earlier UTC months, which the manager's guard cannot
     see (as M4's check, with the new work's start). In any other month C0 and the probe
-    refuse until a code change with the owner's yes sets that month's guard: December
-    would have needed 31.85 (M4's $20.84 already counted in the month), February and
-    later at most $11 less the new work's spend before that month."""
+    refuse: the operator's gate, with the owner's yes of 2026-12-21 ("January only,
+    labelled mine (Recommended)", spec §9 item 33), not M4's rule. December would have
+    needed 31.85 (M4's $20.84 already counted in the month); a February run needs a small
+    PR with the owner's yes that sets the new month and its guard (at most $11 less the new
+    work's spend before that month)."""
     track = track_of(phase)
     want = TRACK_GUARD_USD.get(track)
     month = TRACK_GUARD_MONTH.get(track)
@@ -1061,7 +1072,8 @@ def check_guard(
             f"the {track} guard ${want} was built for the UTC month {month[0]}-{month[1]:02d}"
             f" only, and it is {at.year}-{at.month:02d}: the manager's guard counts the"
             " calendar month, so another month needs its own guard, set by a code change"
-            " with the owner's yes (m4_session.TRACK_GUARD_MONTH)"
+            " with the owner's yes (m4_session.TRACK_GUARD_MONTH; the operator's gate, with"
+            " the owner's yes of 2026-12-21)"
         )
     ceiling = usd_micros(want) - earlier_months_micros
     if guard > ceiling:
@@ -1070,6 +1082,51 @@ def check_guard(
             " less the new work's spend in earlier UTC months, which the guard cannot see)"
         )
     return out
+
+
+def guard_month_end(phase: str) -> dt.datetime | None:
+    """The first instant after the UTC month the phase's track's guard was built for
+    (`TRACK_GUARD_MONTH`): 2027-02-01T00:00Z for the 8B track. None: no guard month (the
+    70B track, refused elsewhere)."""
+    month = TRACK_GUARD_MONTH.get(track_of(phase))
+    if month is None:
+        return None
+    year, mon = month
+    return dt.datetime(year + mon // 12, mon % 12 + 1, 1, tzinfo=dt.UTC)
+
+
+def guard_month_problems(
+    phase: str, now: dt.datetime, *, time_box_s: float, lease_ttl_s: float
+) -> list[str]:
+    """A paid start (an 8B C0, the trial pod's preflight) is refused when its session could
+    still have a pod after the end of the guard's month: `now` + the time box + `lease_ttl_s`
+    (the session's plan, 12,810 s for the 8B) + the reaper's tail (`REAPER_TAIL_S`, 9000 s:
+    a manager lost before its pod's container starts, §6 "Lost manager") later than
+    `guard_month_end`. Exactly at the end is admitted (no pod time falls in the next month).
+    Why: the manager's guard counts the calendar month, so in the next month its count
+    starts again at 0 and the $11 guard no longer limits the pods it creates on its own.
+    Who needs it and where it comes from: the owner's answer of 2026-12-21, "Refuse near
+    month end (Recommended)" (spec §9 item 33), whose option names "now + the session's
+    plan (12,810 s, about 3.6 h) + the reaper's tail"; every figure is an existing constant
+    (`TIME_BOX_S`, the serving file's `lease_ttl_s`, `REAPER_TAIL_S`), no new number. For
+    the 8B the last admitted start is 6 h 3 min 30 s before the month's end
+    (2027-01-31T17:56:30Z); the option's cost line ("the last 4 hours or so") left the
+    reaper's tail out."""
+    end = guard_month_end(phase)
+    if end is None:
+        return []
+    span = time_box_s + lease_ttl_s + REAPER_TAIL_S
+    horizon = now.astimezone(dt.UTC) + dt.timedelta(seconds=span)
+    if horizon <= end:
+        return []
+    return [
+        f"a session started now could still have a pod after {end.isoformat()}, the end of"
+        f" the guard's month: now {now.astimezone(dt.UTC).isoformat()} + the time box"
+        f" {time_box_s:.0f} s + lease_ttl_s {lease_ttl_s:.0f} s + the reaper's tail"
+        f" {REAPER_TAIL_S:.0f} s = {horizon.isoformat()}; in the next month the manager's"
+        " guard counts from 0 (the owner's answer of 2026-12-21, \"Refuse near month end"
+        ' (Recommended)")'
+    ]
 
 
 def check_poolmgr_env(flags: dict[str, Any], phase: str, *, local: bool = False) -> list[str]:
@@ -1283,7 +1340,7 @@ def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], l
 def check_session_report(
     doc: dict[str, Any] | None, phase: str, release: str | None, *, name: str | None = None
 ) -> list[str]:
-    """§3 step 4, §7 `verdict`: a session's report (`m4-<phase>.json`) passes only if it is
+    """§3 step 4: a session's report (`m4-<phase>.json`) passes only if it is
     the driver's report of that phase and model, for `release` (when given), not stopped,
     every item of the phase PASS (C15 on the 70B the one planned N/A; NOT RUN, a missing
     item or an `--only` report never pass), recomputed from its items, and its C5b cut under
@@ -1302,7 +1359,7 @@ def check_session_report(
         )
     if not_run_stop(doc):
         # D's stop (reading 1): incomplete, never a FAIL; it never measured C5b, so no C5b
-        # problem is added (one would read as a FAIL in `m4_verdict`).
+        # problem is added (one would read as a FAIL).
         _, incomplete = report_items_problems(doc, phase)
         out.append(
             f"{label}: the session is incomplete: {'; '.join(incomplete)}: rerun the session"
@@ -1424,6 +1481,13 @@ def c0(ctx: SessionCtx, res: ItemResult) -> None:
         )
     else:
         problems.append("the serving file could not be read from the poolmgr container")
+    if paid:
+        # The guard's month must hold the whole session (the owner's answer of 2026-12-21,
+        # "Refuse near month end (Recommended)"); checked again right before the start is
+        # recorded, after the balance read.
+        problems += guard_month_problems(
+            phase, now, time_box_s=TIME_BOX_S[phase], lease_ttl_s=ctx.timing.lease_ttl_s
+        )
     try:
         problems += check_gateway_metrics(fetch_text(args.gateway_metrics))
     except Exception as e:
@@ -1615,6 +1679,17 @@ def c0(ctx: SessionCtx, res: ItemResult) -> None:
         check_balance(
             balance, plan, at_start=earlier_base[0] if ask_start_balance and earlier_base else None
         )
+        # The month-end rule again, at the end of C0 (its MANUAL step and the balance read
+        # may take minutes): the wake follows at once.
+        late = guard_month_problems(
+            phase,
+            ctx.clock.now(),
+            time_box_s=TIME_BOX_S[phase],
+            lease_ttl_s=ctx.timing.lease_ttl_s,
+        )
+        if late:
+            res.notes.extend(late)
+            raise AcceptanceError(f"preflight refused: {late[0]}")
 
     if phase != "rehearse":
         changed = start != ctx.start
@@ -1630,7 +1705,9 @@ def c0(ctx: SessionCtx, res: ItemResult) -> None:
             else:
                 assert balance is not None
                 start.balance_baseline_usd = balance
-                start.balance_baseline_at = now
+                # Dated at the read, not at C0's start: a deposit credited in between is in
+                # this balance, so it must not be recordable again (`deposit_problem`).
+                start.balance_baseline_at = m4_c18.last_read_at(res)
                 source = "this C0"
             res.numbers["balance_baseline"] = {
                 "usd": str(start.balance_baseline_usd),
@@ -2901,194 +2978,12 @@ def _teardown(args: argparse.Namespace, table: ItemTable | None, phase: str) -> 
     return ctx.report.exit_code
 
 
-VERDICT_FILE = "m4-verdict.json"
-
-
-def _c18_checked_at(doc: dict[str, Any] | None) -> dt.datetime | None:
-    c18: dict[str, Any] = next(
-        (i for i in (doc or {}).get("items") or [] if i.get("item") == "c18"), {}
-    )
-    value = (c18.get("numbers") or {}).get("checked_at")
-    try:
-        t = dt.datetime.fromisoformat(str(value)) if value else None
-    except ValueError:
-        return None
-    return None if t is None else (t if t.tzinfo else t.replace(tzinfo=dt.UTC))
-
-
-def teardown_order_problems(
-    numbers: dict[str, Any], docs: dict[str, dict[str, Any] | None], start: M4Start
-) -> list[str]:
-    """§3 step 5: the teardown that ends M4 ran after both sessions (its C18 checked
-    after the 8B's and the 70B's own C18), and its balance window starts at M4's baseline
-    in the start file (so it covers every session). A teardown that cannot be placed after
-    them is no evidence of the last one (incomplete, never a pass)."""
-    out: list[str] = []
-    td_at = _c18_checked_at({"items": [{"item": "c18", "numbers": numbers}]})
-    if td_at is None:
-        return ["m4-teardown.json: its C18 has no checked_at: the teardown cannot be dated"]
-    for phase in ("8b", "70b"):
-        if docs.get(phase) is None:
-            continue  # reported as missing by check_session_report
-        at = _c18_checked_at(docs[phase])
-        if at is None:
-            out.append(f"m4-{phase}.json: its C18 has no checked_at: the teardown cannot be dated")
-        elif td_at <= at:
-            out.append(
-                f"m4-teardown.json is not the last teardown: its C18 ({td_at.isoformat()}) is not"
-                f" after the {phase}'s ({at.isoformat()}); run `loom-m4-acceptance teardown`"
-                " in mode m3"
-            )
-    base = start.balance_baseline_at
-    window = numbers.get("balance_window_from")
-    if base is None:
-        out.append(f"{START_FILE} holds no balance baseline: the teardown reconciled nothing")
-    elif window != base.isoformat():
-        out.append(
-            f"m4-teardown.json: its balance window starts at {window!r}, not M4's baseline"
-            f" {base.isoformat()} ({START_FILE})"
-        )
-    return out
-
-
-def m4_verdict(
-    acceptance_dir: Path, domain: str | None, current_release: str | None, now: dt.datetime
-) -> tuple[dict[str, Any], int]:
-    """§3, §7: M4's verdict from the reports alone (no spend, no container): the box's
-    rehearsal, the 8B's and the 70B's own reports (each recomputed from its items,
-    `check_session_report`), all of one release, the last teardown (C18 PASS in mode m3),
-    and m4-start.json (M4's start, the FP8 smoke recorded as passed before the 70B).
-    Returns (the verdict document, the exit code: 0 passed, 1 something failed, 6
-    (`EXIT_INCONCLUSIVE`) nothing failed and an 8B or 70B report's C10 is INCONCLUSIVE
-    (decided before 4), 4 incomplete: a report missing or holding a NOT RUN). M4 passes
-    only on exit 0."""
-    fails: list[str] = []
-    incomplete: list[str] = []
-    inconclusive: list[str] = []
-    docs = {
-        phase: read_json(acceptance_dir / f"m4-{phase}.json")
-        for phase in ("rehearse", "8b", "70b", "teardown")
-    }
-    releases = {
-        phase: (docs[phase] or {}).get("release")
-        for phase in ("rehearse", "8b", "70b")
-        if docs[phase] is not None
-    }
-    release = releases.get("8b") or releases.get("70b") or releases.get("rehearse")
-    if len(set(releases.values())) > 1:
-        fails.append(f"the reports are of different releases: {releases}")
-
-    def judge(problems: list[str]) -> None:
-        for prob in problems:
-            if prob.startswith("no ") or "incomplete" in prob:
-                incomplete.append(prob)
-            else:
-                fails.append(prob)
-
-    if docs["rehearse"] is None:
-        incomplete.append("no m4-rehearse.json")
-    else:
-        judge(check_rehearsal(docs["rehearse"], release, domain))
-    for phase in ("8b", "70b"):
-        judge(check_session_report(docs[phase], phase, release))
-        doc_p = docs[phase]
-        if doc_p is not None and not not_run_stop(doc_p):
-            inconclusive += [
-                f"m4-{phase}.json: {i.get('item')} {INCONCLUSIVE}"
-                for i in doc_p.get("items") or []
-                if isinstance(i, dict) and i.get("status") == INCONCLUSIVE
-            ]
-    try:
-        start = M4Start.load(acceptance_dir / START_FILE)
-    except (OSError, ValueError, KeyError) as e:
-        fails.append(f"{START_FILE} unreadable: {type(e).__name__}")
-        start = M4Start()
-    td = docs["teardown"]
-    if td is None:
-        incomplete.append(
-            "no m4-teardown.json: run `loom-m4-acceptance teardown-money` in the M4 mode, then"
-            " `teardown` in mode m3 (§9 Q17)"
-        )
-    else:
-        t_fails, t_incomplete = report_items_problems(td, "teardown")
-        fails += [f"m4-teardown.json: {x}" for x in t_fails]
-        incomplete += [f"m4-teardown.json: {x}" for x in t_incomplete]
-        c18: dict[str, Any] = next((i for i in td.get("items") or [] if i.get("item") == "c18"), {})
-        if (c18.get("numbers") or {}).get("serving_mode") != "m3":
-            fails.append("m4-teardown.json: the last teardown did not see the box in mode m3")
-        if td.get("driver") != "loom-m4-acceptance" or td.get("phase") != "teardown":
-            fails.append("m4-teardown.json is not loom-m4-acceptance's teardown report")
-        incomplete += teardown_order_problems(c18.get("numbers") or {}, docs, start)
-        if c18.get("status") != "FAIL":  # D8, D9 (§9 Q17): named parts of the teardown
-            incomplete += m4_c18.late_problems(c18.get("numbers") or {})
-    if start.started_at is None:
-        incomplete.append(f"no {START_FILE} with M4's start")
-    if start.release_pass(release) is None:
-        incomplete.append(
-            f"{START_FILE} records no counted FP8 smoke run that passed on the release's"
-            f" commit {str(release)[:12]} (§3 step 3, §9 answer 21)"
-        )
-    incomplete += [f"{START_FILE}: {p}" for p in start.start_problems()]
-    incomplete += [f"{START_FILE}: {p}" for p in start.order_problems()]
-    if fails:
-        code = 1
-    elif inconclusive:
-        code = EXIT_INCONCLUSIVE
-    else:
-        code = 4 if incomplete else 0
-    doc = {
-        "driver": "loom-m4-acceptance",
-        "command": "verdict",
-        "checked_at": now.isoformat(),
-        "release": release,
-        "releases": releases,
-        "current_release": current_release,
-        "passed": code == 0,
-        "exit_code": code,
-        "failures": fails,
-        "incomplete": incomplete,
-        "inconclusive": inconclusive,
-    }
-    return doc, code
-
-
-# `verdict` is M4's: its verdict ran on 2026-12-16 ("M4 FAILED (exit 1)") and its
-# `m4-verdict.json` is M4's history. The new work (2026-12-20) has no verdict command yet:
-# the 70B track's cap is not set and the owner has not said what passes the new work as a
-# whole. So `verdict` refuses (exit 2) and writes nothing; `m4_verdict` stays for M4's
-# record and its tests.
-VERDICT_REFUSED = (
-    "refused (exit 2): `verdict` is M4's, which ran on 2026-12-16 (M4 FAILED, exit 1); its"
-    f" {VERDICT_FILE} is M4's history and is not written again. The new work has no verdict"
-    " command yet (the 70B track's cap is not set, and the owner has not said what passes"
-    " the new work); each session's own report and exit code stand"
-)
-
-
-def cmd_verdict(args: argparse.Namespace) -> int:
-    """`verdict`: refused for the new work (`VERDICT_REFUSED`); nothing is read or written."""
-    say(VERDICT_REFUSED)
-    return 2
-
-
-def cmd_m4_verdict(args: argparse.Namespace) -> int:
-    """M4's verdict command as it ran on 2026-12-16 (history; no CLI path reaches it)."""
-    acceptance_dir = Path(args.acceptance_dir)
-    doc, code = m4_verdict(acceptance_dir, args.domain, args.release, dt.datetime.now(dt.UTC))
-    path = Path(args.json) if args.json else acceptance_dir / VERDICT_FILE
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(doc, indent=2) + "\n")
-    except OSError as e:
-        say(f"verdict not written to {path}: {e}")
-    say(json.dumps(doc, indent=2))
-    if code == EXIT_INCONCLUSIVE:
-        say(f"M4 NOT PASSED: C10 INCONCLUSIVE (exit {code})")
-    else:
-        say(
-            f"M4 {'PASSED' if code == 0 else 'FAILED' if code == 1 else 'INCOMPLETE'} (exit {code})"
-        )
-    return code
+# There is no `verdict` command (the owner's answer of 2026-12-21, "Delete it
+# (Recommended)", spec §9 item 33): M4's verdict ran on 2026-12-16 ("M4 FAILED (exit 1)";
+# its `m4-verdict.json` and sha256 are on record in docs/phase1-m4-acceptance.md), and only
+# release ac675c6's code reproduces it. What passes the new work as a whole is decided
+# later, with the 70B track (the owner's answer of 2026-12-21, "Later, with the 70B track
+# (Recommended)"); each session's own report and exit code judge every item.
 
 
 def cmd_c18_look(args: argparse.Namespace, clock: Any = None) -> int:
@@ -3193,9 +3088,12 @@ def cmd_record_deposit(args: argparse.Namespace, clock: Any = None) -> int:
     """`record-deposit --usd <amount> --at <ISO time> --stated-by <who> [--words <text>]`:
     keep one deposit to the RunPod serving account in the new work's start file
     (`START_FILE`), so the money identity (C0's settled balance, C18, `teardown-money`)
-    expects the balance at the baseline + the deposits − RunPod's bill. The brief of
-    2026-12-20, item 6: the driver records each deposit (amount, time, who stated it), and
-    a deposit that is not recorded still makes C0 refuse. Exit 0 recorded, 3 refused (the
+    expects the balance at the baseline + the deposits − RunPod's bill. The operator's
+    reading of the owner's deposit answers of 2026-12-20 (spec §9 item 32): the driver
+    records each deposit (amount, time, who stated it), and a deposit that is not recorded
+    still makes C0 refuse. Do not deposit inside a teardown window (from `teardown-money`
+    to the late re-read, 25 h or more) or during a C0: the balance there is read against
+    the deposits already recorded (spec §6, "Deposits"). Exit 0 recorded, 3 refused (the
     reason printed; nothing written), 1 another driver holds the lock. Never spends."""
     from loom_devstack.m4_session import SystemClock
 
@@ -3420,15 +3318,9 @@ def parser() -> argparse.ArgumentParser:
         "--kind",
         choices=m4_c18.KINDS,
         default="look",
-        help="look (default), or late: the teardown's late re-read, 25 h after M4's last pod",
+        help="look (default), or late: the teardown's late re-read, 25 h after the last pod",
     )
     _box_options(lk)
-    vd = sub.add_parser(
-        "verdict",
-        help="M4's verdict (ran 2026-12-16): refused for the new work, exit 2",
-        allow_abbrev=False,
-    )
-    _box_options(vd)
     dep = sub.add_parser(
         "record-deposit",
         help="keep one deposit to the RunPod serving account in the new work's start file"
@@ -3544,8 +3436,6 @@ def main(argv: list[str] | None = None, table: ItemTable | None = None) -> None:
         sys.exit(cmd_teardown(args, table))
     if args.command == "teardown-money":
         sys.exit(cmd_teardown(args, table, m4_c18.MONEY_PHASE))
-    if args.command == "verdict":
-        sys.exit(cmd_verdict(args))
     if args.command == "record-deposit":
         sys.exit(cmd_record_deposit(args))
     if args.command == "c18-look":

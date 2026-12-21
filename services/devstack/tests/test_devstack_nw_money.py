@@ -252,7 +252,11 @@ def test_c0_records_the_new_works_own_start_and_never_reads_m4s(
     assert json.loads(m4_start.read_text()) == m4_doc  # untouched
     doc = json.loads((ctx.acceptance_dir / START_FILE).read_text())
     assert doc["format"] == START_FORMAT and doc["work"] == "new-work"
-    assert doc["balance_baseline"] == {"usd": BALANCE, "at": T0.isoformat()}
+    # The baseline is dated at the balance read (after the MANUAL answer at +10 s), not at
+    # C0's start (review finding 6; spec §4 C0).
+    read_at = res.numbers["balance_read"]["reads"][-1]["at"]
+    assert read_at == (T0 + dt.timedelta(seconds=10)).isoformat()
+    assert doc["balance_baseline"] == {"usd": BALANCE, "at": read_at}
     assert doc["fp8_smoke"] == [] and doc["deposits"] == []
     report = ctx.report.to_json()
     assert report["work"] == "new-work" and report["cap_usd"] == "11"

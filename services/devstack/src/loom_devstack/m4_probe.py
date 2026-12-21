@@ -55,7 +55,10 @@ What it does, in order:
    `cgroup-reopen`). Then the money (below). Then the
    operator's MANUAL confirmation (`manual/probe-c0.json`, as C0's: the prompt says this
    is a diagnostic probe and names its cap). Then the serving balance, read and settled
-   by the driver itself (`m4_c18.c0_balance`) against M4's baseline.
+   by the driver itself (`m4_c18.c0_balance`) against the new work's baseline plus its
+   recorded deposits. A probe whose time box, `lease_ttl_s` and the reaper's tail could
+   run past the end of the guard's month is refused (`m4_acceptance.guard_month_problems`,
+   checked in the preflight and again before the wake).
 2. C7's wake (`m4_acceptance.wake_and_wait`, with every stop rule of `SessionCtx`). The
    pod's stages are recorded, with the seconds of each.
 3. Both paths' C10 preflight (`m4_items_load.c10_preflight`), once.
@@ -109,7 +112,8 @@ Money. Three bounds, all checked before the first create:
   `m4_session.TRACK_GUARD_USD`, $11.00, in the month it was built for, 2027-01) is the
   manager's, and the preflight checks it as C0 does. When the new work has no start yet,
   the probe is its first paid start: its preflight records the start and the balance it
-  read as the new work's baseline (`START_FILE`), after every check passed.
+  read as the new work's baseline (`START_FILE`), dated at the read, after every check
+  passed (the operator's reading, with the owner's yes of 2026-12-21, spec §9 item 33).
 - The probe's own cap (`--cap-usd`, default and highest $2.50: `PROBE_CAP_USD`). Who needs
   it: the owner, who approved the probe at that cap. Where it comes from: the owner's
   answer above ("cap $2.50, inside M4's $48"). It is never above the open cap. The plan
@@ -670,6 +674,12 @@ def probe_preflight(ctx: SessionCtx, plan: ProbePlan, report: dict[str, Any]) ->
         )
     else:
         problems.append("the serving file could not be read from the poolmgr container")
+    # The guard's month must hold the whole probe, with its own time box (the owner's
+    # answer of 2026-12-21, "Refuse near month end (Recommended)"); checked again right
+    # before the wake.
+    problems += drv.guard_month_problems(
+        PROBE_PHASE, now, time_box_s=plan.time_box_s, lease_ttl_s=ctx.timing.lease_ttl_s
+    )
     try:
         problems += drv.check_gateway_metrics(drv.fetch_text(args.gateway_metrics))
     except Exception as e:
@@ -765,8 +775,21 @@ def probe_preflight(ctx: SessionCtx, plan: ProbePlan, report: dict[str, Any]) ->
         drv.check_balance(balance, priced, at_start=None)
     except AcceptanceError as e:
         raise ProbeRefused(str(e).replace("preflight refused", "probe refused")) from None
+    late = drv.guard_month_problems(
+        PROBE_PHASE,
+        ctx.clock.now(),
+        time_box_s=plan.time_box_s,
+        lease_ttl_s=ctx.timing.lease_ttl_s,
+    )
+    if late:
+        record["problems"] = late
+        raise ProbeRefused(f"probe refused: {late[0]}")
     if first:
-        read_at = ctx.clock.now()
+        # Dated at the balance read (a deposit credited before it is in this balance).
+        try:
+            read_at = m4_c18.last_read_at(res)
+        except AcceptanceError as e:
+            raise ProbeRefused(str(e).replace("preflight refused", "probe refused")) from None
         start.started_at = now
         start.balance_baseline_usd = balance
         start.balance_baseline_at = read_at

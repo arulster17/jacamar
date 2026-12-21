@@ -3,7 +3,7 @@ M4 spec §3 stop rules, "No cgroup counter after the wake (D)", §9 item 29), on
 pod script's read of the sampler's lines and its outcomes, reading 3's quota flag, the
 check's wait, the stop in the 8B and the 70B session and in the probe's bare trial (the
 record saved before the pod is stopped; NOT RUN, never a pass and never a FAIL; exit 4, or
-1 when the stop's cleanup failed or its record is not on disk), the verdict logic, and the
+1 when the stop's cleanup failed or its record is not on disk), the report checks, and the
 two-in-a-row limit counted from the reports with the owner's word at the MANUAL step
 `cgroup-reopen`. The clock moves only when slept on, so nothing here waits.
 """
@@ -23,10 +23,9 @@ from typing import Any
 import pytest
 from devstack_m4_driver_kit import T0, Kit, answer_manual, hypothetical_70b_track, make_ctx
 from test_devstack_m4_driver_preflight import CONFIRM, box_ready
-from test_devstack_m4_driver_verdict import C18_AT, verdict
-from test_devstack_m4_driver_verdict import RELEASE as V_RELEASE
-from test_devstack_m4_driver_verdict import box as verdict_box
-from test_devstack_m4_driver_verdict import report as verdict_report
+from test_devstack_m4_driver_reports import C18_AT
+from test_devstack_m4_driver_reports import RELEASE as V_RELEASE
+from test_devstack_m4_driver_reports import report as verdict_report
 
 from loom_devstack import m4_acceptance as m4
 from loom_devstack import m4_items_pod as pod
@@ -763,7 +762,7 @@ def test_an_only_run_is_checked_once(tmp_path: Path) -> None:
     assert t.checks == 1 and t.calls == ["c0", "c7", "c2", "c18"]
 
 
-# ---------------------------------------------------------------------------- the verdict
+# ---------------------------------------------------------------------------- the report checks
 
 
 def d_stopped(c7: str = "PASS", c18: str = "PASS", still_live: Any = ()) -> dict[str, Any]:
@@ -785,17 +784,19 @@ def d_stopped(c7: str = "PASS", c18: str = "PASS", still_live: Any = ()) -> dict
     return doc
 
 
+# The deleted `verdict` command read these through `check_session_report` (the owner's
+# answer of 2026-12-21, "Delete it (Recommended)"): the tests now call it themselves.
 @pytest.mark.parametrize("c7", ["PASS", "FAIL"])
-def test_the_verdict_reads_a_d_stop_as_incomplete(tmp_path: Path, c7: str) -> None:
-    doc, code = verdict(verdict_box(tmp_path, **{"8b": d_stopped(c7=c7)}))
-    assert code == 4 and doc["failures"] == [], doc
-    assert any("stopped right after the wake" in p and "m4-8b.json" in p for p in doc["incomplete"])
+def test_the_report_check_reads_a_d_stop_as_incomplete(c7: str) -> None:
+    problems = m4.check_session_report(d_stopped(c7=c7), "8b", V_RELEASE)
+    assert not any("did not pass" in p for p in problems), problems
+    assert any("stopped right after the wake" in p and "m4-8b.json" in p for p in problems)
 
 
-def test_the_verdict_names_the_d_stops_failed_cleanup(tmp_path: Path) -> None:
-    doc, code = verdict(verdict_box(tmp_path, **{"8b": d_stopped(c18="FAIL")}))
-    assert code == 4 and doc["failures"] == []
-    assert any("the stop's cleanup failed: C18 FAIL: money off" in p for p in doc["incomplete"])
+def test_the_report_check_names_the_d_stops_failed_cleanup() -> None:
+    problems = m4.check_session_report(d_stopped(c18="FAIL"), "8b", V_RELEASE)
+    assert not any("did not pass" in p for p in problems), problems
+    assert any("the stop's cleanup failed: C18 FAIL: money off" in p for p in problems)
 
 
 def test_the_70b_refuses_after_a_d_stopped_8b() -> None:

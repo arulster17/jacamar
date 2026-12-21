@@ -123,6 +123,22 @@ STARTED_FORMAT = "{{.State.StartedAt}}"
 # `serving.<mode>.yaml` and a set of variables, rendered together.
 SERVING_MODES = ("m3", "m4-8b", "m4-70b")
 DEFAULT_SERVING = "m3"  # a box with no recorded mode runs M3's
+# `apply` refuses the mode m4-70b (any apply whose mode would be m4-70b: `--serving m4-70b`,
+# or a box whose release.json records it). Who needs it: the owner, whose answer of
+# 2026-12-21 is "Yes, refuse it (Recommended)" (docs/phase1-m4-spec.md §9 item 33). Why: the
+# 70B serving file still holds M4's guard of 29.5 (deploy/serving.m4-70b.yaml), a number
+# never chosen for the new work, and the 70B track has no cap or guard yet (the owner,
+# 2026-12-20: "The 70B track's cap is decided later, when its hold lifts."), so a manager
+# started in that mode would run under M4's number. Lifting it is part of the later PR that
+# sets the 70B track's numbers. No number of its own.
+SERVING_REFUSED = {
+    "m4-70b": (
+        "the serving mode m4-70b is refused until the owner sets the 70B track's cap and spend"
+        " guard: deploy/serving.m4-70b.yaml still holds M4's guard 29.5, never chosen for the"
+        " new work (the owner's answer of 2026-12-21, docs/phase1-m4-spec.md §9 item 33);"
+        " apply --serving m3 or m4-8b"
+    ),
+}
 # The slot an m4 template has for the box's address (`gateway_egress_cidrs`).
 ELASTIC_IP_SLOT = "__LOOM_ELASTIC_IP__"
 # <root>/run/loom/serving, mounted read-only at /etc/loom/serving into gateway and poolmgr.
@@ -158,9 +174,12 @@ AWS_KEY_ID = re.compile(r"^[A-Z0-9]{16,128}$")
 # M4's driver (docs/phase1-m4-spec.md §7): its subcommands and phases, as `--driver m4` reads
 # the words after `--`.
 M4_COMMANDS = (
-    "plan", "rehearse", "run", "teardown-money", "teardown", "verdict", "c18-look", "probe",
+    "plan", "rehearse", "run", "teardown-money", "teardown", "c18-look", "probe",
     "record-deposit",
 )  # fmt: skip
+# No `verdict` (deleted with the owner's answer of 2026-12-21, docs/phase1-m4-spec.md §9 item
+# 33): `loom-deploy acceptance --driver m4 -- verdict` is refused before anything is moved
+# aside, so M4's m4-verdict.json stays as it is.
 # `record-deposit` (the new work, 2026-12-20): keeps one deposit to the RunPod serving
 # account in the acceptance directory's `new-work-start.json`, in any serving mode; it
 # spends nothing and writes its record to `m4-record-deposit.json`.
@@ -1093,7 +1112,8 @@ def choose_serving(
     serving: str | None, rec: dict[str, Any] | None, only: Collection[str] | None
 ) -> str:
     """The apply's mode: `--serving`, else the recorded one, else m3. A switch is a full
-    apply: the gateway and the manager take the serving file and the variables together."""
+    apply: the gateway and the manager take the serving file and the variables together.
+    A mode in `SERVING_REFUSED` (m4-70b) is refused before anything is written."""
     current = recorded_serving(rec)
     mode = serving or current or DEFAULT_SERVING
     if mode not in SERVING_MODES:
@@ -1101,6 +1121,8 @@ def choose_serving(
             f"release.json records the serving mode {mode!r}, which this loom-deploy does not "
             f"know: pass --serving ({', '.join(SERVING_MODES)})"
         )
+    if mode in SERVING_REFUSED:
+        raise Refused(SERVING_REFUSED[mode])
     if only is not None and current is not None and mode != current:
         raise Refused(
             f"--only cannot switch the serving mode ({current} to {mode}): a switch is a full "
@@ -2728,8 +2750,8 @@ class M4Args:
 
     def report(self, now: dt.datetime | None = None) -> str:
         """The report's file name (docs/phase1-m4-spec.md §7): `run --phase P` writes
-        `m4-P.json`, `plan --phase P` `m4-plan-P.json`, `rehearse`, `teardown` and
-        `verdict` `m4-<command>.json`; an `--only` run adds `-only-<items>`, so a partial
+        `m4-P.json`, `plan --phase P` `m4-plan-P.json`, `rehearse` and `teardown`
+        `m4-<command>.json`; an `--only` run adds `-only-<items>`, so a partial
         rerun never lands on the full session's report. `c18-look --phase P` writes the
         record of one look, `m4-c18-look-P.json` (`m4-c18-look-teardown-late.json` for
         `--kind late`; it rewrites `m4-P.json` itself, which is therefore never moved
@@ -2845,7 +2867,7 @@ def m4_mode_refusal(command: str, phase: str | None, mode: str | None) -> str | 
     (None: it runs). `rehearse` only in m3 (the mock backend, free), `run --phase P` only in
     m4-P, `teardown-money` only in an M4 mode (C18's money step reads the balance with the
     manager's RunPod key, which only the M4 modes hold; spec §9 Q17); `probe` only in
-    m4-8b (`M4_PROBE_MODE`: one 8B pod); `plan`, `teardown`, `verdict`, `c18-look` and
+    m4-8b (`M4_PROBE_MODE`: one 8B pod); `plan`, `teardown`, `c18-look` and
     `record-deposit` in any mode (the teardown checks the mode m3 itself)."""
     if command == "probe":
         if mode == M4_PROBE_MODE:
@@ -2939,8 +2961,8 @@ def cmd_acceptance_m4(extra: list[str]) -> int:
     name is moved aside first (`move_aside`). Refused (exit 2) while another driver's
     container runs, and for a phase the serving mode does not serve (`m4_mode_refusal`:
     `rehearse` only in mode m3, `run --phase P` only in mode m4-P, `teardown-money` only in
-    an M4 mode, `probe` only in mode m4-8b; `plan`, `teardown`, `verdict` and `c18-look` in
-    any mode). Exits with the
+    an M4 mode, `probe` only in mode m4-8b; `plan`, `teardown`, `c18-look` and
+    `record-deposit` in any mode). Exits with the
     driver's exit code (1: an item failed or a stop; 3: its plan refused; 4: incomplete, an
     item NOT RUN, PENDING or missing, which never passes; `teardown` in mode m4 exits 1 by
     design), 1 when it did not start or its code cannot be read."""
@@ -3063,7 +3085,8 @@ def parser() -> argparse.ArgumentParser:
         choices=SERVING_MODES,
         default=None,
         help="the serving mode: m3 (the mock backend), m4-8b or m4-70b (RunPod, one model; "
-        "docs/phase1-m4-spec.md §2 P10); default: the mode release.json records, else m3",
+        "docs/phase1-m4-spec.md §2 P10; m4-70b is refused until the owner sets the 70B "
+        "track's cap); default: the mode release.json records, else m3",
     )
     ap.add_argument(
         "--force-serving-switch",
