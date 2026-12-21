@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { focusRing } from "@/app/_home/styles";
 import { btn, btnSecondary, codeBlock, input, label } from "@/components/ui";
+import { pickerLabel, type PoolState } from "@/lib/model-catalog";
 import { formatUsdExact } from "@/lib/money";
 import {
   askServedByMock,
@@ -19,6 +20,7 @@ import {
   type ChatMessage,
   type StreamEvent,
 } from "@/lib/playground";
+import { withPoolEvent, type PoolEvent } from "@/lib/playground-label";
 import {
   abortableSleep,
   chatWithColdWait,
@@ -31,7 +33,9 @@ import {
 
 export interface PlaygroundModel {
   id: string;
-  label: string;
+  displayName: string;
+  /** The pool state read at page load; the page moves it later (src/lib/playground-label.ts). */
+  poolState: PoolState;
   maxContext: number;
   note: string | null;
 }
@@ -83,6 +87,12 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
   const [usage, setUsage] = useState<Usage | null>(null);
   const [showCode, setShowCode] = useState<"curl" | "python" | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // Each model's pool state for the picker's text: the page load's, then what this page's
+  // own chats and status checks show (src/lib/playground-label.ts). No extra requests.
+  const [poolStates, setPoolStates] = useState<Readonly<Record<string, PoolState>>>(() =>
+    Object.fromEntries(models.map((m) => [m.id, m.poolState])),
+  );
+  const notePool = (id: string, ev: PoolEvent) => setPoolStates((s) => withPoolEvent(s, id, ev));
   // Leaving the page stops a wait or a stream: without this, a wait could go on polling and
   // later send a paid chat that no one sees.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -106,6 +116,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
   async function send() {
     const text = draft.trim();
     if (!text || streaming || !model) return;
+    const sentModel = model; // the picker may change during the wait or the stream
     const userMsg: ChatMessage = { role: "user", content: text };
     const convo = fullMessages([userMsg]);
     setMessages((m) => [...m, userMsg, { role: "assistant", content: "" }]);
@@ -137,7 +148,11 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
             body: payload,
             signal: ctrl.signal,
           }),
-        status: () => readWaitStatus((url, init) => fetch(url, init), model, ctrl.signal),
+        status: async () => {
+          const answer = await readWaitStatus((url, init) => fetch(url, init), sentModel, ctrl.signal);
+          notePool(sentModel, { kind: "status", answer });
+          return answer;
+        },
         sleep: (ms) => abortableSleep(ms, ctrl.signal),
         now: () => Date.now(),
         onWaitStart: (t) => {
@@ -145,6 +160,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
           setClock(t);
           setWaitStart(t);
         },
+        onModelUnavailable: () => notePool(sentModel, { kind: "chat-unavailable" }),
       });
       waiting = false;
       setWaitStart(null);
@@ -159,6 +175,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
         return;
       }
       const res = outcome.res;
+      notePool(sentModel, { kind: "chat-ok" }); // a 200: the model is serving
       if (!res.body) {
         setError(await errorText(res));
         dropEmptyReply();
@@ -218,7 +235,7 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
           <select id="model" value={model} onChange={(e) => setModel(e.target.value)} className={`${input} mt-1`}>
             {models.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.label}
+                {pickerLabel(m.displayName, poolStates[m.id] ?? m.poolState)}
               </option>
             ))}
           </select>

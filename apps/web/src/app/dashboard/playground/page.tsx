@@ -14,7 +14,8 @@ export default async function PlaygroundPage() {
   const catalog = await loadCatalog(); // the dropdown is the gateway's GET /v1/models
   const models: PlaygroundModel[] = catalog.entries.map(({ model, pool }) => ({
     id: model.id,
-    label: pool.state === "ready" || pool.state === "unknown" ? model.displayName : `${model.displayName} (not running)`,
+    displayName: model.displayName,
+    poolState: pool.state, // the picker's text: model-catalog.ts pickerLabel
     maxContext: model.maxContext,
     note: model.startupNote,
   }));

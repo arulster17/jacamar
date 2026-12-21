@@ -198,6 +198,11 @@ export interface ColdWaitDeps {
   now: () => number;
   /** Called once, when the first 503 starts the wait. */
   onWaitStart: (startMs: number) => void;
+  /**
+   * Called on each 503 `model_unavailable` (the first one and each re-send's), before the
+   * wait goes on; the page uses it for the picker's label (src/lib/playground-label.ts).
+   */
+  onModelUnavailable?: () => void;
 }
 
 /**
@@ -213,6 +218,7 @@ export async function chatWithColdWait(deps: ColdWaitDeps): Promise<ChatOutcome>
   if (first.ok) return { kind: "ok", res: first };
   const failure = await readFailure(first);
   if (!isModelUnavailable(failure)) return { kind: "failed", failure };
+  deps.onModelUnavailable?.();
 
   const start = deps.now();
   deps.onWaitStart(start);
@@ -229,6 +235,7 @@ export async function chatWithColdWait(deps: ColdWaitDeps): Promise<ChatOutcome>
     if (res.ok) return { kind: "ok", res };
     const again = await readFailure(res);
     if (!isModelUnavailable(again)) return { kind: "failed", failure: again };
+    deps.onModelUnavailable?.();
     wait = afterResend(wait, retryAfterSeconds(again.retryAfter));
     if (deps.now() >= wait.deadlineMs) return { kind: "timeout" };
   }

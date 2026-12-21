@@ -154,6 +154,23 @@ describe("chatWithColdWait", () => {
     ]);
   });
 
+  it("tells the page about each 503 model_unavailable, the first one and each re-send's", async () => {
+    const page = fakePage([unavailable503(), unavailable503(), ok200()], [st("cold", 240), st("cold", 240), st("cold", 240), st("ready")]);
+    const seen: string[] = [];
+    const out = await chatWithColdWait({ ...page.deps, onModelUnavailable: () => seen.push(page.calls.at(-1)!) });
+    expect(out.kind).toBe("ok");
+    expect(seen).toEqual(["send@0", `send@${(WAIT_POLL_MS * COLD_POLLS_BEFORE_RESEND) / 1000}`]);
+  });
+
+  it("does not call onModelUnavailable for a ready model or another failure", async () => {
+    let calls = 0;
+    const onModelUnavailable = () => calls++;
+    await chatWithColdWait({ ...fakePage([ok200()], [st("ready")]).deps, onModelUnavailable });
+    const other503 = new Response(JSON.stringify({ error: { code: "upstream_error" } }), { status: 503 });
+    await chatWithColdWait({ ...fakePage([other503], [st("ready")]).deps, onModelUnavailable });
+    expect(calls).toBe(0);
+  });
+
   it("sends once more when cold comes back after warming", async () => {
     const page = fakePage([unavailable503(), unavailable503(), ok200()], [st("warming", 200), st("cold", 240), st("warming", 200), st("ready")]);
     const out = await chatWithColdWait(page.deps);
