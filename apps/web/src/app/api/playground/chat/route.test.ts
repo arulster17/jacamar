@@ -37,19 +37,27 @@ const GATEWAY_HEADERS = {
   "x-jacamar-max-cost-micros": "1234",
 };
 
-/** A stub gateway that streams CHUNKS as server-sent events. */
+/** The JSON body of the last request the stub gateway received. */
+let lastGatewayBody: unknown = null;
+
+/** A stub gateway that reads the request body, then streams CHUNKS as server-sent events. */
 function stubGateway(): http.Server {
   return http.createServer((req, res) => {
-    // x-loom-request-id: an old-name header the route must not pass on.
-    res.writeHead(200, { "content-type": "text/event-stream", ...GATEWAY_HEADERS, "x-loom-request-id": "old" });
-    let i = 0;
-    const next = () => {
-      if (i < CHUNKS.length) {
-        res.write(CHUNKS[i++]);
-        setTimeout(next, 20);
-      } else res.end();
-    };
-    next();
+    const parts: Buffer[] = [];
+    req.on("data", (b: Buffer) => parts.push(b));
+    req.on("end", () => {
+      lastGatewayBody = JSON.parse(Buffer.concat(parts).toString("utf8"));
+      // x-loom-request-id: an old-name header the route must not pass on.
+      res.writeHead(200, { "content-type": "text/event-stream", ...GATEWAY_HEADERS, "x-loom-request-id": "old" });
+      let i = 0;
+      const next = () => {
+        if (i < CHUNKS.length) {
+          res.write(CHUNKS[i++]);
+          setTimeout(next, 20);
+        } else res.end();
+      };
+      next();
+    });
   });
 }
 
@@ -143,6 +151,21 @@ describe("POST /api/playground/chat streaming", () => {
     expect(r.headers.get(REQUEST_ID_HEADER)).toBe(REQUEST_ID);
     expect(replyRequestId(r.headers)).toBe(REQUEST_ID);
     await r.text();
+  });
+
+  it("sends the browser's fields and the server's mock-reply marker to the gateway", async () => {
+    const r = await playgroundResponse();
+    await r.text();
+    expect(lastGatewayBody).toEqual({
+      model: "qwen3-8b",
+      messages: [{ role: "user", content: "hi" }],
+      temperature: 0.7,
+      top_p: 1,
+      max_tokens: 16,
+      stream: true,
+      stream_options: { include_usage: true },
+      metadata: { loom_mock_reply: "demo" },
+    });
   });
 
   it("is not gzipped by Next.js's compression middleware", async () => {

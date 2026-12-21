@@ -19,6 +19,26 @@ TOKENIZER = SimpleTokenizer()
 
 _ARITHMETIC_RE = re.compile(r"What is (-?\d+) ([-+*]) (-?\d+)\?")
 
+# The self-explaining reply (docs/phase1-contracts.md §5, "Playground keys"): a chat
+# request whose `metadata` holds MOCK_REPLY_KEY = MOCK_REPLY_VALUE gets DEMO_REPLY as its
+# text. The web playground adds that marker on the server; real engines ignore `metadata`.
+MOCK_REPLY_KEY = "loom_mock_reply"
+MOCK_REPLY_VALUE = "demo"
+# Split over lines on purpose: no source line holds the 48-character prefix that M1's log
+# scan (item i) searches for, so a traceback quoting this line is not a false hit.
+DEMO_REPLY = (
+    "This reply comes from a mock engine, "
+    "not from the model you picked. "
+    "Everything around it is real: your API key, the gateway, the token stream, "
+    "and the usage and cost counted for these tokens."
+)
+
+
+def wants_demo_reply(metadata: object) -> bool:
+    """True only for a `metadata` object whose MOCK_REPLY_KEY is exactly MOCK_REPLY_VALUE;
+    any other shape (missing, not an object, another value) keeps the normal reply."""
+    return isinstance(metadata, dict) and metadata.get(MOCK_REPLY_KEY) == MOCK_REPLY_VALUE
+
 
 def seeded_rng(seed: int, purpose: str, text: str) -> random.Random:
     digest = hashlib.blake2b(f"{seed}\x00{purpose}\x00{text}".encode(), digest_size=8).digest()

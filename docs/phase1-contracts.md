@@ -406,7 +406,11 @@ data layer, with a message naming the bound.
 posts to the web app's `POST /api/playground/chat` with its session cookie (a cross-site
 `Origin` is refused with 403); the handler checks the session and that the org is
 `active`, then calls the gateway's `/v1/chat/completions` (always streaming, with
-`include_usage`) with the user's playground key and streams the answer back unchanged:
+`include_usage`, and with `metadata` `{"loom_mock_reply": "demo"}`, which the handler adds
+and the browser cannot set; the bench mock engine answers such a chat request with a fixed
+short reply saying it is a mock; the gateway passes `metadata` on as for any client, and
+real engines are expected to ignore it, not yet checked on a real pod) with the user's
+playground key and streams the answer back unchanged:
 
 - one key per (org, user): an ordinary `api_keys` row with `scopes = {playground}`, name
   `Playground`, `created_by` = the user. The gateway needs nothing new: limits, credit,
