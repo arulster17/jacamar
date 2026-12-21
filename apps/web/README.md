@@ -116,6 +116,16 @@ redirects the browser to the `url` in the answer (locally the Stripe stub's pay 
 webhook posts it: the return page shows it as pending and refreshes itself for a minute.
 Auto-recharge settings are stored; billing does not charge saved cards yet.
 
+**Sign-in address check** (`src/lib/signin-email.ts`). The sign-in form and a direct
+`POST /api/auth/signin/nodemailer` accept the same addresses: zod's email format, at most
+254 characters after trimming (the longest address SMTP's forward-path holds, RFC 5321
+§4.5.3.1.3). The form checks it in its server action; Auth.js's endpoint checks it as the
+Nodemailer provider's `normalizeIdentifier`, which runs before the user lookup, the rate
+limit and nodemailer. The length is compared before any regex runs, so a long string is
+refused cheaply and never reaches nodemailer's address parser. A refused address on the
+endpoint redirects to `/signin?error=AccessDenied` and sends nothing; an accepted one is
+trimmed and lowercased, as Auth.js's default normaliser did.
+
 **Sign-in rate limit** (`src/lib/signin-limit.ts`, checked in `src/lib/signin-send.ts`
 where Auth.js sends, so the form and a direct `POST /api/auth/signin/nodemailer` share one
 budget). Each magic-link email is counted once in Redis per normalised address (trimmed, lowercased) and per client IP,
