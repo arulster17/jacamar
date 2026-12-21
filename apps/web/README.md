@@ -49,8 +49,11 @@ copy for next-auth and @auth/core too (without the override, `npm ci` fails with
 ERESOLVE). The sign-in address check (`src/lib/signin-email.ts`) already keeps outsider
 strings away from nodemailer's address parser; the newer nodemailer is a second layer
 and clears the audit. `src/auth-magic-link-mail.test.ts` sends a magic link through
-@auth/core's provider and the installed nodemailer to a local SMTP listener, so a
-nodemailer that stops working with the provider fails `npm test`.
+@auth/core's provider and the installed nodemailer to a local plain-SMTP listener (no TLS,
+no AUTH), and checks that the production `smtps://` URL parses to the host, port 465,
+`secure` and the decoded credentials. The implicit-TLS and AUTH leg to SES is not exercised
+by any test, so after a deploy that changes nodemailer, check that one real sign-in mail
+arrives.
 
 Remove the override (and let Auth.js's peer range decide) once the next-auth and
 @auth/core versions in `package-lock.json` declare a peer range that accepts nodemailer

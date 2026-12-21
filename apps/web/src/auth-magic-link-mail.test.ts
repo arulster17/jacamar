@@ -6,9 +6,11 @@
 // small SMTP listener on 127.0.0.1 inside this test: nothing leaves the machine.
 //
 // nodemailer is held outside Auth.js's declared peer range by an npm override
-// (apps/web/README.md, "Dependencies"); this test is what fails if a nodemailer version
-// stops working with @auth/core's provider. The database pool and the send limit are
-// fakes (src/auth-signin-identifier.test.ts does the same).
+// (apps/web/README.md, "Dependencies"); this test fails if a nodemailer version stops
+// working with @auth/core's provider over plain SMTP, or stops parsing the production
+// smtps URL the same way. It does not exercise implicit TLS or AUTH (production's leg to
+// SES). The database pool and the send limit are fakes (src/auth-signin-identifier.test.ts
+// does the same).
 
 import { createHash } from "node:crypto";
 import net from "node:net";
