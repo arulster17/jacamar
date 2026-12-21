@@ -130,7 +130,10 @@ DEFAULT_SERVING = "m3"  # a box with no recorded mode runs M3's
 # never chosen for the new work, and the 70B track has no cap or guard yet (the owner,
 # 2026-12-20: "The 70B track's cap is decided later, when its hold lifts."), so a manager
 # started in that mode would run under M4's number. Lifting it is part of the later PR that
-# sets the 70B track's numbers. No number of its own.
+# sets the 70B track's numbers. No number of its own. Only `apply` (and `rollback`, which
+# applies in the recorded mode) refuses it: `acceptance --driver m4` on a box whose
+# release.json already records m4-70b is not refused here, but the driver refuses every 70B
+# step (m4_session.TRACK_70B_NOT_SET), and apply can no longer put a box into m4-70b.
 SERVING_REFUSED = {
     "m4-70b": (
         "the serving mode m4-70b is refused until the owner sets the 70B track's cap and spend"
@@ -188,7 +191,7 @@ M4_PHASES = ("8b", "70b")
 # mode m4-8b only; its report is `m4-probe-<UTC>.json`, never a session's.
 M4_PROBE_MODE = "m4-8b"
 # `c18-look --phase P` (C18's later console look, spec §4 C18, §9 Q16 and Q17): the report
-# it completes, the teardown's too; `--kind late` (M4's late re-read) the teardown's only.
+# it completes, the teardown's too; `--kind late` (the work's late re-read) the teardown's only.
 M4_LOOK_PHASES = ("8b", "70b", "teardown")
 M4_LOOK_KINDS = ("look", "late")
 # A prepared request set's file name (P13): `manifest.json`, `chat-sharegpt-8b.jsonl`, ...
@@ -2886,10 +2889,17 @@ def m4_mode_refusal(command: str, phase: str | None, mode: str | None) -> str | 
         )
     need = {"rehearse": "m3", "run": f"m4-{phase}"}.get(command)
     if need is not None and mode != need:
+        # A mode `apply` refuses (SERVING_REFUSED: m4-70b) is named with its refusal.
+        refused = (
+            " (refused until the owner sets the 70B track's cap and guard, docs/phase1-m4-spec.md"
+            " §9 item 33)"
+            if need in SERVING_REFUSED
+            else ""
+        )
         return (
             f"loom-m4-acceptance {command}{f' --phase {phase}' if phase else ''} runs "
-            f"in the serving mode {need}, the box runs {mode}: apply --serving {need} first "
-            "(docs/phase1-m4-spec.md §3)"
+            f"in the serving mode {need}, the box runs {mode}: apply --serving {need} first"
+            f"{refused} (docs/phase1-m4-spec.md §3)"
         )
     return None
 

@@ -9,8 +9,8 @@ There is no `verdict` command any more (the owner's answer of 2026-12-21, "Delet
 (Recommended)", spec §9 item 33): M4's verdict ran on 2026-12-16 and only release
 ac675c6's code reproduces it. The tests of the deleted `m4_verdict` that read these
 checks through it now call the checks themselves; the teardown-order and mode-m3 checks
-that only the verdict made were deleted with it (C18's own late re-read rule,
-`m4_c18.late_problems`, keeps its test in test_devstack_m4_c18.py).
+that only the verdict made were deleted with it, and so was `m4_c18.late_problems` (the
+verdict's read of the teardown's late re-read) with its test.
 """
 
 from __future__ import annotations
@@ -30,7 +30,9 @@ PUBLIC = f"https://api.{DOMAIN}/v1"
 NOW = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.UTC)
 CUT = {"cut_fired": True, "bytes_at_cut": 700_000, "bytes_source": "gateway_log"}
 BASELINE_AT = NOW - dt.timedelta(days=1)  # the work's start, the first paid C0's balance
-# Each report's C18 time: the 8B's, then the 70B's, then the last teardown's.
+# Each report's C18 time: the 8B's, then the 70B's, then the last teardown's. Only the
+# deleted verdict's teardown-order check read them; kept because
+# test_devstack_m4_driver_cgroup.py builds its stop times from C18_AT.
 C18_AT = {
     "rehearse": NOW - dt.timedelta(days=2),
     "8b": NOW - dt.timedelta(hours=20),

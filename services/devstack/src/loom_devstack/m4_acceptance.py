@@ -70,8 +70,10 @@ The driver runs the new work (spec §9 items 32 and 33), not M4: its cap is the 
 track has none, so every 70B step refuses, `TRACK_70B_NOT_SET`); its open cap is that cap −
 the new work's to-date (no FP8 smoke money held out in the 8B track). The 8B serving file's
 guard must be exactly `m4_session.TRACK_GUARD_USD`, $11.00, in the UTC month it was built
-for (`TRACK_GUARD_MONTH`, 2027-01), and a paid start whose session could run past that
-month's end is refused (`guard_month_problems`). M4's own figures ($52.50 cap, $29.50
+for (`TRACK_GUARD_MONTH`, 2027-01; the refusal in any other month is the operator's gate,
+with the owner's yes of 2026-12-21), and a paid start whose session could run past that
+month's end is refused (`guard_month_problems`; the owner's answer of 2026-12-21 names C0,
+and the trial pod's refusal is the operator's reading of it). M4's own figures ($52.50 cap, $29.50
 guard) are M4's history (`M4_CAP_USD`, `SERVING_GUARD_USD`). Stop rules (§3), all enforced
 here or in `m4_session.SessionCtx`: the budget before each step (live pods x (planned
 length + `lease_ttl_s`) within the open cap, a step that creates a pod counting it for
@@ -1106,8 +1108,13 @@ def guard_month_problems(
     Why: the manager's guard counts the calendar month, so in the next month its count
     starts again at 0 and the $11 guard no longer limits the pods it creates on its own.
     Who needs it and where it comes from: the owner's answer of 2026-12-21, "Refuse near
-    month end (Recommended)" (spec §9 item 33), whose option names "now + the session's
-    plan (12,810 s, about 3.6 h) + the reaper's tail"; every figure is an existing constant
+    month end (Recommended)" (spec §9 item 33), whose option's description names "C0" and
+    "now + the session's plan (12,810 s, about 3.6 h) + the reaper's tail"; applying it to
+    the trial pod's preflight too, with the probe's own time box, is the operator's reading
+    of that answer (stricter: the trial pod's creates count against the same guard). Where
+    it is checked (at the start and again right before the start is recorded) and that a
+    horizon exactly at the month's end is admitted are the operator's readings too; every
+    figure is an existing constant
     (`TIME_BOX_S`, the serving file's `lease_ttl_s`, `REAPER_TAIL_S`), no new number. For
     the 8B the last admitted start is 6 h 3 min 30 s before the month's end
     (2027-01-31T17:56:30Z); the option's cost line ("the last 4 hours or so") left the
@@ -1311,7 +1318,7 @@ def report_items_problems(doc: dict[str, Any], phase: str) -> tuple[list[str], l
         if st in ("NOT RUN", "N/A"):
             incomplete.append(f"{name} {st}")
         elif st == PENDING:
-            late = " and `--kind late`, M4's late re-read" if phase == "teardown" else ""
+            late = " and `--kind late`, the work's late re-read" if phase == "teardown" else ""
             incomplete.append(
                 f"{name} {st} (its verdict waits for the console look: `loom-m4-acceptance"
                 f" c18-look --phase {phase}`{late})"
@@ -1446,7 +1453,8 @@ def check_lease_writer(doc: dict[str, Any]) -> list[str]:
 
 def c0(ctx: SessionCtx, res: ItemResult) -> None:
     """C0 (§4): every automated check runs and is reported; then, for a paid session, the
-    operator's MANUAL confirmation; then M4's start is recorded. Any problem fails C0, and
+    operator's MANUAL confirmation; then, at the new work's first paid start, its start and
+    baseline are recorded (`START_FILE`). Any problem fails C0, and
     a failed C0 ends the session before any create."""
     args = ctx.args
     now = ctx.clock.now()
@@ -2996,7 +3004,7 @@ def cmd_c18_look(args: argparse.Namespace, clock: Any = None) -> int:
     FAIL (a data-transfer line, or a Total above the bill by more than $0.001), or still
     PENDING ("not made yet": too early, an hour missing or a Total below the bill;
     "refused": an incomplete answer; look again later). `--kind late` (the teardown only):
-    M4's late re-read, `manual/teardown-c18-late.json`, judged by `m4_c18.judge_late`; the
+    the work's late re-read, `manual/teardown-c18-late.json`, judged by `m4_c18.judge_late`; the
     teardown's C18 passes only when a look and the late re-read both passed. Every look is
     kept in C18's `looks` or `late_reads`. Exits with the rewritten report's code (0
     passed, 1 failed, 4 incomplete, 6 C10 INCONCLUSIVE and nothing failed); 4 when no answer
@@ -3392,7 +3400,7 @@ PROBE_REPORT = re.compile(r"^m4-probe-\d{8}T\d{6}Z\.json$")
 def probe_usage(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """`probe`'s usage errors (exit 2): what a paid run needs (`--elastic-ip`, `--domain`,
     at most 300 s for a MANUAL step, the public URL), no `--only`, and a report named
-    `m4-probe-<UTC>.json` (never a session's or the verdict's report)."""
+    `m4-probe-<UTC>.json` (never a session's report, nor M4's `m4-verdict.json`)."""
     if args.only:
         p.error("probe takes no --only: skip its steps with --skip-*")
     if not args.elastic_ip:
@@ -3413,7 +3421,7 @@ def probe_usage(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.json and not PROBE_REPORT.match(Path(args.json).name):
         p.error(
             f"--json {args.json}: the probe writes only m4-probe-<UTC>.json, never a session's"
-            " or the verdict's report"
+            " report or m4-verdict.json"
         )
 
 

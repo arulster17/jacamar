@@ -398,8 +398,9 @@ BARE_ROW_ROUNDING_MS = 0.001
 # strict: wire >= send on every row, so B can only drop, and the noise rule reads the same
 # B_i (`wire_timed`). The figure is made from the rows, whose times are rounded to 0.001 ms:
 # each value is taken less `BARE_ROW_ROUNDING_MS` (each of its two times may be off by half
-# a unit), so B is never above the exact wire-timed figure (the strict side, the operator's
-# choice; it can move a bound by at most 0.001 ms). A measured request in B's TTFT
+# a unit), so B is never above the exact wire-timed figure (the strict side: the operator's
+# reading, with the owner's yes of 2026-12-21, "Yes, all three", docs/phase1-m4-spec.md §9
+# item 33; it can move a bound by at most 0.001 ms). A measured request in B's TTFT
 # population (ok, with a first token) without a finite wire time not before its send, or
 # rows that do not hold exactly the summary's population, leave that repetition's B timed
 # from the send with a test-client fault (`BARE_NO_WIRE`, class (1)): never a pass (a pass

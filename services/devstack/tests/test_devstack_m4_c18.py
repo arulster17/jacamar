@@ -1106,18 +1106,6 @@ def test_only_the_teardown_takes_a_late_reread() -> None:
     assert "25 h after" in c18m.look_prompt(pending_doc("teardown"), "late")
 
 
-def test_late_problems_for_the_verdict() -> None:
-    doc = pending_doc("teardown")
-    n = c18m.c18_item(doc)["numbers"]
-    assert any("no money step" in p for p in c18m.late_problems(n))
-    n["money_step"] = {"file": c18m.MONEY_FILE}
-    assert any("no passed late re-read" in p for p in c18m.late_problems(n))
-    c18m.apply_look(doc, LATE, LATE_NOW, "late")
-    assert c18m.late_problems(n) == []
-    n["late_needed"]["not_before"] = at(3600 + 24 * 3600).isoformat()  # 24 h: too short
-    assert any("25 h" in p for p in c18m.late_problems(n))
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="the one-driver lock is fcntl's (Linux)")
 def test_cmd_c18_look_rewrites_the_report(tmp_path: Path) -> None:
     from devstack_m4_driver_kit import FakeClock, box_args

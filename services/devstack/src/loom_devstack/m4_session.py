@@ -177,9 +177,10 @@ TRACK_CAP_REASON: dict[str, str] = {
 # The 8B serving file's monthly spend guard (`spend.monthly_cap_usd` in
 # deploy/serving.m4-8b.yaml): $11.00. The owner's answer in the question form of
 # 2026-12-20, to "8B track only: what is the pool manager's monthly spend guard in the 8B
-# serving file? ...": "Equal to the cap (Recommended)" (its description as shown: "With an
-# $11 cap: $11.00 if the release is built for January, $31.85 if for December (20.84
-# already counted + 11; re-read before it is written)."). This release is built for
+# serving file? ...": "Equal to the cap (Recommended)" (the option's description, the
+# operator's wording shown to the owner: "With an $11 cap: $11.00 if the release is built
+# for January, $31.85 if for December (20.84 already counted + 11; re-read before it is
+# written)."). This release is built for
 # January 2027 (`TRACK_GUARD_MONTH`); the December figure (31.85) is not built.
 # Who needs it: the pool manager, whose guard is the only check on the creates it starts
 # itself (a second pod after a failed bootstrap, a replacement for a lost ready pod).
@@ -197,7 +198,8 @@ TRACK_CAP_REASON: dict[str, str] = {
 #   11 - 0.363333 (the listed price's reserve, the smaller, so the later create) = 10.636667,
 #   and the reaper's tail adds 1.16 x 9000 s / 3600 = 2.90: the month ends at most at
 #   13.536667; with RunPod billing 0.5% above the count (C18's limit), 13.604350 <= 29.28,
-#   $2.60 over the guard. (The owner's form said "about $2.58 over the guard": it took the
+#   $2.60 over the guard. (The form shown to the owner, the option's description in the
+#   operator's wording, said "about $2.58 over the guard": it took the
 #   reserve at the price ceiling, rounded to 0.39, (11 - 0.39 + 2.90) x 1.005 = 13.578;
 #   the manager reserves the listed price, 0.363333, which lets its last create pass a
 #   little later, so 2.60 is the worst case. Both are inside the balance.)
@@ -207,15 +209,17 @@ TRACK_GUARD_USD: dict[str, Decimal] = {"8b": Decimal("11.00")}
 # is the operator's gate, with the owner's yes of 2026-12-21 (spec §9 item 33: "January
 # only, labelled mine (Recommended)"); it is not M4's rule and is stricter than the owner's
 # words of 2026-12-20 ("No, January is fine (Recommended)"). Who needs it: the owner, whose
-# guard "equal to the cap" (the manager can never out-spend the driver's $11) holds only
-# inside one calendar month: the manager's guard counts the calendar month, so the same
-# file in another month is a different rule. Where it comes from: the owner's form
-# ("$11.00 if the release is built for January") and the operator's build choice for
+# guard choice ("Equal to the cap (Recommended)": the manager can never out-spend the
+# driver's $11) holds only inside one calendar month: the manager's guard counts the
+# calendar month, so the same file in another month is a different rule. Where it comes
+# from: the form shown to the owner (the option's description, the operator's wording:
+# "$11.00 if the release is built for January") and the operator's build choice for
 # January 2027. C0 and the probe refuse in any other month: December (the release is not
-# built for it; it would have needed 31.85, the owner's form), and February and later until
+# built for it; it would have needed 31.85, by that description), and February and later until
 # a small PR with the owner's yes sets that month and its guard. A start whose session
 # could run past the end of this month is refused too (`m4_acceptance.guard_month_problems`,
-# the owner's answer of 2026-12-21, "Refuse near month end (Recommended)").
+# the owner's answer of 2026-12-21, "Refuse near month end (Recommended)", which names C0;
+# the probe's refusal is the operator's reading of it).
 TRACK_GUARD_MONTH: dict[str, tuple[int, int]] = {"8b": (2027, 1)}
 # The 70B track: no cap and no guard. The owner, 2026-12-20, exact: "The 70B track's cap is
 # decided later, when its hold lifts." Until a code change with the owner's yes sets them,
@@ -1067,11 +1071,12 @@ class M4Start:
         """Each FP8 smoke run matched to the start the check allowed for it (§3 step 3, §9
         answer 21), from the whole list of starts and runs, so the result is the same
         whatever order the records were given in and whichever command (the check, the
-        70B's C0, `verdict`) saw them first (the review of d884ea4). Empty: no problem.
+        70B's C0; M4's `verdict` too, until it was deleted on 2026-12-21) saw them first
+        (the review of d884ea4). Empty: no problem.
 
         - Every allowed start must be answered by a run the bench recorded (`run-record
           .json` or `refused-before-engine.json`) that began at or after it and before the
-          next allowed start. Until then the next check, the 70B's C0 and `verdict` are
+          next allowed start. Until then the next check and the 70B's C0 are
           refused (a run given by id and cost alone has no recorded start time, so it
           answers nothing).
         - Every counted run must have answered an allowed start (`start_of`): one with no

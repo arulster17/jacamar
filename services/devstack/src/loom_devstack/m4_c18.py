@@ -1357,34 +1357,6 @@ def apply_look(
     return outcome
 
 
-def late_problems(numbers: dict[str, Any]) -> list[str]:
-    """For `verdict` (D8, §9 Q17): the teardown's C18 holds the money step's record and a
-    passed late re-read made at least 25 h after M4's last pod was gone. Each problem
-    makes M4 incomplete, never passed."""
-    out: list[str] = []
-    step = numbers.get("money_step")
-    if not isinstance(step, dict) or step.get("file") != MONEY_FILE:
-        out.append(f"m4-teardown.json: its C18 holds no money step ({MONEY_FILE}, §9 Q17)")
-    late = numbers.get("late_needed") or {}
-    not_before, gone = utc(late.get("not_before")), utc(late.get("last_pod_gone_at"))
-    if not_before is None or gone is None or not_before - gone < LATE_AFTER:
-        out.append("m4-teardown.json: its C18 records no late re-read 25 h after the last pod")
-        return out
-    good = []
-    for e in numbers.get("late_reads") or []:
-        if not isinstance(e, dict) or e.get("outcome") != "pass":
-            continue
-        looked = utc((e.get("answer") or {}).get("looked_at"))
-        if looked is not None and looked >= not_before:
-            good.append(e)
-    if not good:
-        out.append(
-            "m4-teardown.json: no passed late re-read made from"
-            f" {not_before.isoformat()} on (`c18-look --phase teardown --kind late`, §9 Q17)"
-        )
-    return out
-
-
 def wait_look(ctx_clock: Any, path: Any, prompt: str, timeout_s: float) -> dict[str, Any] | None:
     """The look's MANUAL step, as `SessionCtx.manual` runs one: a stale answer deleted,
     the prompt printed, the file polled every 2 s up to `timeout_s`; None on a timeout."""

@@ -54,7 +54,8 @@ from loom_poolmgr.manager import build_deployments
 REPO = Path(__file__).resolve().parents[3]
 HOUR = dt.timedelta(hours=1)
 D = Decimal
-# The serving balance at M4's late re-read (2026-12-16), the figure the owner's form used.
+# The serving balance at M4's late re-read (2026-12-16), the figure the form shown to the owner
+# used (the option's description, the operator's wording).
 M4_LAST_BALANCE = D("29.2778498836")
 
 

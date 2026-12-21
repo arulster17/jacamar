@@ -91,7 +91,7 @@ def test_the_trial_pod_uses_its_own_time_box() -> None:
     assert m4.guard_month_problems("probe", last + SECOND, time_box_s=box, lease_ttl_s=LEASE)
 
 
-def test_the_70b_and_the_free_phases_have_no_month_rule_of_their_own() -> None:
+def test_the_70b_has_no_month_rule_of_its_own() -> None:
     late = END - SECOND
     assert m4.guard_month_problems("70b", late, time_box_s=10_020, lease_ttl_s=LEASE) == []
 
@@ -149,6 +149,24 @@ def test_the_trial_pods_preflight_refuses_past_the_edge(
     with pytest.raises(probe.ProbeRefused, match="the end of the guard's month"):
         probe.probe_preflight(ctx, probe.ProbePlan(), report)
     assert not ctx.report.manual
+    assert not (ctx.acceptance_dir / START_FILE).exists()
+
+
+def test_the_trial_pods_preflight_checks_the_edge_again_after_the_balance_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside at the preflight's start, past it once the MANUAL answer came 4 s later: the
+    second check refuses, and no start is recorded."""
+    ctx, k = make_ctx(tmp_path, phase=probe.PROBE_PHASE)
+    ctx.time_box_s = probe.PROBE_TIME_BOX_S
+    span = probe.PROBE_TIME_BOX_S + LEASE + REAPER_TAIL_S
+    k.clock.start = END - dt.timedelta(seconds=span + 2)
+    box_ready(tmp_path, ctx, k, "8b", monkeypatch)
+    answer_manual(ctx, k.clock, "c0", PROBE_CONFIRM, at=4)
+    report = probe.new_report(ctx, probe.ProbePlan())
+    with pytest.raises(probe.ProbeRefused, match="the end of the guard's month"):
+        probe.probe_preflight(ctx, probe.ProbePlan(), report)
+    assert ctx.report.manual  # the first check passed: the operator was asked
     assert not (ctx.acceptance_dir / START_FILE).exists()
 
 
@@ -210,6 +228,11 @@ def test_loom_deploy_refuses_the_mode_m4_70b() -> None:
     assert deploy.choose_serving("m4-8b", None, None) == "m4-8b"
     assert deploy.choose_serving(None, None, None) == "m3"
     assert set(deploy.SERVING_REFUSED) == {"m4-70b"}
+    # The hint for `run --phase 70b` in another mode names the refusal of the mode it asks for.
+    hint = deploy.m4_mode_refusal("run", "70b", "m4-8b")
+    assert hint is not None and "apply --serving m4-70b first (refused until" in hint
+    hint8 = deploy.m4_mode_refusal("run", "8b", "m3")
+    assert hint8 is not None and "refused until" not in hint8
 
 
 # ---------------------------------------------------------------------------- 2.58 against 2.60
@@ -217,8 +240,9 @@ def test_loom_deploy_refuses_the_mode_m4_70b() -> None:
 
 def test_the_lost_manager_worst_case_is_2_60_over_the_guard() -> None:
     """The manager reserves the listed $1.09/h x 1200 s = 0.363333 (`spend.guard_allows`);
-    the owner's form took the ceiling-priced reserve rounded to 0.39 and said "about $2.58
-    over the guard". The smaller reserve lets the last create pass later: 2.60."""
+    the form shown to the owner (the option's description, the operator's wording) took the
+    ceiling-priced reserve rounded to 0.39 and said "about $2.58 over the guard". The
+    smaller reserve lets the last create pass later: 2.60."""
     guard, lease = TRACK_GUARD_USD["8b"], D(int(LEASE))
     tail = PRICE_CEILING_USD_PER_H["8b"] * D(REAPER_TAIL_S) / 3600
     listed_reserve = D("1.09") * lease / 3600
