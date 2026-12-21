@@ -11,7 +11,7 @@ clock moves only when slept on) and nothing calls RunPod.
   the look;
 - the teardown (D9): `teardown-money` in an M4 mode, then `teardown` in mode m3 taking its
   record;
-- the look (D8) and M4's late re-read (`c18-look`): their judgement and the report they
+- the look (D8) and the work's late re-read (`c18-look`): their judgement and the report they
   rewrite;
 - what reads a report: PENDING is incomplete everywhere, never a pass;
 - C0's settled balance.

@@ -450,9 +450,10 @@ playground.
   recorded start time; a run with no recorded start time, or that began before every
   start, cannot be shown to have), its recorded clean commit must be that start's
   release, and one start allows one run, counted or not (the operator's reading, the
-  stricter one: a run after a refused or no-pod run needs a new check too). The check, the 70B's C0 and `verdict`
-  read these from the whole list, so the answer is the same whatever order the records
-  were given in and whichever command saw them first; any problem stops the smoke and
+  stricter one: a run after a refused or no-pod run needs a new check too). The check and
+  the 70B's C0 (and M4's `verdict`, deleted on 2026-12-21) read these from the whole list,
+  so the answer is the same whatever order the records were given in and whichever command
+  saw them first; any problem stops the smoke and
   the 70B's C0 until the owner decides. So the smoke runs from a clean checkout of the
   box's release commit, and each run needs its own check. A run given again whose id is
   already kept is refused (the kept run stays) unless it is the same entry, or a bench
@@ -571,9 +572,9 @@ playground.
   `stop.reason` `no_cgroup_counter` and `not_run_stop` true; its C0 and C7 keep what they recorded, but nothing of the session
   counts for any item and the next session measures everything again (reading 1), so a C7
   FAIL recorded before the stop does not stand, and the operator tells the user when that
-  happens; `verdict`, C0's checks of an earlier report and the 70B's C0 read it as
-  incomplete, never a pass and never a FAIL. If a session's D stop's own cleanup failed
-  (`d_stop_problems`: its C18 FAIL or NOT RUN, or no C18 recorded at all; the run ended as
+  happens; C0's checks of an earlier report and the 70B's C0 (and M4's `verdict`, deleted on
+  2026-12-21) read it as incomplete, never a pass and never a FAIL. If a session's D stop's
+  own cleanup failed (`d_stop_problems`: its C18 FAIL or NOT RUN, or no C18 recorded at all; the run ended as
   another stop, such as a signal during the save just before the D stop, whose C18 is NOT
   RUN and whose `teardown-money` is owed; pods still live after the stop; or the pod rows
   unreadable at its end) or its report is not on disk in the acceptance directory, the
@@ -2068,7 +2069,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
 
     | Gate | Before | Now |
     |---|---|---|
-    | Session pass | Every item PASS or NOT RUN | Every item of the phase PASS (C15 on the 70B the one planned N/A); NOT RUN, missing or `--only`: exit 4, never a pass; `verdict` re-checks every report, the 70B's included |
+    | Session pass | Every item PASS or NOT RUN | Every item of the phase PASS (C15 on the 70B the one planned N/A); NOT RUN, missing or `--only`: exit 4, never a pass; `verdict` re-checks every report, the 70B's included (M4's `verdict`, deleted on 2026-12-21) |
     | C5b gate | A failed rehearsal C5b switched the paid C5b off (NOT RUN, passing) | It blocks both paid sessions until re-planned and rehearsed clean; the cut's bytes only from the gateway's log; no line or a cut at 6 MB fails C5b |
     | C10 re-runs | One after a miss and one after an invalid attempt; the last valid decides | One, only after an invalid attempt; the first valid decides (`c10_outcome`, tested over every sequence against the old loop) |
     | C10 `acceptance` container | Matched only `-acceptance-`: the box's `loom-m4-acceptance` was never seen (its CPU rule never applied) | Matched by its box name too; a sample without it is missing (invalid); under `--local` the driver's own CPU |
@@ -2271,7 +2272,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
        `PENDING` and the session is incomplete, never a pass.
     2. **M4's late re-read (D8).** A named part of the teardown's C18, which passes only
        when a look and the late re-read both passed (`c18-look --phase teardown --kind
-       late`; `verdict` checks it again). It counts only if made at least 25 h after the
+       late`; M4's `verdict`, deleted on 2026-12-21, checked it again). It counts only if made at least 25 h after the
        last pod of the last session was gone (the Global Volumes tab says its usage is
        billed about a day after it happens: 24 h, plus the page's stated hour of lag), and
        shows no data-transfer line and no Global Volumes amount in M4's window, and the
@@ -2609,7 +2610,8 @@ answer recorded in 19 (2026-12-10: the probe pod).
       exits 0 it also adds the start it allowed (the box's release and the time) to the
       list of starts in `m4-start.json`, kept for good (added after the review of d884ea4:
       round 7 dropped a start once a record answered it, so a record given later was never
-      compared with it). The next check, the 70B's C0 and `verdict` are refused until a
+      compared with it). The next check, the 70B's C0 and `verdict` (M4's `verdict`, deleted on
+      2026-12-21; the same below in this item) are refused until a
       run record (`run-record.json` or `refused-before-engine.json`) of a run that began
       at or after that time (and before the next start) is given; with no such record
       (the bench wrote none), the operator goes to the owner.
@@ -3070,6 +3072,19 @@ answer recorded in 19 (2026-12-10: the probe pod).
       chose keeps working for the whole session. Cost: the last 4 hours or so of January
       cannot start a session. A new gate, so it is yours. No money, a few lines of code and
       tests."
+    - The month-end window, asked again later on 2026-12-21 because the cost line above was
+      wrong: its cost (the last 4 hours or so of January) was the operator's error, not the
+      owner's words (it left the reaper's tail out). Question: "PR #177, month-end rule: my
+      form told you the cost was "the last 4 hours or so of January". That was wrong. The
+      rule as I worded it (plan + lease + the reaper's tail = 21,810 s) refuses the last 6 h
+      3 min 30 s; the last admitted 8B start is 2027-01-31T17:56:30Z. It is built that way
+      now. Which window do you want?" Option chosen: "Keep as built, about 6 h
+      (Recommended)". Its description: "No code change; CI is already running on this head.
+      Recommended because the extra 2.4 h also covers a pod left billing by a lost manager
+      and the wait after the session (C18's settle, teardown-money), and it costs only two
+      more hours on one evening of January. A reviewer notes it is about 20 minutes stricter
+      than strictly needed (lease and tail are added, not the larger of the two)." So the
+      month-end rule stays as built (below, "Month end").
     - Question: "PR #177, finding 4: the PR refuses every paid start outside January 2027
       and calls that M4's rule. It is a new, stricter gate; you said "January is fine",
       not "January only". What should the rule be?" Option chosen: "January only,

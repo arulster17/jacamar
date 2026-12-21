@@ -1442,7 +1442,9 @@ def check_before_70b(
             for p in check_session_report(eight_b, "8b", release)
         ]
     if start.started_at is None:
-        out.append(f"{START_FILE} has no started_at: M4-to-date would leave out the 8B's spend")
+        out.append(
+            f"{START_FILE} has no started_at: the new work's to-date would leave out the 8B's spend"
+        )
     return out
 
 
