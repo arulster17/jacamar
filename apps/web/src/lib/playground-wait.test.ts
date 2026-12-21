@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   abortableSleep,
+  afterResend,
   chatWithColdWait,
   COLD_POLLS_BEFORE_RESEND,
   extendDeadline,
@@ -13,6 +14,8 @@ import {
   WAIT_MAX_S,
   WAIT_MIN_S,
   WAIT_POLL_MS,
+  WAKING_LABEL,
+  wakingCounter,
   wakingText,
   type StatusAnswer,
 } from "./playground-wait";
@@ -67,6 +70,7 @@ describe("the wait's pieces", () => {
   it("shows the time so far and no estimate", () => {
     expect(wakingText(12.7)).toBe("Waking the model (12 s so far)");
     expect(wakingText(-1)).toBe("Waking the model (0 s so far)");
+    expect(`${WAKING_LABEL} ${wakingCounter(12.7)}`).toBe(wakingText(12.7));
   });
 
   it("reads Retry-After only as a positive whole number of seconds", () => {
@@ -75,7 +79,7 @@ describe("the wait's pieces", () => {
     for (const bad of [null, "", "0", "-5", "1.5", "Wed, 21 Oct 2026 07:28:00 GMT"]) expect(retryAfterSeconds(bad)).toBeNull();
   });
 
-  it("computes the limit from the latest estimate: twice it, from when it was seen, at least 60 s, at most 20 min", () => {
+  it("computes the limit from an estimate: twice it, from the given time, at least 60 s, at most 20 min", () => {
     const t0 = 0;
     expect(startWait(t0, 240).deadlineMs).toBe(480_000);
     expect(startWait(t0, null).deadlineMs).toBe(WAIT_MIN_S * 1000);
@@ -92,6 +96,19 @@ describe("the wait's pieces", () => {
     expect(extendDeadline(w2, 15, 470_000).deadlineMs).toBe(530_000);
     // Never past 20 minutes after the start of the wait.
     expect(extendDeadline(w2, 900, 1_000_000).deadlineMs).toBe(WAIT_MAX_S * 1000);
+  });
+
+  it("counts a cold estimate from the start of the wait and a warming one from when it was seen", () => {
+    const w = startWait(0, 240); // limit 480 s
+    // cold 240 at 300 s: still 480 s (from the start), not 300 + 480.
+    expect(nextWaitStep(w, st("cold", 240), 300_000).wait.deadlineMs).toBe(480_000);
+    // warming 240 at 300 s: 300 + 480 s.
+    expect(nextWaitStep(w, st("warming", 240), 300_000).wait.deadlineMs).toBe(780_000);
+    // A larger cold estimate moves the limit, still from the start.
+    expect(nextWaitStep(w, st("cold", 450), 300_000).wait.deadlineMs).toBe(900_000);
+    // A re-send's Retry-After also counts from the start.
+    expect(afterResend(w, 240).deadlineMs).toBe(480_000);
+    expect(nextWaitStep(w, st("cold", 240), 480_000).step).toBe("timeout");
   });
 
   it("does not move the limit on an answer from a gateway it did not reach", () => {
@@ -156,6 +173,20 @@ describe("chatWithColdWait", () => {
     expect(await chatWithColdWait(page.deps)).toEqual({ kind: "timeout" });
     expect(page.elapsedS()).toBe(60);
     expect(page.calls.filter((c) => c.startsWith("send"))).toEqual(["send@0"]);
+  });
+
+  it("gives up at twice the estimate when the pool stays cold, re-sending at most every 3 checks", async () => {
+    // A failed create or the manager down: every status says cold 240 and every send 503
+    // with Retry-After 240. The limit stays 480 s after the start (not 20 minutes).
+    const chats = Array.from({ length: 100 }, () => unavailable503("240"));
+    const page = fakePage(chats, [st("cold", 240)]);
+    expect(await chatWithColdWait(page.deps)).toEqual({ kind: "timeout" });
+    expect(page.elapsedS()).toBe(480);
+    const sends = page.calls.filter((c) => c.startsWith("send"));
+    // The first send, then one re-send each 15 s up to 465 s: 32 sends, 4 a minute.
+    expect(sends.length).toBe(32);
+    expect(sends[1]).toBe("send@15");
+    expect(sends[sends.length - 1]).toBe("send@465");
   });
 
   it("keeps waiting while the gateway cannot be reached, and streams once it says ready", async () => {

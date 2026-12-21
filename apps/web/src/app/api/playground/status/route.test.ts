@@ -74,6 +74,11 @@ describe("GET /api/playground/status", () => {
     expect((await ask()).body).toEqual(notKnown);
     fetchMock.mockResolvedValueOnce(entry({ state: "ready" }, "other-model"));
     expect((await ask()).body).toEqual(notKnown);
+    // A state the contract does not name, or none, is no usable answer either.
+    fetchMock.mockResolvedValueOnce(entry({ state: "starting", retry_after_s: 60 }));
+    expect((await ask()).body).toEqual(notKnown);
+    fetchMock.mockResolvedValueOnce(entry(null));
+    expect((await ask()).body).toEqual(notKnown);
   });
 
   it("takes only a catalog model id, so it cannot be used to ask the gateway for another path", async () => {

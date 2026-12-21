@@ -20,10 +20,10 @@ import type { PoolState } from "@/lib/model-catalog";
 export const WAIT_POLL_MS = 5_000;
 
 /**
- * The wait's time limit is twice the latest start estimate seen (the 503's Retry-After or
- * the status answer's retry_after_s), counted from when that estimate was seen, kept
- * between these two bounds (the owner's choice, 2026-12-20). Who needs them: the user, so
- * the page never waits forever and never gives up before the estimate.
+ * The wait's time limit is twice the start estimate (the 503's Retry-After or the status
+ * answer's retry_after_s), kept between these two bounds (the owner's choice, 2026-12-20).
+ * Who needs them: the user, so the page never waits forever and never gives up before the
+ * estimate. Where each estimate is counted from: see extendDeadline.
  * - 60 s at least: a late `warming` answer (the manager's 15 s floor) or an `adopting`
  *   one (15 s) would otherwise give a limit of 30 s.
  * - 20 minutes at most, counted from the start of the wait: the owner's default; it
@@ -69,9 +69,17 @@ export const WAIT_TIMEOUT_TEXT = "The model did not start in time. Try again lat
  */
 export const WAIT_UNAVAILABLE_TEXT = "This model cannot start right now. Try again later.";
 
+/** The fixed start of the waiting line; the page lets screen readers hear only this part. */
+export const WAKING_LABEL = "Waking the model";
+
+/** The changing part of the waiting line: the time so far. */
+export function wakingCounter(elapsedS: number): string {
+  return `(${Math.max(0, Math.floor(elapsedS))} s so far)`;
+}
+
 /** The line in the reply bubble while waiting. */
 export function wakingText(elapsedS: number): string {
-  return `Waking the model (${Math.max(0, Math.floor(elapsedS))} s so far)`;
+  return `${WAKING_LABEL} ${wakingCounter(elapsedS)}`;
 }
 
 /** A Retry-After header in whole seconds, or null when it is missing or not a positive integer. */
@@ -91,13 +99,22 @@ export interface WaitState {
 }
 
 /**
- * Moves the deadline out to `nowMs + 2 × retryAfterS` (at least 60 s) when that is later.
+ * Moves the deadline out to `fromMs + 2 × retryAfterS` (at least 60 s) when that is later.
  * It never moves the deadline in, so a falling countdown cannot cut the wait short, and
- * never past 20 minutes after the start of the wait.
+ * never past 20 minutes after the start of the wait. Callers pick `fromMs`:
+ * - the start of the wait, for the 503's Retry-After (the first one and each re-send's)
+ *   and for a `cold` answer. While the pool stays cold, the gateway gives the full start
+ *   estimate every time; counted from now, each one would push the limit out again, and a
+ *   pool that never starts (a failed create, the manager down) would always wait the full
+ *   20 minutes and spend a rate-limit token on each re-send.
+ * - now, for a `warming` answer: a pod is starting, and its estimate counts down to the
+ *   manager's 15 s floor (or stays at 15 s while a restarted manager adopts a pod). The
+ *   wait keeps at least a minute ahead of it. This cannot keep the wait going by itself:
+ *   the manager stops a start that runs past its limit, and the pool goes back to `cold`.
  */
-export function extendDeadline(w: WaitState, retryAfterS: number | null, nowMs: number): WaitState {
+export function extendDeadline(w: WaitState, retryAfterS: number | null, fromMs: number): WaitState {
   const s = Math.max(WAIT_MIN_S, WAIT_LIMIT_FACTOR * (retryAfterS ?? 0));
-  const deadlineMs = Math.min(w.startMs + WAIT_MAX_S * 1000, Math.max(w.deadlineMs, nowMs + s * 1000));
+  const deadlineMs = Math.min(w.startMs + WAIT_MAX_S * 1000, Math.max(w.deadlineMs, fromMs + s * 1000));
   return { ...w, deadlineMs };
 }
 
@@ -106,9 +123,12 @@ export function startWait(nowMs: number, retryAfterS: number | null): WaitState 
   return extendDeadline({ startMs: nowMs, deadlineMs: nowMs, coldPolls: 0, sawWarming: false }, retryAfterS, nowMs);
 }
 
-/** After the chat was sent again and answered 503 `model_unavailable` once more. */
-export function afterResend(w: WaitState, retryAfterS: number | null, nowMs: number): WaitState {
-  return extendDeadline({ ...w, coldPolls: 0, sawWarming: false }, retryAfterS, nowMs);
+/**
+ * After the chat was sent again and answered 503 `model_unavailable` once more. Its
+ * Retry-After counts from the start of the wait (extendDeadline).
+ */
+export function afterResend(w: WaitState, retryAfterS: number | null): WaitState {
+  return extendDeadline({ ...w, coldPolls: 0, sawWarming: false }, retryAfterS, w.startMs);
 }
 
 export type WaitStep = "send" | "wait" | "unavailable" | "timeout";
@@ -123,7 +143,10 @@ export type WaitStep = "send" | "wait" | "unavailable" | "timeout";
  * - anything else (warming, a short cold, or the gateway not reached): keep waiting.
  */
 export function nextWaitStep(w: WaitState, status: StatusAnswer, nowMs: number): { step: WaitStep; wait: WaitState } {
-  let next = status.gatewayReached ? extendDeadline(w, status.retryAfterS, nowMs) : w;
+  // Only a reached gateway's `warming` (from now) or `cold` (from the start) moves the limit.
+  let next = w;
+  if (status.gatewayReached && status.state === "warming") next = extendDeadline(w, status.retryAfterS, nowMs);
+  if (status.gatewayReached && status.state === "cold") next = extendDeadline(w, status.retryAfterS, w.startMs);
   if (status.state === "ready") return { step: "send", wait: next };
   if (status.state === "unavailable") return { step: "unavailable", wait: next };
   if (nowMs >= next.deadlineMs) return { step: "timeout", wait: next };
@@ -206,7 +229,7 @@ export async function chatWithColdWait(deps: ColdWaitDeps): Promise<ChatOutcome>
     if (res.ok) return { kind: "ok", res };
     const again = await readFailure(res);
     if (!isModelUnavailable(again)) return { kind: "failed", failure: again };
-    wait = afterResend(wait, retryAfterSeconds(again.retryAfter), deps.now());
+    wait = afterResend(wait, retryAfterSeconds(again.retryAfter));
     if (deps.now() >= wait.deadlineMs) return { kind: "timeout" };
   }
 }

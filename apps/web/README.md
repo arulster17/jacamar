@@ -102,8 +102,11 @@ availability (no key, no reservation, no rate-limit token; no Redis fallback). O
 the page sends the chat once more. On a `cold` that lasts 3 checks, or comes back after
 `warming`, it sends the chat once more to wake the model again. On `unavailable` it stops:
 the public entry cannot tell "no GPU free" from a hold an admin must clear. The limit is
-twice the latest start estimate, at least 60 s, at most 20 minutes. Stop ends the wait at
-once. The chat route itself is unchanged.
+twice the start estimate, at least 60 s, at most 20 minutes after the wait began. An
+estimate from a `cold` answer or a 503 counts from the start of the wait, so a model that
+never starts is given up on at twice its estimate; one from `warming` counts from when it
+was seen. Stop ends the wait at once, and so does leaving the page. The chat route itself
+is unchanged.
 
 **Checkout** (billing's contract, `services/billing/README.md`). The Billing page calls
 `POST {LOOM_BILLING_URL}/internal/checkout-sessions` with the shared bearer token and

@@ -45,8 +45,9 @@ export async function GET(req: Request) {
     });
     if (res.ok) {
       const body = (await res.json()) as { id?: unknown; availability?: unknown } | null;
-      if (body?.id === model) {
-        const pool = poolFromAvailability(body.availability);
+      const pool = body?.id === model ? poolFromAvailability(body.availability) : null;
+      // A state the contract does not name is no usable answer: keep STATUS_NOT_KNOWN.
+      if (pool && pool.state !== "unknown") {
         answer = { state: pool.state, retryAfterS: pool.retryAfterS ?? null, gatewayReached: true };
       }
     }

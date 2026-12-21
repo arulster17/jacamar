@@ -25,7 +25,8 @@ import {
   readWaitStatus,
   WAIT_TIMEOUT_TEXT,
   WAIT_UNAVAILABLE_TEXT,
-  wakingText,
+  WAKING_LABEL,
+  wakingCounter,
 } from "@/lib/playground-wait";
 
 export interface PlaygroundModel {
@@ -82,6 +83,9 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
   const [usage, setUsage] = useState<Usage | null>(null);
   const [showCode, setShowCode] = useState<"curl" | "python" | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // Leaving the page stops a wait or a stream: without this, a wait could go on polling and
+  // later send a paid chat that no one sees.
+  useEffect(() => () => abortRef.current?.abort(), []);
   // While the model starts (src/lib/playground-wait.ts): when the wait began, and a clock
   // that ticks each second so the reply bubble can show the time so far.
   const [waitStart, setWaitStart] = useState<number | null>(null);
@@ -293,7 +297,13 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
                 {m.content ||
                   (streaming && i === messages.length - 1
                     ? waitStart !== null
-                      ? wakingText((clock - waitStart) / 1000)
+                      ? (
+                          // The list is a polite live region: screen readers hear "Waking the
+                          // model" once, not the time so far each second.
+                          <>
+                            {WAKING_LABEL} <span aria-hidden="true">{wakingCounter((clock - waitStart) / 1000)}</span>
+                          </>
+                        )
                       : "…"
                     : "")}
               </div>
