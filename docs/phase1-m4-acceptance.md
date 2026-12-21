@@ -1030,6 +1030,12 @@ pod CA 2026-12-10`; apply exit 0, poolmgr started at 23:34:46.029Z; after it: mo
 the same trust bundle, `qwen3-8b` and `llama-3.3-70b-instruct-fp8` cold, "spend this
 month: $3.63 of the $100.00 cap (4%)"; the box returned at 23:34:58Z, exit 0.
 
+(Moved from CLAUDE.md, 2026-12-21.)
+
+The box at the end of 2026-12-10: c8g.large, release a0f7154, mode m3 since its poolmgr
+start at 23:34:46Z, pod CA `Loom pod CA 2026-12-10` (signer, `pod-ca-next` empty), 0 pods;
+no release had been built or deployed after a0f7154 by then.
+
 ### What the read-only diagnosis measured (not a verdict)
 
 From `8b-2/diag/DIAGNOSIS.md`, its MEASURED statements only; it changes no verdict, and
@@ -1091,10 +1097,6 @@ option chosen:
    no finding. Recommended because main's CLAUDE.md is two sessions stale and other
    sessions read it. Costs one CI run (about 16 min) and a small follow-up PR when the C18
    look lands."). This record is that PR.
-
-(Moved from CLAUDE.md, 2026-12-21.)
-
-The box at the end of 2026-12-10: c8g.large, release a0f7154, mode m3 since its poolmgr start at 23:34:46Z, pod CA `Loom pod CA 2026-12-10` (signer, `pod-ca-next` empty), 0 pods; no release had been built or deployed after a0f7154 by then.
 
 ## Release 2bf3a65 and the probe pod (2026-12-11)
 
@@ -1958,10 +1960,6 @@ pod and within D4/D5; RunPod's pods and the lease prefix empty)"; settled
 hours RunPod billed in M4's window (2026-12-05T08:00Z to 2026-12-15T05:00Z). It is the money
 step only, not the final teardown, its look or the late re-read.
 
-(Moved from CLAUDE.md, 2026-12-21.)
-
-The box at M4's end: release ac675c6, mode m3 since its poolmgr start at 2026-12-15T06:29:44.750Z, pod CA `Loom pod CA 2026-12-15` (signer, `pod-ca-next` empty), 0 replicas (`m4ops/m4-ac675c6-70b/evidence/70b-2/switch-m3.txt`).
-
 ## Closing M4 (2026-12-15 on)
 
 The user's words (in `user.txt`, the folder named above): at 08:51:36.731Z, line 567 (in
@@ -2166,7 +2164,18 @@ that would wake a pod before TD (`close-m4/CONFLICTS.txt` T3).
 
 (Moved from CLAUDE.md, 2026-12-21.)
 
-M4's verdict ran 2026-12-16T08:13:09Z to 08:13:12Z ("M4 FAILED (exit 1)"); the closing's other steps named in the user's line 567 come after it, by the operator's reading of that line's order: the record PR, and the operator EC2, which line 575 changed, by the operator's reading, from deleted to stopped (not terminated) once no closing step needs it and if that is safe, otherwise left running with the user told (it was stopped, not terminated, at 2026-12-16T09:58:03Z).
+M4's verdict ran 2026-12-16T08:13:09Z to 08:13:12Z ("M4 FAILED (exit 1)"); the closing's
+other steps named in the user's line 567 come after it, by the operator's reading of that
+line's order: the record PR, and the operator EC2, which line 575 changed, by the
+operator's reading, from deleted to stopped (not terminated) once no closing step needs it
+and if that is safe, otherwise left running with the user told (it was stopped, not
+terminated, at 2026-12-16T09:58:03Z).
+
+(Moved from CLAUDE.md, 2026-12-21.)
+
+The box at M4's end: release ac675c6, mode m3 since its poolmgr start at
+2026-12-15T06:29:44.750Z, pod CA `Loom pod CA 2026-12-15` (signer, `pod-ca-next` empty), 0
+replicas (`m4ops/m4-ac675c6-70b/evidence/70b-2/switch-m3.txt`).
 
 ## Money
 
