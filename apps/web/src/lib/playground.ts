@@ -104,7 +104,8 @@ print()`;
  * warming or has no capacity; docs/phase1-contracts.md §10) becomes one sentence built
  * from Retry-After alone: the gateway's own text says the same thing again with the model
  * id, so it is left out here (API users still get it). Any other error keeps the
- * gateway's message.
+ * gateway's message. The playground page waits on a `model_unavailable` instead of showing
+ * it (src/lib/playground-wait.ts), so in practice it shows the other errors.
  */
 export function playgroundErrorText(status: number, body: unknown, retryAfter: string | null): string {
   const err = (body as { error?: { message?: unknown; code?: unknown } } | null)?.error;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { focusRing } from "@/app/_home/styles";
 import { btn, btnSecondary, codeBlock, input, label } from "@/components/ui";
@@ -19,6 +19,14 @@ import {
   type ChatMessage,
   type StreamEvent,
 } from "@/lib/playground";
+import {
+  abortableSleep,
+  chatWithColdWait,
+  readWaitStatus,
+  WAIT_TIMEOUT_TEXT,
+  WAIT_UNAVAILABLE_TEXT,
+  wakingText,
+} from "@/lib/playground-wait";
 
 export interface PlaygroundModel {
   id: string;
@@ -74,6 +82,15 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
   const [usage, setUsage] = useState<Usage | null>(null);
   const [showCode, setShowCode] = useState<"curl" | "python" | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // While the model starts (src/lib/playground-wait.ts): when the wait began, and a clock
+  // that ticks each second so the reply bubble can show the time so far.
+  const [waitStart, setWaitStart] = useState<number | null>(null);
+  const [clock, setClock] = useState(0);
+  useEffect(() => {
+    if (waitStart === null) return;
+    const id = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [waitStart]);
 
   const current = models.find((m) => m.id === model);
   const fullMessages = (extra: ChatMessage[]): ChatMessage[] => [
@@ -95,6 +112,9 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     let requestId: string | null = null;
+    let waiting = false;
+    const dropEmptyReply = () => setMessages((m) => m.slice(0, -1)); // drop the empty assistant turn
+    const payload = JSON.stringify({ model, messages: convo, temperature, top_p: topP, max_tokens: maxTokens });
     const append = (s: string) =>
       setMessages((m) => {
         const copy = m.slice();
@@ -103,15 +123,41 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
         return copy;
       });
     try {
-      const res = await fetch("/api/playground/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages: convo, temperature, top_p: topP, max_tokens: maxTokens }),
-        signal: ctrl.signal,
+      // A 503 model_unavailable starts the wait: the bubble stays and shows the time so
+      // far until the model is ready; Stop ends it at once (every step uses ctrl.signal).
+      const outcome = await chatWithColdWait({
+        send: () =>
+          fetch("/api/playground/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+            signal: ctrl.signal,
+          }),
+        status: () => readWaitStatus((url, init) => fetch(url, init), model, ctrl.signal),
+        sleep: (ms) => abortableSleep(ms, ctrl.signal),
+        now: () => Date.now(),
+        onWaitStart: (t) => {
+          waiting = true;
+          setClock(t);
+          setWaitStart(t);
+        },
       });
-      if (!res.ok || !res.body) {
+      waiting = false;
+      setWaitStart(null);
+      if (outcome.kind !== "ok") {
+        if (outcome.kind === "failed") {
+          const f = outcome.failure;
+          setError(playgroundErrorText(f.status, f.body, f.retryAfter));
+        } else {
+          setError(outcome.kind === "timeout" ? WAIT_TIMEOUT_TEXT : WAIT_UNAVAILABLE_TEXT);
+        }
+        dropEmptyReply();
+        return;
+      }
+      const res = outcome.res;
+      if (!res.body) {
         setError(await errorText(res));
-        setMessages((m) => m.slice(0, -1)); // drop the empty assistant turn
+        dropEmptyReply();
         return;
       }
       const id = replyRequestId(res.headers);
@@ -134,7 +180,9 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
       }
     } catch (e) {
       if ((e as Error).name !== "AbortError") setError("The connection was lost.");
+      if (waiting) dropEmptyReply(); // stopped or lost while waiting: no reply came
     } finally {
+      setWaitStart(null);
       setStreaming(false);
       abortRef.current = null;
     }
@@ -242,7 +290,12 @@ export function Playground({ models, apiBase, gatewayDown }: { models: Playgroun
               <div
                 className={`whitespace-pre-wrap rounded-[3px] px-3 py-2 text-sm ${m.role === "user" ? "bg-home-emerald/15 text-home-text ring-1 ring-home-emerald/40 ring-inset" : "border border-home-line bg-home-raised text-home-text"}`}
               >
-                {m.content || (streaming && i === messages.length - 1 ? "…" : "")}
+                {m.content ||
+                  (streaming && i === messages.length - 1
+                    ? waitStart !== null
+                      ? wakingText((clock - waitStart) / 1000)
+                      : "…"
+                    : "")}
               </div>
               <DemoNote show={m.demo === true} />
             </div>
