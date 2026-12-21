@@ -344,13 +344,19 @@ def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms
 # 10 ms: the current rule's own terms, RTT terms included. B near the paths (290 ms), so
 # its terms decide cases: with (b) passing, D 380 misses (a) (380 > 290 + 20 + 21).
 NEAR_B_TTFT_S = 0.290
+# The C10 kit's B (290 ms from the send) as the judge reads it since the owner's decision of
+# 2026-12-20: from the wire, 0.5 ms after the send in the kit's rows, less the rows'
+# rounding (`judge.BARE_TTFT_FROM`, `judge.BARE_ROW_ROUNDING_MS`).
+B_WIRE_MS = 290.0 - 0.5 - judge.BARE_ROW_ROUNDING_MS
 
 
 @functools.cache
 def lab_of_b() -> Any:
     from types import SimpleNamespace
 
-    f, _ = judge.bare_figures(cases.arm(ttft_s=NEAR_B_TTFT_S))
+    # B as the current rule reads it: its TTFT timed from the wire (the owner's decision
+    # of 2026-12-20, `judge.wire_timed`), 290 ms by the builder.
+    f, _ = judge.bare_figures(judge.wire_timed(cases.arm(ttft_s=NEAR_B_TTFT_S))[0])
     assert f["source"] == "measured"
 
     def fig(mean: float, hi: float, lo: float) -> Any:
@@ -1585,7 +1591,9 @@ def test_c10s_verdict_is_the_same_with_or_without_the_rows_min_rtt(
     assert base["status"] == ("FAIL" if missed else "PASS")
     (attempt,) = base["attempts"]
     assert sorted(k for k, v in attempt["rules"].items() if v != "pass") == missed
-    assert attempt["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(290.0 + 20.0 + 21.0)
+    # B from the wire: the kit's B 290 ms less its wire 0.5 ms after the send, less the
+    # rows' rounding (the owner's decision of 2026-12-20, `judge.BARE_TTFT_FROM`).
+    assert attempt["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(B_WIRE_MS + 20.0 + 21.0)
     assert stored and all(f[-1] == "min_rtt_ms" for f in stored)  # in the records file
     for i, rows in enumerate(
         ({"row_min_rtt_ms": 1e6}, {"row_min_rtt_ms": 0.0}, {"row_min_rtt_ms": None},

@@ -614,7 +614,8 @@ moved aside to `<name>.<its mtime, UTC>.json` first, never overwritten. A driver
 left `created` (compose could not start it) is removed. Refused (exit 2, nothing started):
 `-h`/`--help`, `--external` (the laptop's C3 mode), `--json`, `--release`, `--domain` or
 `--elastic-ip` after `--`; no subcommand (`plan`, `rehearse`, `run`, `teardown-money`,
-`teardown`, `verdict`, `c18-look`) or a `run`/`plan` without `--phase 8b|70b`; an `--only`
+`teardown`, `c18-look`, `probe`, `record-deposit`; `verdict` is refused since 2026-12-21,
+spec §9 item 33) or a `run`/`plan` without `--phase 8b|70b`; an `--only`
 that is not a list of item names; `rehearse` outside serving mode m3, `run --phase P`
 outside mode m4-P and `teardown-money` outside the m4 modes; an m4 mode with
 no `elastic_ip` in the site parameter; a driver container still running; `--p4-release`
@@ -1210,7 +1211,9 @@ get-resources`).
 the variables the gateway and the poolmgr run with, together
 ([phase1-m4-spec.md](phase1-m4-spec.md) §2 P6-P10, §3). `release.json` records the mode
 and `loom_deploy status` prints it; an apply without `--serving`, and a rollback, keep
-the recorded one. A box deployed before M4 is in `m3`. Running real pods costs money: the
+the recorded one. Since 2026-12-21 `apply` (and a rollback in a recorded m4-70b) refuses
+the mode m4-70b until the owner sets the 70B track's cap and guard (`deploy.SERVING_REFUSED`,
+spec §9 item 33). A box deployed before M4 is in `m3`. Running real pods costs money: the
 m4 modes only within M4's approval and the driver's cap: one number, $52.50, since the
 user's answer of 2026-12-11 (spec §9 answer 23; before it $48 in all, the user's decision
 of 2026-12-05, spec §9 Q11, and the driver's $35 cap; spec §6).
@@ -1303,7 +1306,9 @@ m3): run `teardown-money` first, switch, then run `teardown` (below). Run the la
 after the 70B: `verdict` takes only a teardown whose C18 came after both sessions', whose
 window starts at M4's baseline, and which holds the money step's record and a passed late
 re-read. M4 passes only when `loom_deploy acceptance --driver m4 -- verdict` exits 0 (any
-mode; report `m4-verdict.json`).
+mode; report `m4-verdict.json`). Since 2026-12-21 there is no `verdict` command (spec §9
+item 33, the owner's "Delete it (Recommended)"): M4's verdict ran on 2026-12-16, and only
+release ac675c6's code reproduces it; `loom-deploy` refuses `-- verdict` and moves nothing.
 
 **C18's money and the console look** (spec §4 C18, §9 Q16: the user's D4-D7 of
 2026-12-09). The operator gives no balance: the driver reads it, with RunPod's per-pod bill,
@@ -1388,7 +1393,8 @@ account balance as the page shows it, to the cent>", "note": "..."}`. It passes 
 data-transfer line, no Global Volumes amount and the balance equal to the money step's
 settled balance to the cent; a line, an amount or a changed balance is a FAIL; before the
 25 h it is "not made yet". The teardown's C18 passes only when a look and the late re-read
-both passed (record `m4-c18-look-teardown-late.json`), and `verdict` checks both.
+both passed (record `m4-c18-look-teardown-late.json`), and M4's `verdict` checked both
+(history: the command was deleted on 2026-12-21, spec §9 item 33).
 
 **After M4** the box rests in `m3` (spec §3 step 4): `loom_deploy apply --release $SHA
 --serving m3`. `loom_deploy acceptance` (loom-m3-acceptance, which calls both models) is

@@ -7,10 +7,12 @@
 - m3 (the default, and the mode of a box recorded before M4): the release's
   serving.m3.yaml as it is in <root>/run/loom/serving/serving.yaml, and compose.env sets the
   mock backend's three variables; the manager's M4 secrets are never read;
-- m4-8b, m4-70b: the release's template with the Elastic IP in its slot, the pod proxy
-  bundle the manifest names, compose.env's RunPod set (P8-P10), RUNPOD_API_KEY in
-  poolmgr.env (P6), the SSH key (P7) and the lease writer's credentials file (P9) in the
-  poolmgr's secrets, 0400;
+- m4-8b: the release's template with the Elastic IP in its slot, the pod proxy bundle
+  the manifest names, compose.env's RunPod set (P8-P10), RUNPOD_API_KEY in poolmgr.env
+  (P6), the SSH key (P7) and the lease writer's credentials file (P9) in the poolmgr's
+  secrets, 0400;
+- m4-70b: refused before anything is written, until the owner sets the 70B track's cap
+  (the owner's answer of 2026-12-21, "Yes, refuse it (Recommended)", spec §9 item 33);
 - release.json records the mode; an apply without --serving keeps it; a switch reads
   serving_pods through the running poolmgr and is refused while a pod is live.
 """
@@ -151,7 +153,7 @@ def test_m3_never_reads_the_m4_secrets_even_when_they_exist(box: Box) -> None:
 # ---------------------------------------------------------------- m4-8b, m4-70b
 
 
-@pytest.mark.parametrize("which", M4_MODES)
+@pytest.mark.parametrize("which", [m for m in M4_MODES if m != "m4-70b"])
 def test_an_m4_mode_renders_the_runpod_set(box: Box, which: str) -> None:
     ok(box, "--serving", which)
     assert release_json(box).get("serving") == which
@@ -238,7 +240,7 @@ def test_m4_needs_the_m4_site_keys(box: Box, over: dict[str, Any], words: str) -
 def test_m4_refuses_a_missing_m4_secret_naming_it(box: Box, name: str) -> None:
     box.store[name] = None
     box.save_store()
-    proc = refused(box, "--serving", "m4-70b")
+    proc = refused(box, "--serving", "m4-8b")
     assert f"loom/platform/{name}" in proc.stderr, ran(proc)
     assert_nothing_rendered(box)
 
@@ -297,6 +299,29 @@ def test_m4_refuses_a_template_without_the_elastic_ip_slot(box: Box) -> None:
     assert_nothing_rendered(box)
 
 
+def test_m4_70b_is_refused_and_renders_nothing(box: Box) -> None:
+    """The 70B serving file still holds M4's guard 29.5, a number never chosen for the new
+    work: `apply` refuses the mode until the owner sets the 70B track's cap (the owner's
+    answer of 2026-12-21, "Yes, refuse it (Recommended)")."""
+    proc = refused(box, "--serving", "m4-70b")
+    assert "m4-70b is refused" in proc.stderr, ran(proc)
+    assert_nothing_rendered(box)
+    named = [c for c in box.calls("aws") if any(s in " ".join(c) for s in M4_SECRETS)]
+    assert not named, f"a refused m4-70b apply read an M4 secret: {named}"
+
+
+def test_a_box_recorded_in_m4_70b_must_switch_away(box: Box) -> None:
+    ok(box)
+    rec = release_json(box)
+    rec["serving"] = "m4-70b"
+    (box.var_lib / "release.json").write_text(json.dumps(rec))
+    proc = refused(box)  # no --serving: the recorded m4-70b
+    assert "m4-70b is refused" in proc.stderr, ran(proc)
+    set_live_pods(box, [])
+    ok(box, "--serving", "m3")
+    assert release_json(box).get("serving") == "m3"
+
+
 def test_an_unknown_mode_is_a_usage_error(box: Box) -> None:
     proc = box.deploy("apply", "--release", SHA_A, "--serving", "m4-405b")
     assert proc.returncode == 2 and "invalid choice" in proc.stderr, ran(proc)
@@ -351,7 +376,7 @@ def test_the_same_mode_reads_no_pods_and_recreates_neither(box: Box) -> None:
 def test_a_switch_that_cannot_read_serving_pods_is_refused(box: Box) -> None:
     ok(box)
     set_live_pods(box, None, exit_code=1)
-    proc = refused(box, "--serving", "m4-70b")
+    proc = refused(box, "--serving", "m4-8b")
     assert "cannot check serving_pods" in proc.stderr, ran(proc)
     assert "--force-serving-switch" in proc.stderr
 
@@ -360,10 +385,10 @@ def test_force_serving_switch_goes_on_when_serving_pods_cannot_be_read(box: Box)
     ok(box)
     set_live_pods(box, None, exit_code=1)
     mark = len(box.timeline())
-    proc = ok(box, "--serving", "m4-70b", "--force-serving-switch")
+    proc = ok(box, "--serving", "m4-8b", "--force-serving-switch")
     assert "--force-serving-switch" in proc.stderr and "cannot check" in proc.stderr
     assert execs(box, mark), "--force-serving-switch did not try the read"
-    assert release_json(box).get("serving") == "m4-70b"
+    assert release_json(box).get("serving") == "m4-8b"
 
 
 def test_force_serving_switch_is_still_refused_while_a_pod_is_live(box: Box) -> None:
@@ -473,9 +498,9 @@ def test_rollback_keeps_the_mode(box: Box) -> None:
 
 
 def test_status_prints_the_mode(box: Box) -> None:
-    ok(box, "--serving", "m4-70b")
+    ok(box, "--serving", "m4-8b")
     proc = box.deploy("status")
-    assert "serving mode m4-70b" in proc.stdout, ran(proc)
+    assert "serving mode m4-8b" in proc.stdout, ran(proc)
 
 
 def test_acceptance_is_refused_outside_m3(box: Box) -> None:

@@ -176,10 +176,10 @@ import math
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from loom_bench.metrics.summary import RunSummary
+from loom_bench.metrics.summary import Distribution, RunSummary
 from loom_bench.stats import log_mean_ci, percentile
 
 GATEWAY_BUDGET_MS = 10.0  # §9 Q3's "+10 ms": the gateway's overhead budget, (b) and (c)
@@ -387,6 +387,28 @@ BARE_WINDOW_READ_AFTER_S = BARE_SAMPLER_MAX_GAP_S
 # (`m4_c10_direct.request_rows`, `m4_c10_bare.request_rows`); B's figures recomputed from
 # the rows for the bounding rule add this, in the platform's favour.
 BARE_ROW_ROUNDING_MS = 0.001
+# B's TTFT timed from the wire (the owner's decision by name, 2026-12-20, question 5 of the
+# return-to-70B questions; option chosen "Yes, time B from the wire (Recommended)"; the
+# question as asked: "In C10, should the in-pod reference client (the bare arm B) be timed
+# from the moment its request is on the wire, instead of from when the client decides to
+# send? This makes rules (a) and (c) a little stricter."). B's TTFT is each measured
+# request's first token less the moment its request went on the wire (`wire_ms`: after the
+# bare client's body encoding and its loopback connect, right before the write), not its
+# send stamp (`sent_ms`); D', G, D and every other arm stay as they were. At least as
+# strict: wire >= send on every row, so B can only drop, and the noise rule reads the same
+# B_i (`wire_timed`). The figure is made from the rows, whose times are rounded to 0.001 ms:
+# each value is taken less `BARE_ROW_ROUNDING_MS` (each of its two times may be off by half
+# a unit), so B is never above the exact wire-timed figure (the strict side: the operator's
+# reading, with the owner's yes of 2026-12-21, "Yes, all three", docs/phase1-m4-spec.md §9
+# item 33; it can move a bound by at most 0.001 ms). A measured request in B's TTFT
+# population (ok, with a first token) without a finite wire time not before its send, or
+# rows that do not hold exactly the summary's population, leave that repetition's B timed
+# from the send with a test-client fault (`BARE_NO_WIRE`, class (1)): never a pass (a pass
+# on it is invalid), and a miss against the send-timed B, which is the larger, is a miss
+# against the wire-timed one too.
+BARE_TTFT_FROM = "wire"
+BARE_TTFT_FROM_DECIDED_ON = "2026-12-20"
+BARE_NO_WIRE = "B's TTFT could not be timed from the wire"
 # Rule (a)'s direct TTFT figure without the direct test client's own new-connection cost
 # (`direct_a_ttft`; the owner's answer of 2026-12-12T23:41:01Z, "1. Take the test client's
 # own new-connection cost out of rule (a). Design it and put it on the same page, so there
@@ -1532,6 +1554,75 @@ def _p95_with_slowest(values: Sequence[float], slowest: int) -> float | None:
     return vals[lo] + (vals[hi] - vals[lo]) * (rank - lo)
 
 
+def bare_wire_summary(summary: RunSummary, table: Any) -> tuple[RunSummary | None, dict[str, Any]]:
+    """One B repetition's summary with its TTFT timed from the wire (`BARE_TTFT_FROM`): the
+    summary's other figures as they are, its `ttft_ms` the distribution of each request of
+    its TTFT population (measured, ok, with a first token) at first token − wire −
+    `BARE_ROW_ROUNDING_MS`. Returns (the summary, its record), or (None, the record with
+    its `problem`) when the rows cannot give it: no table, a population that is not the
+    summary's, or a request without a finite wire time not before its send."""
+    rec: dict[str, Any] = {"send_p95_ms": summary.ttft_ms.p95}
+    rows = measured_rows(table)
+    if rows is None:
+        return None, {**rec, "problem": "no per-request rows"}
+    pop = [r for r in rows if r.get("status") == "ok" and r.get("first_token_ms") is not None]
+    if len(pop) != summary.ttft_ms.n:
+        return None, {
+            **rec,
+            "problem": f"{len(pop)} requests in the rows' TTFT population, the summary's"
+            f" {summary.ttft_ms.n}",
+        }
+    values: list[float] = []
+    missing = 0
+    for r in pop:
+        first, wire, sent = _f(r.get("first_token_ms")), _f(r.get("wire_ms")), _f(r.get("sent_ms"))
+        if (
+            first is None
+            or wire is None
+            or sent is None
+            or not (math.isfinite(first) and math.isfinite(wire) and math.isfinite(sent))
+            or wire < sent
+        ):
+            missing += 1
+            continue
+        values.append(first - wire - BARE_ROW_ROUNDING_MS)
+    if missing:
+        return None, {
+            **rec,
+            "problem": f"{missing} of {len(pop)} measured requests have no wire time (or one"
+            " before their send, or not finite)",
+        }
+    dist = Distribution.of(values)
+    return summary.model_copy(update={"ttft_ms": dist}), {**rec, "wire_p95_ms": dist.p95}
+
+
+def wire_timed(bare: BareArm) -> tuple[BareArm, dict[str, Any]]:
+    """B with each repetition's TTFT timed from the wire (`bare_wire_summary`), and the
+    record the attempt keeps (`gates.bare.ttft_timed_from`). A repetition whose rows cannot
+    give it keeps its send-timed summary and gets a test-client fault (`BARE_NO_WIRE`) in
+    its record's faults, which `bare_validity` reads as class (1): never a pass. Nothing
+    else of B changes."""
+    summaries = dict(bare.summaries)
+    docs = dict(bare.docs)
+    reps: dict[str, Any] = {}
+    for rep_no in sorted(bare.summaries):
+        new, rec = bare_wire_summary(bare.summaries[rep_no], bare.tables.get(rep_no))
+        reps[str(rep_no)] = rec
+        if new is not None:
+            summaries[rep_no] = new
+        elif rep_no in docs:
+            doc = dict(docs[rep_no])
+            doc["faults"] = [*(doc.get("faults") or []), f"{BARE_NO_WIRE}: {rec['problem']}"]
+            docs[rep_no] = doc
+    record = {
+        "from": BARE_TTFT_FROM,
+        "decided_on": BARE_TTFT_FROM_DECIDED_ON,
+        "rounding_taken_ms": BARE_ROW_ROUNDING_MS,
+        "reps": reps,
+    }
+    return replace(bare, summaries=summaries, docs=docs), record
+
+
 def bare_rep_bound(
     summary: RunSummary | None, table: Any, planned: Mapping[str, int | None]
 ) -> dict[str, Any]:
@@ -1570,7 +1661,12 @@ def bare_rep_bound(
         sent, first, done = float(r["sent_ms"]), float(r["first_token_ms"]), float(r["done_ms"])
         n_tok = int(r["completion_tokens"])
         tokens += n_tok
-        ttfts.append(first - sent)
+        # TTFT from the wire (`BARE_TTFT_FROM`); a row without a usable wire time keeps its
+        # send (the larger value: the bound favours the platform, as the rule's bounding
+        # does, and `wire_timed` has already made that repetition a test-client fault).
+        wire = _f(r.get("wire_ms"))
+        start = wire if wire is not None and math.isfinite(wire) and wire >= sent else sent
+        ttfts.append(first - start)
         if n_tok >= 2:
             tpots.append((done - first) / (n_tok - 1))
     out.update(complete=answered - short, short=short, incomplete=n - answered)
@@ -2047,6 +2143,12 @@ def judge_attempt(
     gates["gateway_5xx_rate"] = round(rate_5xx, 6)
     if rate_5xx > MAX_ERROR_RATE:
         product.append(f"gateway 5xx rate {rate_5xx:.4f} > {MAX_ERROR_RATE}")
+    # B's TTFT timed from the wire (`BARE_TTFT_FROM`, the owner's decision of 2026-12-20),
+    # before its validity and figures, so the bounds, the bounded figures and the noise
+    # rule's B_i all read it.
+    wire_rec: dict[str, Any] | None = None
+    if bare is not None and not rehearsal:
+        bare, wire_rec = wire_timed(bare)
     # The bare arm's validity (classes (1) to (3)) and its figures for (a) and (c).
     bv = bare_validity(bare, directs, gws) if bare is not None and not rehearsal else None
     b_fig: dict[str, Any] = bv["figures"] if bv is not None else {"source": None}
@@ -2067,6 +2169,7 @@ def judge_attempt(
         "not_measured": b_other,
         "product": [] if bv is None else bv["product"],
         "reps": [] if bv is None else bv["reps"],
+        "ttft_timed_from": wire_rec,
         "allowances": {
             "ttft_ms": BARE_TTFT_ALLOWANCE_MS,
             "tpot_ms": BARE_TPOT_ALLOWANCE_MS,

@@ -14,7 +14,9 @@ spend:
   # least 29.06, so the 70B's wake after a passed C0 fits (50 - 23.87 + 8.78 x 1200 s /
   # 3600); at most 29.5779, so one lost-manager case stays inside the $50 balance
   # ((G + 20.1733) x 1.005 <= 50). C0 and the probe refuse any other value
-  # (m4_session.SERVING_GUARD_USD).
+  # (m4_session.SERVING_GUARD_USD). M4's history: since the new work (2026-12-20) no C0 or
+  # plan admits the 70B under this value; the owner has not set the 70B track's cap or
+  # guard ("decided later, when its hold lifts"), so the driver refuses the 70B phase.
   monthly_cap_usd: 29.5
   alert_fractions: [0.5, 0.8, 1.0]
   max_price_ratio: 1.05            # the default 1.25 admits a 2x H100 SXM at $10.98/h ($8.78 x 1.25)

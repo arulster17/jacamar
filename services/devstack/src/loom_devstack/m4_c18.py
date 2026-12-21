@@ -35,7 +35,7 @@ The teardown (D9, "Check money before the switch") is two runs:
 
 - `loom-m4-acceptance teardown-money`, while the box is still in an M4 mode (the poolmgr
   container holds the RunPod key and the lease writer): the stop, RunPod's pods and the
-  lease prefix empty, and the money half over all of M4 (from `m4-start.json`'s baseline,
+  lease prefix empty, and the money half over all of M4 (from `new-work-start.json`'s baseline,
   the same settled rule, limits and 2 h bound). Its report, `m4-teardown-money.json`, is
   the money step's record.
 - `loom-m4-acceptance teardown`, after `loom-deploy apply --serving m3`: mode m3, no live
@@ -124,9 +124,29 @@ PAGE_USD = Decimal("0.001")
 # the page's stated hour of lag ("Billing data is 1 hour behind").
 LATE_AFTER = dt.timedelta(hours=25)
 NO_BASELINE = (
-    "no baseline yet: M4 has no pod before this read, so it is not checked against a bill"
-    " here; it becomes M4's baseline, and the session's C18 identity checks it"
+    "no baseline yet: the new work has no pod before this read, so it is not checked against"
+    " a bill here; it becomes the new work's baseline, and the session's C18 identity checks"
+    " it"
 )
+
+
+def with_deposits(
+    ctx: SessionCtx, base: Decimal, since: dt.datetime, record: dict[str, Any]
+) -> Decimal:
+    """A window's base for the money identity: the balance at its start plus every deposit
+    the driver recorded after that start (`M4Start.deposits_after`; the operator's reading
+    of the owner's answers of 2026-12-20, "i can add 20, tell me when to add it" and
+    "Tell me when the deposit-counting change has shipped; I add it then.": the balance is
+    checked against the baseline + the recorded deposits − the spend). Records both in `record`. A
+    deposit that is not recorded leaves the balance above this base, so the identity never
+    settles and C0 and C18 refuse."""
+    added = ctx.start.deposits_after(since)
+    record.update(
+        balance_at_window_start_usd=str(base),
+        deposits_in_window_usd=str(added),
+        deposits_in_window=[d.to_json() for d in ctx.start.deposits if d.at > since],
+    )
+    return base + added
 
 
 # ---------------------------------------------------------------------------- reading RunPod
@@ -437,13 +457,15 @@ def last_gone_at(rows: Sequence[PodRow], since: dt.datetime, now: dt.datetime) -
 def c0_balance(
     ctx: SessionCtx, res: ItemResult, baseline: tuple[Decimal, dt.datetime] | None
 ) -> Decimal:
-    """C0's settled balance (§4 C0, rule 6 of §9 Q16). With M4's baseline (`m4-start.json`,
-    or the one this C0 is about to record from a report or the operator), the balance's
-    drop since it must equal RunPod's per-pod bill for every pod created since, within
-    $0.0001, read until it does, at most 2 h after M4's last pod was gone: a C0 long after
-    the last session reads once. Without a baseline M4 has spent nothing: the read is
-    recorded as the baseline, and C18's identity checks it at the session's end. Raises
-    (C0 refuses) when the balance cannot be read or does not settle."""
+    """C0's settled balance (§4 C0, rule 6 of §9 Q16). With the new work's baseline (its
+    start file, or the one this C0 is about to record from a report or the operator), the
+    balance's drop from it plus the deposits recorded since (`with_deposits`) must equal
+    RunPod's per-pod bill for every pod created since, within $0.0001, read until it does,
+    at most 2 h after the work's last pod was gone: a C0 long after the last session reads
+    once. Without a baseline the new work has spent nothing: the read is recorded as the
+    baseline, and C18's identity checks it at the session's end. Raises (C0 refuses) when
+    the balance cannot be read or does not settle; a balance above the baseline plus the
+    recorded deposits is named as a deposit that is not recorded."""
     record: dict[str, Any] = {}
     res.numbers["balance_read"] = record
     rows = ctx.rows()
@@ -463,7 +485,8 @@ def c0_balance(
                 f"preflight refused: the balance was not read cleanly: {first.problems}"
             )
         return first.balance
-    base, since = baseline
+    base0, since = baseline
+    base = with_deposits(ctx, base0, since, record)
     pods, known = window_pods(rows, since)
     gone = last_gone_at(rows, since, now)
     read = settle(
@@ -471,19 +494,45 @@ def c0_balance(
     )
     if read is None or read.balance is None:
         last = (record.get("reads") or [{}])[-1]
+        above = money(last.get("balance_usd"))
+        unrecorded = (
+            " The balance is above the baseline plus the recorded deposits: a deposit that is"
+            " not recorded (record it with `loom-m4-acceptance record-deposit`, then run C0"
+            " again)."
+            if above is not None and above > base + IDENTITY_USD
+            else ""
+        )
         raise AcceptanceError(
-            "preflight refused: the serving balance is not settled: its drop since M4's"
-            f" baseline (${base} at {since.isoformat()}) does not equal RunPod's per-pod bill"
-            f" within ${IDENTITY_USD} by {record['settle_deadline']} (last read: {last};"
-            f" errors: {record.get('read_errors') or 'none'})"
+            "preflight refused: the serving balance is not settled: its drop since the new"
+            f" work's baseline (${base0} at {since.isoformat()}, plus ${base - base0} of"
+            " recorded deposits since) does not equal RunPod's per-pod bill within"
+            f" ${IDENTITY_USD} by {record['settle_deadline']} (last read: {last}; errors:"
+            f" {record.get('read_errors') or 'none'}).{unrecorded}"
         )
     if read.unknown:
         raise AcceptanceError(
             f"preflight refused: RunPod billed pods no serving_pods row holds: "
             f"{ {p: str(a) for p, a in read.unknown.items()} }"
         )
-    record["basis"] = "M4's baseline"
+    record["basis"] = "the new work's baseline and recorded deposits"
     return read.balance
+
+
+def last_read_at(res: ItemResult) -> dt.datetime:
+    """When the last balance read `c0_balance` recorded in `res` was answered (its `at`):
+    the time a baseline taken from that read is dated at, so that a deposit credited
+    between the start of C0 (or of the probe's preflight) and the read, which the read's
+    balance already holds, is dated before the baseline and cannot be recorded again
+    (`M4Start.deposit_problem`). Raises AcceptanceError when no read time is recorded."""
+    reads = (res.numbers.get("balance_read") or {}).get("reads") or []
+    last = reads[-1] if reads and isinstance(reads[-1], dict) else {}
+    try:
+        at = dt.datetime.fromisoformat(str(last["at"])) if last.get("at") else None
+    except ValueError:
+        at = None
+    if at is None or at.tzinfo is None:
+        raise AcceptanceError("preflight refused: the balance read has no time recorded")
+    return at
 
 
 # ---------------------------------------------------------------------------- C18
@@ -493,7 +542,8 @@ def session_since(ctx: SessionCtx) -> dt.datetime | None:
     """Where this session's spend starts: its C0 (rows of earlier sessions are
     terminated by then), else the first create; for the teardown's two runs, M4's start."""
     if ctx.phase in TEARDOWNS:
-        # From the balance recorded at M4's first paid C0 (the window C18 reconciles).
+        # From the balance recorded at the new work's first paid start (the window C18
+        # reconciles).
         return ctx.start.balance_baseline_at or ctx.start.started_at
     if "c0" in ctx.windows:
         return ctx.windows["c0"][0]
@@ -588,7 +638,7 @@ def runpod_half(
 
 def manual_half(ctx: SessionCtx, res: ItemResult, spend: int) -> None:
     since = (
-        " since M4's first paid C0 (m4-start.json)"
+        " since the new work's first paid start (new-work-start.json)"
         if ctx.phase in TEARDOWNS
         else " over this session"
     )
@@ -616,12 +666,14 @@ def manual_half(ctx: SessionCtx, res: ItemResult, spend: int) -> None:
 
 def money_window(ctx: SessionCtx, res: ItemResult) -> tuple[Decimal, dt.datetime]:
     """(the balance at the window's start, the start): this session's C0, whose balance
-    must be a settled read (§9 Q16 rule 6), or for the teardown's money step M4's
-    baseline."""
+    must be a settled read (§9 Q16 rule 6), or for the teardown's money step the new work's
+    baseline. The money half adds the deposits recorded after that start (`with_deposits`)."""
     if ctx.phase in TEARDOWNS:
         base, at = ctx.start.balance_baseline_usd, ctx.start.balance_baseline_at
         if base is None or at is None:
-            raise AcceptanceError("no balance recorded at M4's first paid C0 (m4-start.json)")
+            raise AcceptanceError(
+                "no balance recorded at the new work's first paid start (new-work-start.json)"
+            )
         res.numbers.update(balance_baseline_usd=str(base), balance_window_from=at.isoformat())
         return base, at
     c0 = ctx.results.get("c0")
@@ -642,8 +694,9 @@ def money_window(ctx: SessionCtx, res: ItemResult) -> tuple[Decimal, dt.datetime
         )
     if read.get("basis") == NO_BASELINE:
         res.notes.append(
-            "C0 had no baseline to check its balance against (M4 had spent nothing): this"
-            " C18's identity is that check, and it settles only if C0's balance was right"
+            "C0 had no baseline to check its balance against (the new work had spent"
+            " nothing): this C18's identity is that check, and it settles only if C0's balance"
+            " was right"
         )
     res.numbers.update(balance_at_c0_usd=str(base), balance_window_from="this session's C0")
     return base, since
@@ -653,9 +706,10 @@ def money_half(ctx: SessionCtx, res: ItemResult, rows: Sequence[PodRow], spend: 
     """§4 C18's money half (D4, D5, D6): settle, then the two limits; raises on a problem.
     Records under `money` every read, each distinct answer whole, and the verdict, and
     under `look_needed` what the console look must show (D8)."""
-    base, since = money_window(ctx, res)
+    base0, since = money_window(ctx, res)
     record: dict[str, Any] = {}
     res.numbers["money"] = record
+    base = with_deposits(ctx, base0, since, record)
     pods, known = window_pods(rows, since)
     gone = last_gone_at(rows, since, ctx.clock.now())
     # recorded: the window's mock rows, which D6's bound does not run from
@@ -672,7 +726,7 @@ def money_half(ctx: SessionCtx, res: ItemResult, rows: Sequence[PodRow], spend: 
         on_signal = (
             "a signal stopped C18's wait for a settled balance: this session's money check"
             " was not made and its report stays incomplete; no later command makes it"
-            " (`teardown-money` checks M4's whole window, §9 Q17)"
+            " (`teardown-money` checks the work's whole window, §9 Q17)"
         )
     read = settle(
         ctx,
@@ -792,7 +846,7 @@ def teardown_money(ctx: SessionCtx, res: ItemResult) -> None:
     while the box is still in an M4 mode (the poolmgr container holds the RunPod key and
     the lease writer). The stop has run; no live row, every terminated row marked,
     RunPod's pods and the lease prefix empty, then the money half from M4's baseline
-    (`m4-start.json`): the same settled rule, limits D4 and D5 and 2 h bound D6 as a
+    (`new-work-start.json`): the same settled rule, limits D4 and D5 and 2 h bound D6 as a
     session's. Passes when all of that is clean; its report (`m4-teardown-money.json`) is
     the record the teardown in mode m3 checks. No MANUAL step and no look here: those
     follow the teardown in mode m3."""
@@ -803,7 +857,9 @@ def teardown_money(ctx: SessionCtx, res: ItemResult) -> None:
     problems = rows_half(ctx, res, rows, flags, spend)
     res.numbers.update(
         release=ctx.report.release,
-        m4_started_at=None if ctx.start.started_at is None else ctx.start.started_at.isoformat(),
+        new_work_started_at=(
+            None if ctx.start.started_at is None else ctx.start.started_at.isoformat()
+        ),
     )
     if res.numbers["serving_mode"] != "m4":
         problems.append(
@@ -811,7 +867,9 @@ def teardown_money(ctx: SessionCtx, res: ItemResult) -> None:
             f" {res.numbers['serving_mode']} (§9 Q17)"
         )
     if since is None:
-        problems.append("no balance recorded at M4's first paid C0 (m4-start.json)")
+        problems.append(
+            "no balance recorded at the new work's first paid start (new-work-start.json)"
+        )
     check(not problems, "; ".join(problems))
     problems += runpod_half(ctx, res, flags, need=True)
     check(not problems, "; ".join(problems))
@@ -821,7 +879,7 @@ def teardown_money(ctx: SessionCtx, res: ItemResult) -> None:
     res.notes.append(
         "the money step passed; next: `loom-deploy apply --serving m3`, then"
         " `loom-m4-acceptance teardown` (it checks this record), the console look over the"
-        " hours above and M4's late re-read (§9 Q17)"
+        " hours above and the work's late re-read (§9 Q17)"
     )
 
 
@@ -866,8 +924,11 @@ def money_step(
             f" {str(release)[:12]}"
         )
     started = ctx.start.started_at
-    if started is None or n.get("m4_started_at") != started.isoformat():
-        out.append(f"{MONEY_FILE} is of M4 started {n.get('m4_started_at')!r}, not {started}")
+    if started is None or n.get("new_work_started_at") != started.isoformat():
+        out.append(
+            f"{MONEY_FILE} is of the work started {n.get('new_work_started_at')!r} (M4's"
+            f" records name m4_started_at), not the new work's {started}"
+        )
     base, base_at = ctx.start.balance_baseline_usd, ctx.start.balance_baseline_at
     if (
         base is None
@@ -877,7 +938,8 @@ def money_step(
     ):
         out.append(
             f"{MONEY_FILE}'s window ({n.get('balance_baseline_usd')!r} at"
-            f" {n.get('balance_window_from')!r}) is not M4's baseline in m4-start.json"
+            f" {n.get('balance_window_from')!r}) is not the new work's baseline in"
+            " new-work-start.json"
         )
     if n.get("runpod_pods") != [] or n.get("lease_keys") != []:
         out.append(f"{MONEY_FILE} did not see RunPod's pods and the lease prefix empty")
@@ -950,12 +1012,12 @@ def teardown_c18(ctx: SessionCtx, res: ItemResult) -> None:
             " `loom-m4-acceptance teardown` again (this run checks the mode)"
         )
     step, why, status = money_step(ctx, rows)
-    if status == "FAIL":  # the money step was made and failed: M4's money failed
+    if status == "FAIL":  # the money step was made and failed: the work's money failed
         problems += why
     check(not problems, "; ".join(problems))
     if why or step is None:  # no record that covers this teardown: the check was not made
         raise NotRun(
-            "M4's money check before the switch was not made for this teardown: "
+            "the work's money check before the switch was not made for this teardown: "
             + "; ".join(why)
             + " (§9 Q17, D9)"
         )
@@ -976,14 +1038,15 @@ def teardown_c18(ctx: SessionCtx, res: ItemResult) -> None:
         },
     )
     res.notes.append(
-        f"RunPod's pods, the lease prefix and M4's money: from {MONEY_FILE} at"
+        f"RunPod's pods, the lease prefix and the work's money: from {MONEY_FILE} at"
         f" {step['checked_at']} (settled at {step['settled_at']})"
     )
     manual_half(ctx, res, spend)
     late = res.numbers["late_needed"]
     raise Pending(
         look_wait(res.numbers["look_needed"], "teardown")
-        + f"; and M4's late re-read, from {late['not_before']} on (25 h after the last pod),"
+        + f"; and the work's late re-read, from {late['not_before']} on (25 h after the last"
+        " pod),"
         " for a data-transfer line, a Global Volumes amount and the balance: `c18-look"
         " --phase teardown --kind late`"
     )
@@ -1006,16 +1069,16 @@ LOOK_PROMPT = (
     " the bill by more than $0.001, or a data-transfer line: FAIL."
 )
 LATE_PROMPT = (
-    "M4's late re-read (§4 C18, §9 Q17, D8): on the serving account's RunPod billing page,"
-    " from {not_before} on (25 h after M4's last pod was gone, {gone}). Answer"
+    "The work's late re-read (§4 C18, §9 Q17, D8): on the serving account's RunPod billing"
+    " page, from {not_before} on (25 h after the work's last pod was gone, {gone}). Answer"
     ' {{"looked_by": "<who looked>", "looked_at": "<UTC time of the look>",'
-    ' "data_transfer_line": <true|false: a data-transfer line anywhere in M4\'s window, from'
-    ' {window_from}>, "global_volumes_usd": "<the Global Volumes tab\'s amounts in M4\'s'
-    ' window, summed, as shown; \\"0\\" when it lists none>", "balance_shown": "<the account'
-    ' balance as the page shows it, to the cent>", "note": "<what the page showed>"}}. It'
-    " passes when made from {not_before} on, with no data-transfer line, no Global Volumes"
-    " amount and the balance equal to the money step's settled balance ${balance} to the"
-    " cent the page shows; any of those charges is a FAIL."
+    ' "data_transfer_line": <true|false: a data-transfer line anywhere in the work\'s window,'
+    ' from {window_from}>, "global_volumes_usd": "<the Global Volumes tab\'s amounts in the'
+    ' work\'s window, summed, as shown; \\"0\\" when it lists none>", "balance_shown":'
+    ' "<the account balance as the page shows it, to the cent>", "note": "<what the page'
+    ' showed>"}}. It passes when made from {not_before} on, with no data-transfer line, no'
+    " Global Volumes amount and the balance equal to the money step's settled balance"
+    " ${balance} to the cent the page shows; any of those charges is a FAIL."
 )
 
 
@@ -1039,7 +1102,7 @@ def pending_item(doc: dict[str, Any], kind: str) -> dict[str, Any]:
         raise LookRefused(f"C18 is {item.get('status')}, not {PENDING}: a look cannot change it")
     n = item.get("numbers") or {}
     if kind == "late" and (doc.get("phase") != "teardown" or not n.get("late_needed")):
-        raise LookRefused("only the teardown's C18 takes M4's late re-read (§9 Q17)")
+        raise LookRefused("only the teardown's C18 takes the work's late re-read (§9 Q17)")
     return item
 
 
@@ -1231,7 +1294,7 @@ def judge_late(
     if answer["data_transfer_line"]:
         charges.append("a data-transfer line")
     if volumes != 0:
-        charges.append(f"Global Volumes ${volumes} in M4's window")
+        charges.append(f"Global Volumes ${volumes} in the work's window")
     if not balance_unchanged(shown, settled_balance):
         charges.append(
             f"the balance ${shown}, not the money step's settled ${settled_balance} at the"
@@ -1242,7 +1305,7 @@ def judge_late(
     if looked < not_before:
         return "not made yet", [
             f"looked_at {looked.isoformat()} is before {not_before.isoformat()} (25 h after"
-            " M4's last pod): Global Volumes may not be billed yet"
+            " the work's last pod): Global Volumes may not be billed yet"
         ]
     return "pass", []
 
@@ -1281,7 +1344,7 @@ def apply_look(
         if doc.get("phase") != "teardown" or both:
             item["status"] = "PASS"
         else:
-            left = "M4's late re-read" if kind == "look" else "the console look"
+            left = "the work's late re-read" if kind == "look" else "the console look"
             notes.append(f"C18 stays {PENDING}: {left} has not passed yet")
     judged = M4Report.judged(doc)
     doc.update(
@@ -1292,34 +1355,6 @@ def apply_look(
         missing=judged.missing,
     )
     return outcome
-
-
-def late_problems(numbers: dict[str, Any]) -> list[str]:
-    """For `verdict` (D8, §9 Q17): the teardown's C18 holds the money step's record and a
-    passed late re-read made at least 25 h after M4's last pod was gone. Each problem
-    makes M4 incomplete, never passed."""
-    out: list[str] = []
-    step = numbers.get("money_step")
-    if not isinstance(step, dict) or step.get("file") != MONEY_FILE:
-        out.append(f"m4-teardown.json: its C18 holds no money step ({MONEY_FILE}, §9 Q17)")
-    late = numbers.get("late_needed") or {}
-    not_before, gone = utc(late.get("not_before")), utc(late.get("last_pod_gone_at"))
-    if not_before is None or gone is None or not_before - gone < LATE_AFTER:
-        out.append("m4-teardown.json: its C18 records no late re-read 25 h after the last pod")
-        return out
-    good = []
-    for e in numbers.get("late_reads") or []:
-        if not isinstance(e, dict) or e.get("outcome") != "pass":
-            continue
-        looked = utc((e.get("answer") or {}).get("looked_at"))
-        if looked is not None and looked >= not_before:
-            good.append(e)
-    if not good:
-        out.append(
-            "m4-teardown.json: no passed late re-read made from"
-            f" {not_before.isoformat()} on (`c18-look --phase teardown --kind late`, §9 Q17)"
-        )
-    return out
 
 
 def wait_look(ctx_clock: Any, path: Any, prompt: str, timeout_s: float) -> dict[str, Any] | None:
