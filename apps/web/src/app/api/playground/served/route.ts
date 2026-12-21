@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * Where one of the caller's playground requests was served, from the gateway's own usage
- * event for it (GET ?id=<X-Loom-Request-Id>). `found` is false until billing has stored the
+ * event for it (GET ?id=<X-Jacamar-Request-Id>). `found` is false until billing has stored the
  * event; the playground asks again a few times, and shows its demo note only on
  * `mock: true`.
  */

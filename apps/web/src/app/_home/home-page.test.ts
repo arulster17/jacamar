@@ -216,7 +216,7 @@ describe("home page with a brand", () => {
   it("puts the cost header on non-streaming responses only, under the streaming sample", () => {
     const shown = text(html);
     expect(codeText(API)).toContain("stream=True");
-    expect(shown).toContain("Non-streaming responses carry their cost in the X-Loom-Cost-USD header");
+    expect(shown).toContain("Non-streaming responses carry their cost in the X-Jacamar-Cost-USD header");
     expect(shown).toContain("streams carry it in the final usage chunk when you ask for usage");
   });
 

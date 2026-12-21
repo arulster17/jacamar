@@ -127,7 +127,7 @@ The end-to-end flow:
    ```python
    from openai import OpenAI
 
-   client = OpenAI(base_url="http://localhost:8080/v1", api_key="loom_sk_...")
+   client = OpenAI(base_url="http://localhost:8080/v1", api_key="jac_sk_...")
    stream = client.chat.completions.create(
        model="qwen3-8b",
        messages=[{"role": "user", "content": "Hello"}],
@@ -243,7 +243,7 @@ Lab's streaming client and reports TTFT, TPOT, inter-token latency, per-request 
 aggregate tokens/s, and counts per HTTP status:
 
 ```bash
-uv run loom-loadtest --base-url http://localhost:8080/v1 --api-key loom_sk_... \
+uv run loom-loadtest --base-url http://localhost:8080/v1 --api-key jac_sk_... \
   --model qwen3-8b --concurrency 8 --requests 200 --json /tmp/loadtest.json
 ```
 

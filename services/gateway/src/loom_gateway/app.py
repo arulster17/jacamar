@@ -98,12 +98,17 @@ def _unsent(error: BaseException) -> bool:
     )
 
 
+# The request id the client sees on every answer. The log's `request_id` field reads it
+# back from the same dict, so both use this one name. The copy sent to the pod
+# (`X-Loom-Request-Id`, proxy.py) is internal and keeps its own name.
+REQUEST_ID_HEADER = "X-Jacamar-Request-Id"
+
 EXPOSED_HEADERS = [
-    "X-Loom-Request-Id",
-    "X-Loom-Price-Version",
-    "X-Loom-Max-Cost-Micros",
-    "X-Loom-Cost-Micros",
-    "X-Loom-Cost-USD",
+    REQUEST_ID_HEADER,
+    "X-Jacamar-Price-Version",
+    "X-Jacamar-Max-Cost-Micros",
+    "X-Jacamar-Cost-Micros",
+    "X-Jacamar-Cost-USD",
     "Retry-After",
 ]
 
@@ -383,7 +388,7 @@ class Gateway:
         self.metrics.requests.labels(endpoint, model, str(e.status)).inc()
         self.metrics.errors.labels(e.code).inc()
         fields: dict[str, object] = {
-            "request_id": headers.get("X-Loom-Request-Id"),
+            "request_id": headers.get(REQUEST_ID_HEADER),
             "endpoint": endpoint,
             "model": model,
             "http_status": e.status,
@@ -416,7 +421,7 @@ class Gateway:
         received_at: dt.datetime,
         request_id: uuid.UUID,
     ) -> Response:
-        headers = {"X-Loom-Request-Id": str(request_id)}
+        headers = {REQUEST_ID_HEADER: str(request_id)}
         model_label = "-"
         unroutable: PoolState | None = None
         try:
@@ -436,7 +441,7 @@ class Gateway:
             check_params(endpoint, data)
             spec, price = self.lookup_model(model_id)
             model_label = model_id
-            headers["X-Loom-Price-Version"] = price.version
+            headers["X-Jacamar-Price-Version"] = price.version
             prep = prepare(
                 endpoint,
                 data,
@@ -460,7 +465,7 @@ class Gateway:
                 with contextlib.suppress(RedisError, OSError):
                     await shielded(self.limiter.release(record.org_id, request_id))
                 raise
-            headers["X-Loom-Max-Cost-Micros"] = str(prep.max_cost_micros)
+            headers["X-Jacamar-Max-Cost-Micros"] = str(prep.max_cost_micros)
         except ApiError as e:
             return self.rejected(e, headers, endpoint, model_label, t0, unroutable)
         except (RedisError, OSError) as e:
@@ -509,7 +514,7 @@ class Gateway:
                     "id": spec.id,
                     "object": "model",
                     "created": 0,
-                    "owned_by": "loom",
+                    "owned_by": "jacamar",
                     "display_name": spec.display_name,
                     "context_length": spec.max_context,
                     "quantization": spec.quantization,
@@ -554,7 +559,7 @@ def create_app(
             await gw.stop()
 
     app = FastAPI(
-        title="Loom API",
+        title="Jacamar API",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

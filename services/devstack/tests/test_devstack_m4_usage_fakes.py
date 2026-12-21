@@ -30,7 +30,7 @@ from loom_devstack import m4_items_usage as usage
 from loom_devstack.m4_session import MODEL_OF, SessionCtx, Tenant, with_data
 from loom_platform.pricing import Price, cost_micros
 
-KEY = "loom_sk_test_tenant_key_never_in_argv"
+KEY = "jac_sk_test_tenant_key_never_in_argv"
 ORG = "11111111-1111-4111-8111-111111111111"
 OTHER_ORG = "22222222-2222-4222-8222-222222222222"
 PRICE_VERSION = "77000:7700:308000"
@@ -154,7 +154,7 @@ def sse_bytes(events: list[dict[str, Any] | str]) -> bytes:
 def sse_response(rid: str, events: list[dict[str, Any] | str]) -> httpx.Response:
     return httpx.Response(
         200,
-        headers={"content-type": "text/event-stream", "x-loom-request-id": rid},
+        headers={"content-type": "text/event-stream", "x-jacamar-request-id": rid},
         content=sse_bytes(events),
     )
 

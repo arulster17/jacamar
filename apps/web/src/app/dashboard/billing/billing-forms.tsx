@@ -86,7 +86,7 @@ export function AutoRechargeForm({
         </button>
       </div>
       {state?.error ? <p className="text-sm text-red-700">{state.error}</p> : null}
-      {state?.ok ? <p className="text-sm text-emerald-700">{state.ok}</p> : null}
+      {state?.ok ? <p className="text-sm text-home-emerald">{state.ok}</p> : null}
     </form>
   );
 }

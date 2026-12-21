@@ -19,11 +19,11 @@ export default async function ModelsPage() {
         starting, requests get a “temporarily unavailable” reply (HTTP 503 with a Retry-After) instead of waiting.
       </PageHeader>
       {catalog.source !== "gateway" ? (
-        <p className="mb-4 text-xs text-zinc-500">The API is not reachable right now; showing the catalog without live status.</p>
+        <p className="mb-4 text-xs text-home-muted">The API is not reachable right now; showing the catalog without live status.</p>
       ) : null}
       <Card>
         <div className="-mx-5 overflow-x-auto">
-          <table className="min-w-full divide-y divide-zinc-200">
+          <table className="min-w-full divide-y divide-home-line">
             <thead>
               <tr>
                 <th className={th}>Model</th>
@@ -33,23 +33,23 @@ export default async function ModelsPage() {
                 <th className={th}>Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-home-line/60">
               {catalog.entries.map(({ model: m, pool }) => {
                 const p = poolLabel(pool);
                 return (
                   <tr key={m.id}>
                     <td className={td}>
                       <div className="font-medium">{m.displayName}</div>
-                      <div className="font-mono text-xs text-zinc-500">{m.id}</div>
-                      {m.status === "preview" ? <div className="mt-1 text-xs text-zinc-500">Preview</div> : null}
+                      <div className="font-code text-xs text-home-muted">{m.id}</div>
+                      {m.status === "preview" ? <div className="mt-1 text-xs text-home-muted">Preview</div> : null}
                     </td>
                     <td className={tdNum}>{formatInt(m.maxContext)} tokens</td>
                     <td className={tdNum}>{formatPricePerMillion(m.inputPerMtokMicros)}</td>
                     <td className={tdNum}>{formatPricePerMillion(m.outputPerMtokMicros)}</td>
                     <td className={td}>
                       <Badge tone={p.tone}>{p.label}</Badge>
-                      <div className="mt-1 text-xs text-zinc-500">{p.detail}</div>
-                      {m.startupNote ? <div className="mt-1 text-xs text-zinc-500">{m.startupNote}</div> : null}
+                      <div className="mt-1 text-xs text-home-muted">{p.detail}</div>
+                      {m.startupNote ? <div className="mt-1 text-xs text-home-muted">{m.startupNote}</div> : null}
                     </td>
                   </tr>
                 );

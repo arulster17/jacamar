@@ -70,7 +70,7 @@ async def test_g4_estimate_over_the_reservation_is_clamped_to_it(make_stack, mon
 
     assert r.status_code == 502, r.text
     assert r.json()["error"]["code"] == "upstream_lost"
-    reservation = int(r.headers["x-loom-max-cost-micros"])
+    reservation = int(r.headers["x-jacamar-max-cost-micros"])
 
     # The estimate the formula gives before the clamp, at the shortest t the gateway can
     # have measured: it must exceed the reservation, or this test checks nothing.
@@ -88,8 +88,8 @@ async def test_g4_estimate_over_the_reservation_is_clamped_to_it(make_stack, mon
 
     assert event.status == "aborted"
     assert event.cost_micros == reservation, (event.cost_micros, reservation, unclamped)
-    assert r.headers["x-loom-cost-micros"] == str(reservation)
-    assert r.headers["x-loom-cost-usd"] == usd(reservation)
+    assert r.headers["x-jacamar-cost-micros"] == str(reservation)
+    assert r.headers["x-jacamar-cost-usd"] == usd(reservation)
     assert await stack.usage(t) == reservation
     assert await held(stack, t) == (0, 0, 0)
 
@@ -116,8 +116,8 @@ async def test_g4_rate_zero_is_exactly_todays_behaviour(make_stack, monkeypatch)
     assert engine.arrivals, "the request was never dispatched (test setup)"
     assert r.status_code == 502, r.text
     assert r.json()["error"]["code"] == "upstream_lost"
-    assert "x-loom-cost-micros" not in r.headers
-    assert "x-loom-cost-usd" not in r.headers
+    assert "x-jacamar-cost-micros" not in r.headers
+    assert "x-jacamar-cost-usd" not in r.headers
     assert event.status == "aborted"
     assert (event.prompt_tokens, event.completion_tokens, event.cost_micros) == (0, 0, 0)
     assert sample(stack, "loom_gateway_usage_missing_total", {"model": m}) == missing0 + 1

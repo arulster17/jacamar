@@ -129,7 +129,7 @@ Settings are `LOOM_*` environment variables, read by `loom_platform.settings.Pla
 | `LOOM_STREAM_BACKLOG_BYTES` | 262144 (256 KiB; at least 4096) | gateway: per stream, the most bytes read from the engine and not yet sent to the client; a stream whose backlog would pass it while the engine is still sending is cut, `client_too_slow` (§9 "Stream reading") |
 | `AUTH_SECRET`, `AUTH_URL`, `EMAIL_SERVER` | none | web (Auth.js); `AUTH_URL` is required outside `LOOM_ENV=dev`. Sign-in is by email link only: Google sign-in was dropped (the owner, 2026-12-20), and the web app reads no Google variable |
 | `EMAIL_FROM` | *(M3)* no default name (was `Loom <no-reply@loom.local>`); compose: `Loom <login@loom.localhost>` | web: the magic-link sender. Production: `<name> <no-reply@<domain>>`, rendered by `loom-deploy` from the site parameter |
-| `LOOM_BRAND_NAME` | unset | *(M3)* web and billing, optional: the product name; unset = no name shown (the web app uses each page's own title and a neutral header; billing's Checkout product is `API credits`). Web reads it on the server at request time (not a `NEXT_PUBLIC_` variable, not at build time); billing names the Checkout line item `<name> credits` |
+| `LOOM_BRAND_NAME` | unset | *(M3)* web and billing, optional: the product name; unset = no name shown (the web app uses each page's own title and a neutral header; billing's Checkout product is `API credits`). Web reads it on the server at request time (not a `NEXT_PUBLIC_` variable, not at build time); billing names the Checkout line item `<name> credits`. The client-visible names of the rename are fixed names, not read from this setting: the API key tag `jac_sk_` (§5), the client header prefix `X-Jacamar-` (§12), `owned_by` `jacamar` in `/v1/models`, the usage download's name `jacamar-usage-*.csv` and the API title `Jacamar API` (the gateway reads no brand setting): the owner's decision of 2026-12-20 ([PLAN.md](PLAN.md#decisions-so-far), "The Jacamar rename, option A (2026-12-20)") |
 | `LOOM_DOMAIN` | none | *(M3)* Caddy, production compose only: the domain; the Caddyfile serves `{$LOOM_DOMAIN}`, `api.{$LOOM_DOMAIN}` and `hooks.{$LOOM_DOMAIN}` |
 | `LOOM_CADDY_TLS` | none | *(M3)* Caddy, production compose only: the argument of each site's `tls` directive: the ops email on the box (the Let's Encrypt contact), `internal` in the local production stack (A15). Rendered by `loom-deploy` into `env/caddy.env` with `LOOM_DOMAIN`. Optional `LOOM_ACME_CA` (the ACME directory; the first issuance sets Let's Encrypt's staging one, `loom-deploy apply` with `LOOM_DEPLOY_ACME_STAGING=1`) |
 | `LOOM_ADMIN_EMAILS` | empty | web: dev bootstrap of the first admin (§4); only with `LOOM_ENV=dev`, ignored (with a startup warning) anywhere else |
@@ -188,6 +188,7 @@ Every table of the accepted PLAN.md draft exists as drafted, with these addition
 | `stripe_payments` (migration 0007): PaymentIntent -> session, org, purchase, amount, cumulative refunded and clawed-back micros | Refund and dispute events name the PaymentIntent; this maps them to the org and keeps clawbacks cumulative-safe and capped at the purchase. |
 | *(M3)* Migration 0012: unique partial index `ledger_transactions_purchase_external_ref` on `ledger_transactions (external_ref) WHERE kind = 'purchase' AND external_ref IS NOT NULL` | At most one purchase per Checkout Session, in the database (§7 "Stripe webhook", L3). A violation reaches callers as `IdempotencyConflict` like any unique violation; `post_transaction` is unchanged. The migration fails if a database already holds two purchases with the same `external_ref` |
 | *(M3)* Migration 0012: `stripe_events` columns `result` (the last outcome, e.g. `credited`, `unapplied`, `resolved_by_admin`), `last_error`, `last_error_at`, `error_count` (default 0), `stale_reported_at`; a partial index for the reopen sweep on `(payload -> 'data' -> 'object' ->> 'payment_intent') WHERE result = 'resolved_by_admin'` | Each event's last outcome and error, and when it was reported stale (§7 "Stripe webhook"). Grants as for the other `stripe_events` columns; no new table |
+| Migration 0013: every unrevoked `loom_sk_` key is revoked (rows kept: usage references them); `api_keys.prefix`'s CHECK becomes `jac_sk_` + 12 base62 characters, or `loom_sk_` + 12 on a revoked row (`api_keys_prefix_jac_check`, replacing 0002's `api_keys_prefix_check`); two triggers (`api_keys_prefix_jac_only_insert` and `api_keys_prefix_jac_only_update`, function `loom_api_keys_prefix_jac_only`) refuse any other prefix on INSERT and on an UPDATE that changes it | The key tag `jac_sk_` with no old `loom_sk_` key accepted (§5; the owner, 2026-12-20). No live `loom_sk_` row can exist, a new row must be `jac_sk_`, and later UPDATEs of an old revoked row (revoke, limits) still pass. A release older than 0013 fails at its migrate step |
 | *(M3)* `admin_audit_log` action `stripe_event.resolve` | Written by `loom-billing stripe-event resolve` in the resolve's transaction, with the reason in `details`; a resolve posts nothing, ever (§7 "Stripe webhook") |
 | `serving_pods`, `serving_spend_alerts` (migration 0010) | The pool manager's pod records (one row per pod, written before RunPod is called; state, placement, `cost_per_hr_micros`, ports, lease, stages; never a token, key or certificate) and the monthly spend alerts sent, once per (month, fraction). See docs/phase1-m2-spec.md §5. |
 
@@ -207,6 +208,8 @@ owner and no service does (each checks its role at start outside dev).
 - **Tenant scope**: `loom_post_transaction` refuses an org account that is not the
   transaction's org.
 - Every org gets its `org_credit` ledger account from an insert trigger.
+- **Key prefix** (migration 0013): a new `api_keys` row's prefix is `jac_sk_` + 12 base62
+  characters; an old `loom_sk_` row exists only as a revoked one.
 
 Post only through `loom_post_transaction(kind, idempotency_key, org_id, external_ref,
 memo, account_ids uuid[], amounts bigint[]) -> (transaction_id, created)` (Python:
@@ -382,11 +385,17 @@ Auth.js's own `POST /api/auth/signout`, revokes the user's playground keys (§5)
 
 ## 5. API keys
 
-`loom_sk_<12 base62>_<40 base62>`, 61 characters (`loom_platform.apikeys`). Stored:
-`prefix` (first 20 characters, shown in the dashboard) and `key_hash` (SHA-256 of the full
+`jac_sk_<12 base62>_<40 base62>`, 60 characters (`loom_platform.apikeys`). Stored:
+`prefix` (first 19 characters, shown in the dashboard) and `key_hash` (SHA-256 of the full
 key, 32 bytes). The plaintext is shown once. The web app generates keys with the same
 format (crypto-random base62) or calls a shared helper; the gateway only hashes. A
 malformed bearer token is a 401 without any lookup.
+
+The tag was `loom_sk_` (61 characters, prefix 20) until the owner's decision of 2026-12-20
+([PLAN.md](PLAN.md#decisions-so-far), "The Jacamar rename, option A (2026-12-20)"). Old
+keys are not accepted ("do not allow old loom keys"): a `loom_sk_` token is malformed, so
+it gets 401 `invalid_api_key` at the format check, and migration 0013 revoked every
+`loom_sk_` row (§3). There is no path that accepts both tags.
 
 A key's optional `spend_limit_micros` is more than 0 and at most 10^12 ($1,000,000),
 well inside Postgres `bigint` and the exact integer range of the doubles in
@@ -657,7 +666,7 @@ floor(t x R))` (`t` seconds from the first dispatch to the cut, `R` =
 so it errs toward the client) and prompt tokens = `prompts x min(prompt bound, ceil(body
 bytes / 4))`, nothing cached. The cost is clamped to the reservation (fewer prompt tokens,
 then fewer completion tokens, so the event's cost still matches its tokens). The 502
-`upstream_lost` carries `X-Loom-Cost-Micros` / `X-Loom-Cost-USD` with the amount billed;
+`upstream_lost` carries `X-Jacamar-Cost-Micros` / `X-Jacamar-Cost-USD` with the amount billed;
 the event counts in `loom_gateway_usage_estimated_total{model}` (not `usage_missing`) and
 its request log line has `estimated: true`. `R` = 0 turns estimating off: `aborted` at
 cost 0, counted in `loom_gateway_usage_missing_total`, no cost headers. A request whose
@@ -704,7 +713,7 @@ Stream `loom:usage`, consumer group `billing`, one consumer per billing process
 | Field | Format |
 |---|---|
 | `v` | `1`; refuse other versions |
-| `id` | request uuid (`X-Loom-Request-Id`) |
+| `id` | request uuid (`X-Jacamar-Request-Id` to the client) |
 | `org_id`, `api_key_id` | uuid |
 | `model_id` | registry id |
 | `price_version` | `<input>:<cached input>:<output>` micro-dollars per 1M (`Price.version`) |
@@ -1132,7 +1141,10 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
     deltas only: a gated percentile must come from the raw log fields, never from
     interpolation inside a histogram bucket.
 - **Header** `X-Loom-Pod-Token: <replica.token>`; the proxy refuses a request without
-  it (403). No client headers are forwarded except `Content-Type` and `Accept`.
+  it (403). The gateway also sends `X-Loom-Request-Id: <request uuid>`: an internal name
+  that stays `X-Loom-` (the owner, 2026-12-20); the client receives the same uuid as
+  `X-Jacamar-Request-Id` (§12). No client headers are forwarded except `Content-Type` and
+  `Accept`.
 - **Paths** the proxy forwards: `POST /v1/chat/completions`, `POST /v1/completions`,
   `POST /tokenize` (§6 step 2), `GET /v1/models`, `GET /health`, `GET /metrics`;
   anything else is 404. Streamed chunks
@@ -1414,7 +1426,7 @@ Clients branch on the status; `code` gives the reason.
 | 404 | `invalid_request_error` | `model_not_found` (`param: "model"`) | Unknown, unpriced or disabled model |
 | 413 | `invalid_request_error` | `request_too_large` | Body over `LOOM_MAX_BODY_BYTES` |
 | 429 | `rate_limit_error` | `rate_limit_exceeded`, `concurrency_limit_exceeded` | Limits; `Retry-After` in seconds |
-| 502 | `server_error` | `upstream_lost` | Pod lost before any byte reached the client, retry used up; *(wave 2)* also no answer within `LOOM_REQUEST_TIMEOUT_S` of receipt. Billed nothing (usage event `error`). A non-streaming request cut at the timeout is billed an estimate (§6 "Shutdown"): usage event `aborted`, cost in `X-Loom-Cost-Micros` / `X-Loom-Cost-USD` |
+| 502 | `server_error` | `upstream_lost` | Pod lost before any byte reached the client, retry used up; *(wave 2)* also no answer within `LOOM_REQUEST_TIMEOUT_S` of receipt. Billed nothing (usage event `error`). A non-streaming request cut at the timeout is billed an estimate (§6 "Shutdown"): usage event `aborted`, cost in `X-Jacamar-Cost-Micros` / `X-Jacamar-Cost-USD` |
 | 503 | `server_error` | `model_unavailable` | §10; `Retry-After` in seconds |
 | 503 | `server_error` | `balance_unavailable` | *(wave 2)* the org's balance could not be loaded into Redis, or Postgres failed while loading it, including the pool held back by the deferred role check (§8 step 3); `Retry-After: 1`; no reservation, no usage event |
 | 503 | `server_error` | `service_unavailable` | Redis unreachable or frozen past `LOOM_REDIS_SOCKET_TIMEOUT_S` during auth, reserve or the pool check (§6 "Settle spool"); Postgres unreachable during auth for a key not cached in Redis, including the pool held back by the deferred role check (§3 "Roles"; a failed balance load is `balance_unavailable`); `Retry-After: 1`; nothing reserved. A reserve that may have run is released in the background; one that never reached Redis, or that fails while 1,000 releases run, is not (§6 "Settle spool") |
@@ -1428,11 +1440,17 @@ and `data: [DONE]` (`ApiError.sse_chunk`).
 
 | Header | Value | When |
 |---|---|---|
-| `X-Loom-Request-Id` | request uuid (= `usage_events.id`) | always |
-| `X-Loom-Price-Version` | `<input>:<cached input>:<output>` micro-dollars per 1M | after model lookup |
-| `X-Loom-Max-Cost-Micros` | the reservation | after reserve |
-| `X-Loom-Cost-Micros` | the charge, integer | non-streaming responses, and the 502 of a non-streaming request cut at the timeout (the estimate billed) |
-| `X-Loom-Cost-USD` | the charge in dollars, 6 decimals (`0.000261`) | same as `X-Loom-Cost-Micros` |
+| `X-Jacamar-Request-Id` | request uuid (= `usage_events.id`) | always |
+| `X-Jacamar-Price-Version` | `<input>:<cached input>:<output>` micro-dollars per 1M | after model lookup |
+| `X-Jacamar-Max-Cost-Micros` | the reservation | after reserve |
+| `X-Jacamar-Cost-Micros` | the charge, integer | non-streaming responses, and the 502 of a non-streaming request cut at the timeout (the estimate billed) |
+| `X-Jacamar-Cost-USD` | the charge in dollars, 6 decimals (`0.000261`) | same as `X-Jacamar-Cost-Micros` |
+
+These five were `X-Loom-*` until the owner's decision of 2026-12-20
+([PLAN.md](PLAN.md#decisions-so-far), "The Jacamar rename, option A (2026-12-20)"); no
+response carries an `X-Loom-*` name to the client. The gateway still sends
+`X-Loom-Request-Id` (the same uuid) to the pod: that copy is internal and keeps its name
+(§9), while the client receives `X-Jacamar-Request-Id`.
 
 Headers of a streamed response leave before the cost is known, so a stream carries the
 charge in its final usage chunk as `usage.cost_micros` (when the client asked for usage);
@@ -1448,7 +1466,7 @@ list shape, with Loom fields added; OpenAI SDKs ignore the extra fields:
 
 ```json
 {"object": "list", "data": [{
-  "id": "qwen3-8b", "object": "model", "created": 0, "owned_by": "loom",
+  "id": "qwen3-8b", "object": "model", "created": 0, "owned_by": "jacamar",
   "display_name": "Qwen3 8B", "context_length": 32768, "quantization": "none",
   "status": "preview",
   "capabilities": {"tools": true, "json_schema": true, "vision": false, "reasoning": true},

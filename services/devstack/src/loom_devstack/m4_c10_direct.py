@@ -26,7 +26,8 @@ The generator is the bench's open loop (`run_open_loop`, which keeps its connect
 alive) on both paths; this module adds the transport (`TimingTransport`) that times each
 request: TCP_INFO min_rtt of the connection that carried it, when it went on the wire,
 the response headers and the first body byte, and the request id (the gateway's, from its
-`X-Loom-Request-Id` answer header; on the direct path the one this client sets). Each
+`X-Jacamar-Request-Id` answer header; on the direct path the one this client sets in
+`X-Loom-Request-Id`, the header the gateway sends the pod). Each
 request's times sit next to its bench record (bench `CURRENT_RECORD`), and the output
 holds a row per request (`requests`: send, wire, headers, first byte, first token, last
 token, tokens, status, request id, and the min_rtt (ms) of its connection when the
@@ -87,7 +88,12 @@ STOP_WAIT_S = 10.0
 MAX_ERRORS = 5
 RUN_ID = re.compile(r"^[a-z0-9-]{8,64}$")
 PATHS = ("direct", "gateway")
-REQUEST_ID_HEADER = "X-Loom-Request-Id"
+# The request id has two headers (the owner's decision 3 of 2026-12-20, "Keep it internal"):
+# the direct path sends the pod the one the gateway sends it upstream (loom_gateway.proxy's
+# upstream request, unchanged), and the gateway path reads the gateway's answer header (a
+# client header, renamed then from `X-Loom-Request-Id`). The ids read and joined are the same.
+POD_REQUEST_ID_HEADER = "X-Loom-Request-Id"
+GATEWAY_REQUEST_ID_HEADER = "X-Jacamar-Request-Id"
 # A row per request in the output's `requests` (times in ms from the run's t0, rounded to
 # the µs; None when not reached). `min_rtt_ms`: the connection's TCP_INFO min_rtt (ms, to
 # the µs) read when the response headers arrived; None when it was not read. Rule (a)
@@ -284,7 +290,7 @@ def _transport_classes() -> tuple[type, type]:
             if self.token is not None:
                 request.headers["X-Loom-Pod-Token"] = self.token
                 sample.x_request_id = str(uuid.uuid4())
-                request.headers[REQUEST_ID_HEADER] = sample.x_request_id
+                request.headers[POD_REQUEST_ID_HEADER] = sample.x_request_id
             if self.server_name is not None:
                 request.extensions["sni_hostname"] = self.server_name
             outer = request.extensions.get("trace")
@@ -301,7 +307,7 @@ def _transport_classes() -> tuple[type, type]:
             response = await self.inner.handle_async_request(request)
             sample.headers = time.perf_counter()
             if self.token is None:
-                sample.x_request_id = response.headers.get(REQUEST_ID_HEADER)
+                sample.x_request_id = response.headers.get(GATEWAY_REQUEST_ID_HEADER)
             stream = response.extensions.get("network_stream")
             sample.min_rtt_s = min_rtt_s(stream)
             if stream is not None:

@@ -28,7 +28,7 @@ export default async function KeysPage() {
           <Empty>No keys yet.</Empty>
         ) : (
           <div className="-mx-5 overflow-x-auto">
-            <table className="min-w-full divide-y divide-zinc-200">
+            <table className="min-w-full divide-y divide-home-line">
               <thead>
                 <tr>
                   <th className={th}>Name</th>
@@ -40,14 +40,14 @@ export default async function KeysPage() {
                   <th className={th} />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-home-line/60">
                 {keys.map((k) => (
-                  <tr key={k.id} className={k.revokedAt ? "text-zinc-400" : ""}>
-                    <td className={td}>{k.name || <span className="text-zinc-400">unnamed</span>}</td>
-                    <td className={`${td} font-mono text-xs`}>{k.prefix}…</td>
+                  <tr key={k.id} className={k.revokedAt ? "text-home-muted" : ""}>
+                    <td className={td}>{k.name || <span className="text-home-muted">unnamed</span>}</td>
+                    <td className={`${td} font-code text-xs`}>{k.prefix}…</td>
                     <td className={td}>
                       {formatDate(k.createdAt)}
-                      {k.createdByEmail ? <div className="text-xs text-zinc-500">{k.createdByEmail}</div> : null}
+                      {k.createdByEmail ? <div className="text-xs text-home-muted">{k.createdByEmail}</div> : null}
                     </td>
                     <td className={tdNum}>{formatCost(k.spentMicros)}</td>
                     <td className={tdNum}>{k.spendLimitMicros ? formatUsd(k.spendLimitMicros) : "—"}</td>

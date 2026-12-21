@@ -21,7 +21,7 @@ from loom_devstack import m4_items_load as load
 from loom_devstack.acceptance import AcceptanceError, ItemResult
 from loom_devstack.m4_session import NotRun, SessionCtx, Tenant, with_data
 
-KEY = "loom_sk_c11tenantsecret"
+KEY = "jac_sk_c11tenantsecret"
 TOKEN = "podtoken-c11secret"
 
 

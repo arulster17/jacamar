@@ -40,7 +40,7 @@ describe("catalog from the gateway's GET /v1/models", () => {
         id: "qwen3-8b",
         object: "model",
         created: 0,
-        owned_by: "loom",
+        owned_by: "jacamar",
         display_name: "Qwen3 8B",
         context_length: 32768,
         quantization: "none",

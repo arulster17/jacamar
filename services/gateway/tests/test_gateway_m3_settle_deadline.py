@@ -64,7 +64,7 @@ async def test_g5_settle_finishing_after_the_deadline_still_answers_200(make_sta
     [event] = events
     assert event.status == "ok"
     assert event.completion_tokens == 5
-    assert r.headers["x-loom-cost-micros"] == str(event.cost_micros)
+    assert r.headers["x-jacamar-cost-micros"] == str(event.cost_micros)
     assert await stack.usage(t) == event.cost_micros
     assert await held(stack, t) == (0, 0, 0)
     assert stack.gateway.metrics.registry.get_sample_value(

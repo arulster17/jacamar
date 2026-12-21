@@ -3,18 +3,19 @@ import { describe, expect, it } from "vitest";
 import { assembleApiKey, generateApiKey, hashApiKey, InvalidApiKey, isWellFormed, KEY_LEN, keyPrefix } from "./apikeys";
 import { derivePlaygroundSecret, playgroundServerSecret } from "./playground-key";
 
-// Computed with services/platform_common's loom_platform.apikeys.hash_api_key
-// (uv run python -c 'from loom_platform.apikeys import hash_api_key; ...').
+// The SHA-256 of each ASCII key, as services/platform_common's loom_platform.apikeys.hash_api_key
+// computes it (hashlib.sha256(key.encode("ascii"))); computed with
+// python3 -c 'import hashlib; print(hashlib.sha256(b"<key>").hexdigest())'.
 const VECTORS = [
   {
-    key: "loom_sk_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrst",
-    prefix: "loom_sk_AbCdEf012345",
-    sha256: "a5dda345bc601d877c72605db0eecd52bb0bd96f0896b337f3d47c1415150816",
+    key: "jac_sk_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrst",
+    prefix: "jac_sk_AbCdEf012345",
+    sha256: "81fa3541d80d83e026a6e3d030c62b5fc366b366621b737443fdb39aa4216245",
   },
   {
-    key: "loom_sk_000000000000_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
-    prefix: "loom_sk_000000000000",
-    sha256: "c0729af68978f682c7b3518d12d1c2974efa16d6081d6c9c83798bbba0a3be18",
+    key: "jac_sk_000000000000_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+    prefix: "jac_sk_000000000000",
+    sha256: "835c1908bf506c3da2900c00aa1a0c76fae01f28c5d2f3cf1a39565957864243",
   },
 ];
 
@@ -26,13 +27,15 @@ describe("API key hashing matches the Python implementation", () => {
 });
 
 describe("API key format", () => {
-  it("generates 61-character base62 keys with a 20-character prefix", () => {
+  it("generates 60-character base62 keys with a 19-character prefix", () => {
+    expect(KEY_LEN).toBe(60);
     const seen = new Set<string>();
     for (let i = 0; i < 200; i++) {
       const k = generateApiKey();
       expect(k.plaintext).toHaveLength(KEY_LEN);
       expect(isWellFormed(k.plaintext)).toBe(true);
-      expect(k.prefix).toBe(k.plaintext.slice(0, 20));
+      expect(k.plaintext.startsWith("jac_sk_")).toBe(true);
+      expect(k.prefix).toBe(k.plaintext.slice(0, 19));
       expect(k.keyHash).toHaveLength(32);
       seen.add(k.plaintext);
     }
@@ -42,11 +45,13 @@ describe("API key format", () => {
   it("refuses malformed keys before hashing", () => {
     for (const bad of [
       "",
-      "loom_sk_short_x",
+      "jac_sk_short_x",
       "sk-0123456789",
-      "loom_sk_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrs!",
-      "loom_sk_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrst ",
-      "LOOM_SK_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrst",
+      "jac_sk_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrs!",
+      "jac_sk_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrst ",
+      "JAC_SK_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrst",
+      // The old tag is not accepted: a well-formed loom_sk_ key is refused (owner, 2026-12-20).
+      "loom_sk_AbCdEf012345_0123456789abcdefghijABCDEFGHIJklmnopqrst",
     ]) {
       expect(isWellFormed(bad)).toBe(false);
       expect(() => hashApiKey(bad)).toThrow(InvalidApiKey);
@@ -58,7 +63,7 @@ describe("playground key derivation", () => {
   const secret = Buffer.from("test-secret");
 
   it("is deterministic per prefix and yields a valid key", () => {
-    const prefix = "loom_sk_AbCdEf012345";
+    const prefix = "jac_sk_AbCdEf012345";
     const s1 = derivePlaygroundSecret(secret, prefix);
     expect(s1).toBe(derivePlaygroundSecret(secret, prefix));
     expect(s1).toMatch(/^[0-9A-Za-z]{40}$/);
@@ -66,9 +71,9 @@ describe("playground key derivation", () => {
   });
 
   it("differs per prefix and per server secret", () => {
-    const a = derivePlaygroundSecret(secret, "loom_sk_AAAAAAAAAAAA");
-    expect(derivePlaygroundSecret(secret, "loom_sk_AAAAAAAAAAAB")).not.toBe(a);
-    expect(derivePlaygroundSecret(Buffer.from("other"), "loom_sk_AAAAAAAAAAAA")).not.toBe(a);
+    const a = derivePlaygroundSecret(secret, "jac_sk_AAAAAAAAAAAA");
+    expect(derivePlaygroundSecret(secret, "jac_sk_AAAAAAAAAAAB")).not.toBe(a);
+    expect(derivePlaygroundSecret(Buffer.from("other"), "jac_sk_AAAAAAAAAAAA")).not.toBe(a);
   });
 
   it("needs a configured secret, and separates it from AUTH_SECRET", () => {

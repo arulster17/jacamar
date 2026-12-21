@@ -91,7 +91,7 @@ describe("View code snippets", () => {
     expect(s).toContain("$JACAMAR_API_KEY");
     expect(s).toContain("http://localhost:8080/v1/chat/completions");
     expect(s).toContain(`'\\''`); // the apostrophe in It's
-    expect(s).not.toMatch(/loom_sk_/);
+    expect(s).not.toMatch(/(jac|loom)_sk_/); // neither the key tag in use nor the old one
   });
 
   it("Python uses the OpenAI SDK with the Loom base URL", () => {

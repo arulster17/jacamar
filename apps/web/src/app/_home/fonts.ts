@@ -1,7 +1,9 @@
 // The home page's fonts, self-hosted by next/font at build time (the CSP's font-src
-// 'self' allows them; no request goes to Google from the browser). Imported only by
-// home-page.tsx: outside the Next compiler (vitest) these loaders are not functions, and
-// the root layout is imported by tests. Variable fonts, so no weight option.
+// 'self' allows them; no request goes to Google from the browser). The one font
+// definitions file: imported by home-page.tsx and src/components/app-frame.tsx (the
+// signed-in pages), never by the root layout. Outside the Next compiler (vitest) these
+// loaders are not functions, so a test that renders those modules mocks this one.
+// Variable fonts, so no weight option.
 
 import { Bricolage_Grotesque, Instrument_Sans, JetBrains_Mono } from "next/font/google";
 

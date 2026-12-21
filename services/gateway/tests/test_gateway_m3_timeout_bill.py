@@ -75,8 +75,8 @@ async def _slow_stack(make_stack: Any) -> tuple[Any, SlowEngine]:
 def _check_502(r: httpx.Response, cost: int) -> None:
     assert r.status_code == 502, r.text
     assert r.json()["error"]["code"] == "upstream_lost"
-    assert r.headers["x-loom-cost-micros"] == str(cost)
-    assert r.headers["x-loom-cost-usd"] == _usd(cost)
+    assert r.headers["x-jacamar-cost-micros"] == str(cost)
+    assert r.headers["x-jacamar-cost-usd"] == _usd(cost)
 
 
 async def test_g4_chat_cut_at_the_timeout_is_billed_the_estimate(make_stack, caplog):
@@ -109,7 +109,7 @@ async def test_g4_chat_cut_at_the_timeout_is_billed_the_estimate(make_stack, cap
     assert event.prompt_tokens == math.ceil(len(body) / 4)
     assert event.cached_prompt_tokens == 0
     assert event.cost_micros == cost_micros(price, event.prompt_tokens, event.completion_tokens, 0)
-    assert 0 < event.cost_micros <= int(r.headers["x-loom-max-cost-micros"])
+    assert 0 < event.cost_micros <= int(r.headers["x-jacamar-max-cost-micros"])
     _check_502(r, event.cost_micros)
 
     assert await held(stack, t) == (0, 0, 0)
@@ -149,7 +149,7 @@ async def test_g4_completions_estimate_counts_prompts_sequences_and_caps_at_max_
     assert event.prompt_tokens == 2 * math.ceil(len(body) / 4)
     assert event.cached_prompt_tokens == 0
     assert event.cost_micros == cost_micros(price, event.prompt_tokens, 12, 0)
-    assert event.cost_micros <= int(r.headers["x-loom-max-cost-micros"])
+    assert event.cost_micros <= int(r.headers["x-jacamar-max-cost-micros"])
     _check_502(r, event.cost_micros)
     assert await held(stack, t) == (0, 0, 0)
 

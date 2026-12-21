@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { accountEmail, accountGroup, AppFrame, AppHeader, appMain, headerLink } from "@/components/app-frame";
 import { NavLinks } from "@/components/nav";
 import { SignOutButton } from "@/components/sign-out";
 import { brandName } from "@/lib/brand";
@@ -17,27 +18,21 @@ const LINKS = [
 export default async function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
   const ctx = await requireActiveOrg();
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-3">
-          <div className="flex items-center gap-6">
-            <Link href="/dashboard" className="font-semibold tracking-tight">
-              {brandName() ?? "Dashboard"}
+    <AppFrame>
+      <AppHeader logoHref="/dashboard" logoText={brandName() ?? "Dashboard"} nav={<NavLinks links={LINKS} />}>
+        <div className={accountGroup}>
+          {ctx.userRole === "admin" ? (
+            <Link href="/admin" className={headerLink}>
+              Admin
             </Link>
-            <NavLinks links={LINKS} />
-          </div>
-          <div className="flex items-center gap-4 text-sm text-zinc-600">
-            {ctx.userRole === "admin" ? (
-              <Link href="/admin" className="hover:text-zinc-900">
-                Admin
-              </Link>
-            ) : null}
-            <span title={ctx.orgName}>{ctx.email}</span>
-            <SignOutButton />
-          </div>
+          ) : null}
+          <span title={`${ctx.email} (${ctx.orgName})`} className={accountEmail}>
+            {ctx.email}
+          </span>
+          <SignOutButton />
         </div>
-      </header>
-      <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
-    </div>
+      </AppHeader>
+      <main className={appMain}>{children}</main>
+    </AppFrame>
   );
 }

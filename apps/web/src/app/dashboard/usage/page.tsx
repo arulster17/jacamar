@@ -15,7 +15,7 @@ function GroupTable({ title, first, groups }: { title: string; first: string; gr
         <Empty>No usage in this period.</Empty>
       ) : (
         <div className="-mx-5 overflow-x-auto">
-          <table className="min-w-full divide-y divide-zinc-200">
+          <table className="min-w-full divide-y divide-home-line">
             <thead>
               <tr>
                 <th className={th}>{first}</th>
@@ -25,7 +25,7 @@ function GroupTable({ title, first, groups }: { title: string; first: string; gr
                 <th className={thNum}>Cost</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-home-line/60">
               {groups.map((g) => (
                 <tr key={g.key}>
                   <td className={td}>{g.label}</td>
@@ -78,17 +78,17 @@ export default async function UsagePage(props: PageProps<"/dashboard/usage">) {
       </form>
       <div className="mt-6 grid gap-4 sm:grid-cols-4">
         <Card title="Cost">
-          <p className="text-xl font-semibold tabular-nums">{formatCost(total.costMicros)}</p>
+          <p className="text-xl font-code font-semibold tabular-nums">{formatCost(total.costMicros)}</p>
         </Card>
         <Card title="Requests">
-          <p className="text-xl font-semibold tabular-nums">{formatInt(total.requests)}</p>
+          <p className="text-xl font-code font-semibold tabular-nums">{formatInt(total.requests)}</p>
         </Card>
         <Card title="Input tokens">
-          <p className="text-xl font-semibold tabular-nums">{formatInt(total.promptTokens)}</p>
-          {total.cachedTokens ? <p className="text-xs text-zinc-500">{formatInt(total.cachedTokens)} cached</p> : null}
+          <p className="text-xl font-code font-semibold tabular-nums">{formatInt(total.promptTokens)}</p>
+          {total.cachedTokens ? <p className="text-xs text-home-muted">{formatInt(total.cachedTokens)} cached</p> : null}
         </Card>
         <Card title="Output tokens">
-          <p className="text-xl font-semibold tabular-nums">{formatInt(total.completionTokens)}</p>
+          <p className="text-xl font-code font-semibold tabular-nums">{formatInt(total.completionTokens)}</p>
         </Card>
       </div>
       <GroupTable title="By day" first="Day (UTC)" groups={groupUsage(rows, "day")} />

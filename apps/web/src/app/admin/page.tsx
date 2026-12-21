@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { Badge, Card, Empty, PageHeader, formatDate, statusLabel, statusTone, td, tdNum, th, thNum } from "@/components/ui";
+import { Badge, Card, Empty, PageHeader, formatDate, link, statusLabel, statusTone, td, tdNum, th, thNum } from "@/components/ui";
 import { listOrgs, recentAudit } from "@/lib/data/admin";
 import { listCatalog } from "@/lib/models";
 import { formatUsd } from "@/lib/money";
@@ -29,7 +29,7 @@ export default async function AdminPage() {
           <Empty>No signups waiting.</Empty>
         ) : (
           <div className="-mx-5 overflow-x-auto">
-            <table className="min-w-full divide-y divide-zinc-200">
+            <table className="min-w-full divide-y divide-home-line">
               <thead>
                 <tr>
                   <th className={th}>Email</th>
@@ -38,12 +38,12 @@ export default async function AdminPage() {
                   <th className={th} />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-home-line/60">
                 {pending.map((o) => (
                   <tr key={o.id}>
                     <td className={td}>{o.ownerEmail}</td>
                     <td className={td}>
-                      <Link href={`/admin/orgs/${o.id}`} className="underline">
+                      <Link href={`/admin/orgs/${o.id}`} className={link}>
                         {o.name}
                       </Link>
                     </td>
@@ -57,12 +57,12 @@ export default async function AdminPage() {
             </table>
           </div>
         )}
-        <p className="mt-3 text-xs text-zinc-500">Approving activates the org and adds the free signup credit once.</p>
+        <p className="mt-3 text-xs text-home-muted">Approving activates the org and adds the free signup credit once.</p>
       </Card>
 
       <Card title="All orgs" className="mt-6">
         <div className="-mx-5 overflow-x-auto">
-          <table className="min-w-full divide-y divide-zinc-200">
+          <table className="min-w-full divide-y divide-home-line">
             <thead>
               <tr>
                 <th className={th}>Org</th>
@@ -73,11 +73,11 @@ export default async function AdminPage() {
                 <th className={th}>Created</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-home-line/60">
               {orgs.map((o) => (
                 <tr key={o.id}>
                   <td className={td}>
-                    <Link href={`/admin/orgs/${o.id}`} className="underline">
+                    <Link href={`/admin/orgs/${o.id}`} className={link}>
                       {o.name}
                     </Link>
                   </td>
@@ -99,11 +99,11 @@ export default async function AdminPage() {
         <ul className="space-y-1 text-sm">
           {models.map((m) => (
             <li key={m.id}>
-              <span className="font-mono">{m.id}</span> <span className="text-zinc-500">({m.status})</span>
+              <span className="font-code">{m.id}</span> <span className="text-home-muted">({m.status})</span>
             </li>
           ))}
         </ul>
-        <p className="mt-3 text-xs text-zinc-500">
+        <p className="mt-3 text-xs text-home-muted">
           To disable a model, set its status to <code>disabled</code> in config/models.yaml and restart the gateway; it
           then answers 404 for that model. A database switch with an audit row is not in the M1 contract yet.
         </p>
@@ -113,17 +113,17 @@ export default async function AdminPage() {
         {audit.length === 0 ? (
           <Empty>None yet.</Empty>
         ) : (
-          <ul className="divide-y divide-zinc-100 text-sm">
+          <ul className="divide-y divide-home-line/60 text-sm">
             {audit.map((a) => (
               <li key={a.id} className="py-2">
-                <span className="text-zinc-500">{formatDate(a.createdAt)}</span> · {a.actorEmail ?? "unknown"} ·{" "}
-                <span className="font-mono">{a.action}</span> · {a.targetType}{" "}
+                <span className="text-home-muted">{formatDate(a.createdAt)}</span> · {a.actorEmail ?? "unknown"} ·{" "}
+                <span className="font-code">{a.action}</span> · {a.targetType}{" "}
                 {a.targetType === "org" ? (
-                  <Link href={`/admin/orgs/${a.targetId}`} className="font-mono text-xs underline">
+                  <Link href={`/admin/orgs/${a.targetId}`} className={`font-code text-xs ${link}`}>
                     {a.targetId.slice(0, 8)}
                   </Link>
                 ) : (
-                  <span className="font-mono text-xs">{a.targetId.slice(0, 8)}</span>
+                  <span className="font-code text-xs">{a.targetId.slice(0, 8)}</span>
                 )}
               </li>
             ))}

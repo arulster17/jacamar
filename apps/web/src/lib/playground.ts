@@ -148,7 +148,7 @@ export function isRequestId(s: string | null | undefined): s is string {
  * `usage_events.id`). One name for both ends: the chat route forwards it and the page reads
  * it, so the demo note cannot lose its id to a rename of only one of them.
  */
-export const REQUEST_ID_HEADER = "x-loom-request-id";
+export const REQUEST_ID_HEADER = "x-jacamar-request-id";
 
 /** The request id the page keeps for a reply: the header's value if it is a uuid, else null. */
 export function replyRequestId(headers: Headers): string | null {

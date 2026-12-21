@@ -1,7 +1,7 @@
-# TensorRT-LLM in Loom (archived record, November 2026)
+# TensorRT-LLM in Jacamar (archived record, November 2026)
 
-TensorRT-LLM 1.4.0rc2 was benchmarked in Loom in November 2026 as a third serving engine,
-next to vLLM and SGLang, and was removed from Loom in PR #20. This page is a frozen record of
+TensorRT-LLM 1.4.0rc2 was benchmarked in Jacamar in November 2026 as a third serving engine,
+next to vLLM and SGLang, and was removed from Jacamar in PR #20. This page is a frozen record of
 what those runs measured. The engine code is gone and the Phase 0 results database was lost,
 so these numbers cannot be regenerated. The original write-up and reports are in git history
 at `2839f55` (the parent of `feea9e8`, which deleted them): `docs/perf/tensorrt-llm.md`,

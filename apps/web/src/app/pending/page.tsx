@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { AppFrame, AppHeader } from "@/components/app-frame";
 import { SignOutButton } from "@/components/sign-out";
+import { link } from "@/components/ui";
+import { brandName } from "@/lib/brand";
 import { requireOrg } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Account status" };
@@ -32,27 +35,31 @@ export default async function PendingPage() {
   const ctx = await requireOrg();
   if (ctx.orgStatus === "active") redirect("/dashboard");
   const copy = COPY[ctx.orgStatus];
+  const brand = brandName();
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-6">
-      <p className="text-sm text-zinc-500">Signed in as {ctx.email}</p>
-      <h1 className="mt-1 text-2xl font-semibold tracking-tight">{copy.title}</h1>
-      {copy.body.map((p) => (
-        <p key={p} className="mt-3 text-sm text-zinc-700">
-          {p}
-        </p>
-      ))}
-      <div className="mt-8 flex items-center gap-4">
-        <Link href="/pending" className="text-sm text-zinc-700 underline">
-          Check again
-        </Link>
-        {ctx.userRole === "admin" ? (
-          <Link href="/admin" className="text-sm text-zinc-700 underline">
-            Admin
+    <AppFrame>
+      <AppHeader logoHref="/" logoText={brand} logoLabel={brand ? undefined : "Home"} />
+      <main className="mx-auto flex min-h-[calc(100vh-73px)] w-full max-w-lg flex-col justify-center px-5 py-12">
+        <p className="text-sm text-home-muted">Signed in as {ctx.email}</p>
+        <h1 className="mt-1 font-display text-[32px] font-bold leading-tight tracking-[-0.02em] text-balance">{copy.title}</h1>
+        {copy.body.map((p) => (
+          <p key={p} className="mt-3 text-sm text-home-text">
+            {p}
+          </p>
+        ))}
+        <div className="mt-8 flex items-center gap-4">
+          <Link href="/pending" className={`text-sm ${link}`}>
+            Check again
           </Link>
-        ) : null}
-        <SignOutButton />
-      </div>
-    </main>
+          {ctx.userRole === "admin" ? (
+            <Link href="/admin" className={`text-sm ${link}`}>
+              Admin
+            </Link>
+          ) : null}
+          <SignOutButton />
+        </div>
+      </main>
+    </AppFrame>
   );
 }

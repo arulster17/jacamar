@@ -387,9 +387,12 @@ async def test_cross_tenant_isolation(stack):
     a = await stack.tenant()
     b = await stack.tenant()
     poor = await stack.tenant(credit_micros=10)
+    # Both the client header's name and the internal one the gateway sends to the pod.
     spoof = {
         "OpenAI-Organization": str(b.org_id),
+        "X-Jacamar-Org-Id": str(b.org_id),
         "X-Loom-Org-Id": str(b.org_id),
+        "X-Jacamar-Request-Id": str(uuid.uuid4()),
         "X-Loom-Request-Id": str(uuid.uuid4()),
     }
     client = stack.track(
@@ -400,7 +403,8 @@ async def test_cross_tenant_isolation(stack):
     raw = await client.chat.completions.with_raw_response.create(
         model=stack.small, messages=MESSAGES, user=str(b.org_id)
     )
-    assert raw.headers["x-loom-request-id"] != spoof["X-Loom-Request-Id"]
+    rid = raw.headers["x-jacamar-request-id"]
+    assert rid not in (spoof["X-Jacamar-Request-Id"], spoof["X-Loom-Request-Id"])
     stream = await client.chat.completions.create(model=stack.small, messages=MESSAGES, stream=True)
     async for _ in stream:
         pass
@@ -477,7 +481,7 @@ async def test_balance_cannot_overshoot_under_concurrency(stack, caplog):
                 if r.status_code not in (200, 402) and (w := watch.current) is not None:
                     others.append(
                         f"  [{w.name}] +{time.perf_counter() - w.t0:.2f}s {r.status_code}"
-                        f" {r.headers.get('x-loom-request-id')} {r.text[:200]}"
+                        f" {r.headers.get('x-jacamar-request-id')} {r.text[:200]}"
                     )
                 return r.status_code
 
