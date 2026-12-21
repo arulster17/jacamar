@@ -41,6 +41,8 @@ inference-platform-build-prompt.md
 
 # Claude Code agent worktrees
 .claude/worktrees/
+# local session notes; files already tracked here stay tracked
+.claude/
 .playwright-mcp/
 
 # Hidden (holdout) tests: only the test writer and the verifier see them
