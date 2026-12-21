@@ -130,6 +130,16 @@ export function parsePoolHash(h: Record<string, string>): PoolStatus {
   }
 }
 
+/**
+ * The playground model picker's text for one model. The one place this wording lives: the
+ * page load (dashboard/playground/page.tsx) and the page's later updates
+ * (src/lib/playground-label.ts) both use it, so they never disagree. "unknown" shows the
+ * plain name: the page cannot say the model is down.
+ */
+export function pickerLabel(displayName: string, state: PoolState): string {
+  return state === "ready" || state === "unknown" ? displayName : `${displayName} (not running)`;
+}
+
 export function poolLabel(p: PoolStatus): { label: string; detail: string; tone: "ok" | "wait" | "bad" | "muted" } {
   const mins = p.retryAfterS ? Math.max(1, Math.round(p.retryAfterS / 60)) : null;
   switch (p.state) {
