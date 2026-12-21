@@ -4,9 +4,11 @@
     loom-deploy ses-smtp-password         derive the SES SMTP password from an IAM access key
     loom-deploy apply --release <sha>     fetch the release, render secrets, migrate, update
                 [--only SVC] [--force-ca-switch]
-                [--serving m3|m4-8b|m4-70b] [--force-serving-switch]
+                [--serving m3|m4-8b|m4-70b] [--force-serving-switch] [--no-prune]
     loom-deploy status                    the current release and the compose services
     loom-deploy rollback                  apply the previous release
+    loom-deploy prune [--dry-run]         remove the images of releases older than the two
+                                          release.json names (a full apply also does this)
     loom-deploy acceptance --p4-release <sha> [-- <loom-m3-acceptance options>]
     loom-deploy acceptance --driver m4 -- <loom-m4-acceptance arguments>
 
@@ -20,7 +22,8 @@ Every box path is under `LOOM_DEPLOY_ROOT` (unset on the box): `<root>/run/loom/
 secrets and env files; must be a tmpfs) and `<root>/var/lib/loom/` (the release record, the
 deploy log, the extracted releases, the data volumes). The compose project is
 `LOOM_DEPLOY_PROJECT` (default `loom`), always passed as `-p`. Exit codes: 0 done, 2 refused
-(the reason on stderr, nothing changed), 1 any other failure.
+(the reason on stderr, nothing changed), 1 any other failure. A prune that fails after a
+successful apply does not change the apply's 0 (`prune_images`).
 
 The serving mode (M4, docs/phase1-m4-spec.md §2 P10): `--serving` picks the serving file
 and the variables the gateway and the manager run with: `m3`, the mock backend (M3's state,
@@ -2350,13 +2353,16 @@ def apply_release(
     force_ca_switch: bool = False,
     serving: str | None = None,
     force_serving_switch: bool = False,
+    no_prune: bool = False,
 ) -> int:
     """`loom-deploy apply` (§6.6, §6.12). Returns the exit code. `force_ca_switch` lifts the
     pod CA rollover guards (M4-1; a compromised key). `serving` is the serving mode (M4;
     None: the recorded one, else m3); `force_serving_switch` lets a switch go on when
     serving_pods cannot be read (the operator checked `loom-poolmgr status` by hand). A
     switch reads serving_pods twice: before anything is written, and again after the pull
-    and the migration, just before the first service is updated."""
+    and the migration, just before the first service is updated. After a successful full
+    apply (`only` None, rollback included) the old releases' images are pruned
+    (`prune_images`) unless `no_prune`; the prune never changes the exit code."""
     paths = Paths()
     log = DeployLog(paths, sha)
     try:
@@ -2541,6 +2547,14 @@ def apply_release(
         say(f"refused: {e}")
         return 2
     log.record("apply", "ok")
+    # §6.6 step 6: after `apply`/`ok`, so a failed or refused apply never prunes, and the
+    # apply is recorded whatever the prune does (it never raises and never changes the 0).
+    if only is not None:
+        say("prune: skipped (an --only apply; the next full apply or `loom-deploy prune` prunes)")
+    elif no_prune:
+        say("prune: skipped (--no-prune)")
+    else:
+        prune_images(paths, site, log, applied=manifest)
     return 0
 
 
@@ -2585,10 +2599,494 @@ def cmd_status() -> int:
             f"{str(pod_ca.get('client'))[:16]}"
             + ("; CA rollover in progress" if len(bundle) > 1 else "")
         )
+    print(last_prune(paths))
     compose = Compose(paths, str(rec.get("release")))
     r = compose.run("ps", check=False)
     print(r.stdout)
     return 0
+
+
+# ---------------------------------------------------------------------------- prune
+
+# §6.6 step 6 and `loom-deploy prune`: remove the images of releases older than the ones
+# release.json names. The keep set is `release`, `previous` and every release `services`
+# names (after an `--only` apply some services run another one), plus every image a
+# container uses, running or stopped. No number of its own: "the running release and the
+# one before it" are release.json's `release` and `previous`, the two `rollback` needs.
+#
+# Every text the prune prints or logs goes through `mask`: the ECR registry host names the
+# AWS account.
+ECR_HOST = re.compile(r"[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com")
+# How much of a docker error's stderr the prune keeps, in characters: the same 400 as
+# `run_cmd`'s tail (copied from it). It shapes the output only (SSM shows at most 24,000
+# characters of a command's output) and decides nothing.
+PRUNE_ERROR_TAIL = 400
+# Docker's own short image id length (`docker image ls` without --no-trunc), used for the
+# ids and digests the plan prints. Display only.
+SHORT_ID = 12
+
+
+def mask(text: str) -> str:
+    """`text` with every ECR registry host replaced by `<ecr>`."""
+    return ECR_HOST.sub("<ecr>", text)
+
+
+class PruneFailed(Exception):
+    """The prune stops (`prune`/`failed`): its reason."""
+
+
+def split_ref(ref: str) -> tuple[str, str | None, str | None]:
+    """An image reference in one canonical form: (repository, tag or None, digest or None).
+    A first path part with no `.` or `:` that is not `localhost` is a Docker Hub name
+    (`docker.io/` added); a one-part name is an official image (`docker.io/library/`); a
+    tag is read only in the last path part (so a registry's port is never a tag). So
+    `redis:7.4-alpine@sha256:d` (a manifest), `redis@sha256:d` (Docker's RepoDigests) and
+    `docker.io/library/redis@sha256:d` are one repository and digest."""
+    name, at, digest = ref.partition("@")
+    parts = name.split("/")
+    if len(parts) == 1:
+        parts = ["docker.io", "library", parts[0]]
+    elif not ("." in parts[0] or ":" in parts[0] or parts[0] == "localhost"):
+        parts = ["docker.io", *parts]
+    if parts[0] == "index.docker.io":
+        parts[0] = "docker.io"
+    if parts[0] == "docker.io" and len(parts) == 2:
+        parts.insert(1, "library")
+    last, colon, tag = parts[-1].partition(":")
+    repo = "/".join([*parts[:-1], last])
+    return repo, (tag if colon else None), (digest if at else None)
+
+
+def ref_key(ref: str) -> str:
+    """What two references are compared by: `repository@digest` when the reference has a
+    digest, else `repository:tag` (`latest` when it names none)."""
+    repo, tag, digest = split_ref(ref)
+    if digest is not None:
+        return f"{repo}@{digest}"
+    return f"{repo}:{tag or 'latest'}"
+
+
+def short_id(image_id: str) -> str:
+    return image_id.split(":", 1)[-1][:SHORT_ID]
+
+
+def megabytes(size: int) -> str:
+    return f"{size / 1e6:.0f}"
+
+
+def shown_ref(ref: str) -> str:
+    """A reference as the plan prints it: the ECR host masked, the digest cut short."""
+    cut = re.sub(r"@(sha256:[0-9a-f]{" + str(SHORT_ID) + r"})[0-9a-f]+", r"@\1...", ref)
+    return mask(cut)
+
+
+class DockerImage:
+    """One local image: its id, its references (RepoTags, then RepoDigests) and size."""
+
+    def __init__(self, image_id: str, refs: Sequence[str], size: int) -> None:
+        self.id = image_id
+        self.refs = list(refs)
+        self.size = size
+
+
+class DockerContainer:
+    """One container, running or stopped, and the image id it uses."""
+
+    def __init__(self, cid: str, name: str, image: str, running: bool) -> None:
+        self.id = cid
+        self.name = name
+        self.image = image
+        self.running = running
+
+
+class PrunePlan:
+    """What `plan_prune` decided: the lines to print, the problems (any one stops the
+    prune before a removal), the image ids kept, and the images to remove or leave."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.problems: list[str] = []
+        self.kept: set[str] = set()
+        self.remove: list[DockerImage] = []
+        self.left_alone: list[DockerImage] = []
+
+
+def plan_prune(
+    manifests: Sequence[tuple[str, dict[str, str]]],
+    images: Sequence[DockerImage],
+    containers: Sequence[DockerContainer],
+) -> PrunePlan:
+    """The prune's plan, from what was read (no I/O). `manifests`: (sha, the manifest's
+    `images`) of each kept release, the current one first.
+
+    Kept: every image a manifest value matches (by `ref_key`), and every image a container
+    uses. Removed: an image that is not kept and whose every reference is in a repository
+    the kept manifests name. Left alone: an image with a reference elsewhere, or with
+    none. Problems (nothing is removed): a value of the current manifest that matches no
+    local image (the matching would be wrong), and a container whose image the image list
+    does not show (the image list would be incomplete)."""
+    plan = PrunePlan()
+    ids = {img.id for img in images}
+    by_key: dict[str, set[str]] = {}
+    for img in images:
+        for ref in img.refs:
+            by_key.setdefault(ref_key(ref), set()).add(img.id)
+    in_use = {c.image for c in containers}
+    for c in containers:
+        if c.image not in ids:
+            plan.problems.append(
+                f"container {c.name} uses image {short_id(c.image)}, which the image list "
+                "does not show"
+            )
+    repos: set[str] = set()
+    for n, (sha, values) in enumerate(manifests):
+        matched: set[str] = set()
+        absent: list[str] = []
+        for key in sorted(values):
+            value = values[key]
+            repos.add(split_ref(value)[0])
+            hit = by_key.get(ref_key(value), set())
+            if hit:
+                matched |= hit
+            elif n == 0:
+                plan.problems.append(
+                    f"the current release's {key} image ({shown_ref(value)}) matches no local image"
+                )
+            else:
+                absent.append(key)
+        plan.kept |= matched
+        plan.lines.append(
+            f"keep {sha[:SHORT_ID]}: {len(matched)} images, {len(matched & in_use)} in use, "
+            f"{len(absent)} absent"
+        )
+        plan.lines += [f"keep: absent {sha[:SHORT_ID]} {key}" for key in absent]
+    plan.kept |= in_use
+    for c in containers:
+        if not c.running:
+            plan.lines.append(f"in use by stopped container {c.name}: {short_id(c.image)}")
+    for img in images:
+        if img.id in plan.kept:
+            continue
+        if img.refs and all(split_ref(r)[0] in repos for r in img.refs):
+            plan.remove.append(img)
+        else:
+            plan.left_alone.append(img)
+    for img in plan.remove:
+        more = f" (+{len(img.refs) - 1} more)" if len(img.refs) > 1 else ""
+        plan.lines.append(
+            f"remove {short_id(img.id)} {megabytes(img.size)} MB {shown_ref(img.refs[0])}{more}"
+        )
+    bare = sum(1 for img in plan.left_alone if not img.refs)
+    plan.lines.append(
+        f"left alone: {len(plan.left_alone)} images, "
+        f"{megabytes(sum(img.size for img in plan.left_alone))} MB ({bare} with no reference)"
+    )
+    return plan
+
+
+def _docker_read(*args: str) -> str:
+    """A read-only docker command's stdout; PruneFailed when it fails."""
+    r = run_cmd(["docker", *args], check=False)
+    if r.returncode != 0:
+        tail = (r.stderr or "").strip()[-PRUNE_ERROR_TAIL:]
+        raise PruneFailed(f"docker {' '.join(args[:2])} exited {r.returncode}: {tail}")
+    return r.stdout or ""
+
+
+def _json_objects(text: str, what: str) -> list[dict[str, Any]]:
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise PruneFailed(f"{what} printed no JSON") from None
+    if not isinstance(doc, list) or not all(isinstance(x, dict) for x in doc):
+        raise PruneFailed(f"{what} printed no list of objects")
+    return doc
+
+
+def _ref_list(value: Any, what: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise PruneFailed(f"docker image inspect: {what} is not a list of strings")
+    return [v for v in value if v and "<none>" not in v]
+
+
+def read_images() -> list[DockerImage]:
+    """Every local image (`image ls -q --no-trunc`, one line per reference, so duplicates
+    are dropped; then `image inspect`: `Id`, `RepoTags`, `RepoDigests`, `Size`)."""
+    ids = list(dict.fromkeys(_docker_read("image", "ls", "-q", "--no-trunc").split()))
+    if not ids:
+        return []
+    out = []
+    for doc in _json_objects(_docker_read("image", "inspect", *ids), "docker image inspect"):
+        image_id, size = doc.get("Id"), doc.get("Size")
+        if not isinstance(image_id, str) or not image_id:
+            raise PruneFailed("docker image inspect: an image without an Id")
+        if isinstance(size, bool) or not isinstance(size, int):
+            raise PruneFailed(f"docker image inspect: image {short_id(image_id)} has no Size")
+        refs = _ref_list(doc.get("RepoTags"), "RepoTags")
+        refs += _ref_list(doc.get("RepoDigests"), "RepoDigests")
+        out.append(DockerImage(image_id, refs, size))
+    if sorted(img.id for img in out) != sorted(ids):
+        raise PruneFailed("docker image inspect did not describe exactly the listed images")
+    return out
+
+
+def read_containers() -> list[DockerContainer]:
+    """Every container, running or stopped (`ps -a -q --no-trunc`, then `container
+    inspect`: `Id`, `Name`, `Image`, `State.Running`)."""
+    cids = list(dict.fromkeys(_docker_read("ps", "-a", "-q", "--no-trunc").split()))
+    if not cids:
+        return []
+    out = []
+    for doc in _json_objects(
+        _docker_read("container", "inspect", *cids), "docker container inspect"
+    ):
+        cid, name, image, state = doc.get("Id"), doc.get("Name"), doc.get("Image"), doc.get("State")
+        if not (isinstance(cid, str) and cid and isinstance(image, str) and image):
+            raise PruneFailed("docker container inspect: a container without an Id or an Image")
+        if not isinstance(state, dict):
+            raise PruneFailed(f"docker container inspect: container {cid[:12]} has no State")
+        label = name.lstrip("/") if isinstance(name, str) and name.strip("/") else cid[:12]
+        out.append(DockerContainer(cid, label, image, state.get("Running") is True))
+    if sorted(c.id for c in out) != sorted(cids):
+        raise PruneFailed("docker container inspect did not describe exactly the listed containers")
+    return out
+
+
+def keep_shas(rec: dict[str, Any]) -> list[str]:
+    """The releases whose images are kept, from release.json: `release` first, then
+    `previous` and every release `services` names (each when it is a 40-hex sha)."""
+    current = recorded(rec)
+    if current is None:
+        raise PruneFailed("release.json names no release: nothing removed")
+    out = [current]
+    services = rec.get("services")
+    others = [rec.get("previous")]
+    if isinstance(services, dict):
+        others += [services[k] for k in sorted(services)]
+    for sha in others:
+        if isinstance(sha, str) and SHA.fullmatch(sha) and sha not in out:
+            out.append(sha)
+    return out
+
+
+def manifest_images(doc: Any, sha: str) -> dict[str, str]:
+    """A manifest's `images`, checked: a JSON object describing `sha` whose `images` is a
+    map of non-empty strings."""
+    if not isinstance(doc, dict) or doc.get("sha") != sha:
+        raise PruneFailed(f"the manifest of {sha} does not describe that release: nothing removed")
+    images = doc.get("images")
+    if not (
+        isinstance(images, dict)
+        and images
+        and all(isinstance(k, str) and isinstance(v, str) and v for k, v in images.items())
+    ):
+        raise PruneFailed(f"the manifest of {sha} has no map of image references: nothing removed")
+    return dict(images)
+
+
+def read_manifest(site: dict[str, Any], sha: str) -> dict[str, str]:
+    """`s3://<releases_bucket>/releases/<sha>.json`'s images (the bucket keeps every
+    release's manifest: it has no lifecycle rule)."""
+    with tempfile.TemporaryDirectory(prefix="loom-prune-") as tmp:
+        dest = Path(tmp) / "manifest.json"
+        try:
+            s3_get(str(site["releases_bucket"]), f"releases/{sha}.json", dest)
+            doc = json.loads(dest.read_text())
+        except (DeployError, OSError, ValueError) as e:
+            raise PruneFailed(f"manifest of {sha} cannot be read: nothing removed ({e})") from None
+    return manifest_images(doc, sha)
+
+
+def _release_view(rec: dict[str, Any] | None) -> str:
+    rec = rec or {}
+    return json.dumps(
+        [rec.get("release"), rec.get("previous"), rec.get("services")], sort_keys=True
+    )
+
+
+def check_unchanged(paths: Paths, rec: dict[str, Any]) -> None:
+    """Just before the first removal: release.json still names what the plan kept, and no
+    apply has started (§6.12: two runs at once are unsupported; this only narrows it)."""
+    if read_marker(paths) is not None:
+        raise PruneFailed(f"{paths.apply_marker} appeared during the prune: nothing removed")
+    if _release_view(load_release(paths)) != _release_view(rec):
+        raise PruneFailed("release.json changed during the prune: nothing removed")
+
+
+def image_gone(image_id: str) -> bool:
+    """`docker image inspect <id>` fails with Docker's "No such image"."""
+    r = run_cmd(["docker", "image", "inspect", image_id], check=False)
+    return r.returncode != 0 and "no such image" in (r.stderr or "").lower()
+
+
+def remove_image(img: DockerImage) -> str | None:
+    """`docker image rm <ref>` (never `-f`) for each reference until the image is gone.
+    None: removed; else why not (masked). The first refusal stops it: Docker refuses an
+    image a container uses, and the plan then no longer matches the box."""
+    for ref in img.refs:
+        r = run_cmd(["docker", "image", "rm", ref], check=False)
+        if r.returncode != 0:
+            why = (r.stderr or "").strip()[-PRUNE_ERROR_TAIL:] or f"exit {r.returncode}"
+            return mask(f"docker image rm exited {r.returncode}: {why}")
+        if image_gone(img.id):
+            return None
+    return "still present after each of its references was removed"
+
+
+def free_space() -> tuple[str, str]:
+    """(Docker's root directory, its free bytes): information only, it decides nothing."""
+    r = run_cmd(["docker", "info", "-f", "{{.DockerRootDir}}"], check=False)
+    root = (r.stdout or "").strip() if r.returncode == 0 else ""
+    if not root:
+        return "the docker root (unknown)", "unknown"
+    try:
+        st = os.statvfs(root)
+    except OSError:
+        return root, "unknown"
+    return root, str(st.f_bavail * st.f_frsize)
+
+
+def _show(line: str) -> None:
+    print(mask(line), flush=True)
+
+
+def run_prune(
+    paths: Paths, site: dict[str, Any], rec: dict[str, Any], current: Any, *, dry_run: bool
+) -> str:
+    """Read, plan, print the plan, then (unless `dry_run`) remove. Returns the `ok`
+    record's detail; raises PruneFailed (or anything unexpected: `prune_images` catches
+    it)."""
+    shas = keep_shas(rec)
+    manifests = [(shas[0], manifest_images(current, shas[0]))]
+    manifests += [(sha, read_manifest(site, sha)) for sha in shas[1:]]
+    plan = plan_prune(manifests, read_images(), read_containers())
+    for line in plan.lines:
+        _show(line)
+    if plan.problems:
+        raise PruneFailed("; ".join(plan.problems) + ": nothing removed")
+    removed: list[DockerImage] = []
+    failure = ""
+    if dry_run:
+        _show(f"dry run: nothing removed ({len(plan.remove)} images would be)")
+    elif plan.remove:
+        check_unchanged(paths, rec)
+        for n, img in enumerate(plan.remove):
+            why = remove_image(img)
+            if why is None:
+                removed.append(img)
+                _show(f"REMOVED {short_id(img.id)}")
+                continue
+            _show(f"FAILED {short_id(img.id)}: {why}")
+            failure = (
+                f"{len(removed)} of {len(plan.remove)} images removed; "
+                f"{short_id(img.id)} not removed ({why}); "
+                f"{len(plan.remove) - n - 1} not tried"
+            )
+            break
+    root, free = free_space()
+    size = megabytes(sum(img.size for img in removed))
+    _show(
+        f"image sizes removed {size} MB (shared layers counted per image); "
+        f"free on {root}: {free} bytes"
+    )
+    if failure:
+        raise PruneFailed(failure)
+    return (
+        f"removed {len(removed)} of {len(plan.remove)} images ({size} MB image sizes); kept "
+        f"{len(plan.kept)}; left alone {len(plan.left_alone)}; free on {root}: {free} bytes"
+    )
+
+
+def prune_images(
+    paths: Paths,
+    site: dict[str, Any],
+    log: DeployLog | None,
+    *,
+    applied: dict[str, Any] | None = None,
+    dry_run: bool = False,
+) -> bool:
+    """The prune; True when it succeeded. It never raises an Exception (a failure is
+    `prune`/`failed` and a warning on stderr), so a successful apply stays successful.
+    `applied`: the manifest of the full apply that just recorded itself; release.json is
+    read again here, after that record (so `previous` is the real one before it, also on a
+    same-release re-apply), and must name it. None (`loom-deploy prune`): release.json's
+    own `manifest`. `log` None (a dry run): no record."""
+    try:
+        if log is not None:
+            log.record("prune", "start")
+        rec = load_release(paths)
+        if rec is None:
+            raise PruneFailed("release.json cannot be read: nothing removed")
+        if applied is not None:
+            if recorded(rec) != applied.get("sha"):
+                raise PruneFailed(
+                    "release.json does not name the release just applied: nothing removed"
+                )
+            current: Any = applied
+        else:
+            current = rec.get("manifest")
+        detail = run_prune(paths, site, rec, current, dry_run=dry_run)
+        if log is not None:
+            log.record("prune", "ok", detail=mask(detail))
+        return True
+    except Exception as e:  # never BaseException: Ctrl-C still stops it
+        reason = mask(str(e) if isinstance(e, PruneFailed) else f"{type(e).__name__}: {e}")
+        if log is not None:
+            with contextlib.suppress(Exception):
+                log.record("prune", "failed", detail=reason)
+        with contextlib.suppress(Exception):
+            say(f"warning: prune failed: {reason}")
+        return False
+
+
+def cmd_prune(dry_run: bool) -> int:
+    """`loom-deploy prune [--dry-run]`: the same prune as after a full apply. Refused (exit
+    2, stderr only, no record) while the apply-in-progress marker exists, when no release
+    is recorded, and while M4's driver container runs. 0: done (or a dry run); 1: the
+    prune failed. `--dry-run` prints the plan, removes nothing and writes no record."""
+    paths = Paths()
+    rec = load_release(paths)
+    marker = read_marker(paths)
+    if marker is not None:
+        say(f"refused: {marker_reason(paths, marker, rec, 'prune')}")
+        return 2
+    current = recorded(rec)
+    if rec is None or current is None:
+        say("refused: no release recorded (release.json): apply one first")
+        return 2
+    name = m4_container()
+    status = container_status(name)
+    if status is not None and status not in ("created", "exited", "dead"):
+        say(f"refused: container {name} is {status}: M4's driver is running")
+        return 2
+    site = validate_site(read_site())
+    log = None if dry_run else DeployLog(paths, current)
+    return 0 if prune_images(paths, site, log, dry_run=dry_run) else 1
+
+
+def last_prune(paths: Paths) -> str:
+    """`status`'s line: the deploy log's last `prune` record."""
+    try:
+        lines = paths.deploy_log.read_text(errors="replace").splitlines()
+    except FileNotFoundError:
+        return "last prune: none recorded"
+    except OSError:
+        return "last prune: the deploy log cannot be read"
+    for line in reversed(lines):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("step") == "prune":
+            status = str(rec.get("status"))
+            detail = rec.get("detail")
+            tail = f": {detail}" if detail else ""
+            if status == "start":
+                tail = " (no ok or failed record after it)"
+            return mask(f"last prune: {rec.get('ts')} {status}{tail}")
+    return "last prune: none recorded"
 
 
 # ---------------------------------------------------------------------------- acceptance
@@ -3104,8 +3602,19 @@ def parser() -> argparse.ArgumentParser:
         help="switch the serving mode when serving_pods cannot be read (only after checking "
         "`loom-poolmgr status` by hand); live pods the read shows still refuse the switch",
     )
+    ap.add_argument(
+        "--no-prune",
+        action="store_true",
+        help="skip the prune of old releases' images after a successful full apply",
+    )
     sub.add_parser("status", help="the current release and the compose services")
-    sub.add_parser("rollback", help="apply the previous release")
+    sub.add_parser("rollback", help="apply the previous release (and prune, keeping both)")
+    pp = sub.add_parser(
+        "prune",
+        help="remove the images of releases older than release.json's release and previous "
+        "(images a container uses are kept)",
+    )
+    pp.add_argument("--dry-run", action="store_true", help="print the plan, remove nothing")
     cp = sub.add_parser(
         "acceptance",
         help="run loom-m3-acceptance on the box, then m3-p's host-side refusal; or, with "
@@ -3150,11 +3659,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 force_ca_switch=args.force_ca_switch,
                 serving=args.serving,
                 force_serving_switch=args.force_serving_switch,
+                no_prune=args.no_prune,
             )
         if args.command == "status":
             return cmd_status()
         if args.command == "rollback":
             return cmd_rollback()
+        if args.command == "prune":
+            return cmd_prune(args.dry_run)
         if args.command == "acceptance":
             if args.driver == "m4":
                 if args.p4_release is not None:
