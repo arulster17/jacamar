@@ -24,18 +24,30 @@ ARRIVALS = [0.25 * i for i in range(40)]
 WARMUP_S = 1.0
 WINDOW_S = 9.0
 MEASURED = [q["request_id"] for q, a in zip(REQUESTS, ARRIVALS, strict=True) if a >= WARMUP_S]
+# Each request on the wire this long after its send (the bare client's body encoding and
+# loopback connect; the diagnosis of 2026-12-15 measured 1.1-1.3 ms, 0.5 ms here as the
+# C10 kit's rows), and the judge's rounding taken off a wire-timed value, in seconds.
+WIRE_S = 0.0005
+ROUNDING_S = judge.BARE_ROW_ROUNDING_MS / 1000
 
 
 def rep_summary_and_table(
     *, ttft_s: float, tpot_s: float = 0.030, tokens: int = 400, fail: int = 0,
     drop: Sequence[str] = (), short: Sequence[str] = (), spread_s: float = 0.0,
-    row_edits: Sequence[tuple[str, str, Any]] = (),
+    row_edits: Sequence[tuple[str, str, Any]] = (), bare: bool = False,
 ) -> tuple[RunSummary, dict[str, Any]]:  # fmt: skip
     """One repetition's bench summary and its per-request rows (`REQUEST_FIELDS`): every
     request ok at `ttft_s` (plus `spread_s` x its index: request i's TTFT is ttft_s + i x
     spread_s) and `tpot_s` with `tokens` tokens, but the first `fail` (502), the requests
     in `drop` (no row: never sent) and those in `short` (half the tokens). `row_edits`:
-    (request id, field, value) set in the rows only, after the summary."""
+    (request id, field, value) set in the rows only, after the summary. `bare`: a B
+    repetition, whose requests go on the wire `WIRE_S` after their send (`wire_ms`; any
+    other repetition's at its send). B's TTFT is timed from the wire since the owner's
+    decision of 2026-12-20 (`m4_c10_judge.BARE_TTFT_FROM`), each value less
+    `BARE_ROW_ROUNDING_MS`: so a B request's first token is placed `WIRE_S` + that rounding
+    after `ttft_s`, and the judge reads B's TTFT as `ttft_s` (+ the spread) exactly, while
+    the summary's own TTFT (from the send) is larger by `WIRE_S` + 0.001 ms."""
+    wire_s, shift_s = (WIRE_S, WIRE_S + ROUNDING_S) if bare else (0.0, 0.0)
     p = {**PROFILE, "ttft": ttft_s, "tpot": tpot_s, "tokens": tokens, "fail": fail}
     recs = [r for r in records(REQUESTS, ARRIVALS, WARMUP_S, p) if r.request_id not in drop]
     for r in recs:
@@ -43,7 +55,7 @@ def rep_summary_and_table(
             continue
         i = int(r.request_id[1:])
         n = tokens // 2 if r.request_id in short else tokens
-        r.first_token_at_s = r.sent_at_s + ttft_s + spread_s * i
+        r.first_token_at_s = r.sent_at_s + shift_s + ttft_s + spread_s * i
         r.completion_tokens = n
         r.finished_at_s = r.first_token_at_s + tpot_s * (n - 1)
     summary = summarize_run(recs, window_s=WINDOW_S, gpus=1)
@@ -58,6 +70,7 @@ def rep_summary_and_table(
         row.update(
             request_id=r.request_id, status=r.status.value, http_status=r.http_status,
             warmup=r.warmup, scheduled_ms=ms(r.scheduled_at_s), sent_ms=ms(r.sent_at_s),
+            wire_ms=ms(r.sent_at_s + wire_s) if r.sent_at_s is not None else None,
             first_token_ms=ms(r.first_token_at_s), done_ms=ms(r.finished_at_s),
             prompt_tokens=r.prompt_tokens, completion_tokens=r.completion_tokens,
             new_conn=True,
@@ -137,7 +150,10 @@ def arm(
 
     for r in range(reps):
         if r not in no_result:
-            kw = {"ttft_s": ttft_s, "tpot_s": tpot_s, "tokens": tokens, **results.get(r, {})}
+            kw = {
+                "ttft_s": ttft_s, "tpot_s": tpot_s, "tokens": tokens, "bare": True,
+                **results.get(r, {}),
+            }  # fmt: skip
             summaries[r], tables[r] = rep(**kw)
         direct_tables[r] = rep(**{"ttft_s": 0.295, **direct_results.get(r, {})})[1]
     return judge.BareArm(

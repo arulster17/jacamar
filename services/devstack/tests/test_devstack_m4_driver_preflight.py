@@ -26,15 +26,30 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from devstack_m4_c18_kit import FakeBilling
-from devstack_m4_driver_kit import T0, Kit, answer_manual, make_ctx
+from devstack_m4_driver_kit import T0, Kit, answer_manual, hypothetical_70b_track, make_ctx
 
 from loom_devstack import m4_acceptance as m4
 from loom_devstack import m4_c18 as c18m
 from loom_devstack import m4_items_load as load
 from loom_devstack import m4_lab, m4_local, m4_requests
 from loom_devstack.acceptance import AcceptanceError, ItemResult
-from loom_devstack.m4_session import START_FILE, M4Start, PodRow, SessionCtx, SmokeRun
+from loom_devstack.m4_session import (
+    START_FILE,
+    TRACK_GUARD_USD,
+    M4Start,
+    PodRow,
+    SessionCtx,
+    SmokeRun,
+)
 from loom_platform.serving import ServingConfig
+
+
+@pytest.fixture(autouse=True)
+def _seventy_b_track(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 70B's tests here run its code under M4's old figures (`hypothetical_70b_track`):
+    the owner has not set the 70B track; `test_devstack_nw_money.py` checks the refusal."""
+    hypothetical_70b_track(monkeypatch)
+
 
 REPO = Path(__file__).resolve().parents[3]
 DEPLOY = REPO / "deploy"
@@ -69,7 +84,7 @@ def report_doc(phase: str, cut: dict[str, Any] | None = None, **status: str) -> 
     for i in items:  # the session that started M4 at T0 recorded its balance there (the
         # billing fake's balance: nothing billed since, so a C0 baselined on it settles)
         if i["item"] == "c0" and phase in ("8b", "70b"):
-            i["numbers"] = {"m4_started_at": T0.isoformat(), "balance_usd": BALANCE}
+            i["numbers"] = {"new_work_started_at": T0.isoformat(), "balance_usd": BALANCE}
     return {
         "driver": "loom-m4-acceptance",
         "phase": phase,
@@ -142,41 +157,53 @@ def test_check_release() -> None:
 
 
 def test_the_committed_m4_serving_files_pass_their_own_session() -> None:
+    # The 8B file holds the new work's 8B track guard, $11.00 (the owner's answer of
+    # 2026-12-20, "Equal to the cap (Recommended)"); the 70B file M4's old $29.50, which
+    # passes only under the test-only 70B track (`hypothetical_70b_track`, autouse here).
+    assert serving("8b").spend.monthly_cap_usd == float(TRACK_GUARD_USD["8b"]) == 11.0
+    assert serving("70b").spend.monthly_cap_usd == 29.5
     for phase in ("8b", "70b"):
-        # §9 Q24: the guard is exactly the M4 guard, $29.50 (the user's answer of 2026-12-11).
-        assert serving(phase).spend.monthly_cap_usd == float(m4.SERVING_GUARD_USD) == 29.5
         assert (
-            m4.check_serving(serving(phase), phase, elastic_ip=EIP, earlier_months_micros=0) == []
+            m4.check_serving(serving(phase), phase, elastic_ip=EIP, earlier_months_micros=0, now=T0)
+            == []
         )
-    wrong = m4.check_serving(serving("8b"), "70b", elastic_ip=EIP, earlier_months_micros=0)
+    wrong = m4.check_serving(serving("8b"), "70b", elastic_ip=EIP, earlier_months_micros=0, now=T0)
     assert any("not exactly llama-3.3-70b-instruct-fp8" in p for p in wrong)
-    other_ip = m4.check_serving(serving("8b"), "8b", elastic_ip="3.3.3.3", earlier_months_micros=0)
+    other_ip = m4.check_serving(
+        serving("8b"), "8b", elastic_ip="3.3.3.3", earlier_months_micros=0, now=T0
+    )
     assert any("gateway_egress_cidrs" in p for p in other_ip)
 
 
-def test_the_guard_must_be_exactly_29_50_and_counts_earlier_months() -> None:
-    # §9 Q24 (the user's answer of 2026-12-11): the guard is exactly $29.50. Before it, C0
-    # took any guard up to the cap less two smoke caps ($32.50 at the $35 cap): a higher
-    # or a lower value is now refused, so the check is stricter than before.
-    def check(cap: float, earlier: int = 0) -> list[str]:
+def test_the_guard_must_be_exactly_11_in_its_month_and_counts_earlier_months() -> None:
+    # The owner's answer of 2026-12-20: the 8B guard equals the $11 cap, built for January
+    # 2027. A higher or a lower value is refused, and so is any other month.
+    def check(cap: float, earlier: int = 0, now: dt.datetime = T0) -> list[str]:
         return m4.check_serving(
-            serving("8b", monthly_cap_usd=cap), "8b", elastic_ip=EIP, earlier_months_micros=earlier
+            serving("8b", monthly_cap_usd=cap),
+            "8b",
+            elastic_ip=EIP,
+            earlier_months_micros=earlier,
+            now=now,
         )
 
-    assert check(29.5) == []
-    for other in (29.49, 29.51, 32.5, 50, 1):
+    assert check(11.0) == []
+    for other in (10.99, 11.01, 29.5, 31.85, 1):
         problems = check(other)
-        assert any("monthly_cap_usd" in p and "not the M4 guard $29.50" in p for p in problems), (
-            other,
-            problems,
-        )
-    # $10 spent in an earlier UTC month: the guard cannot see it, so it may be at most
-    # $19.50; and it must be $29.50. Both checks apply, so no file passes in such a month.
-    later = check(29.5, earlier=10_000_000)
+        assert any("not the new work's 8b guard $11.00" in p for p in problems), (other, problems)
+    # $1 of the new work's spend in an earlier UTC month: the guard cannot see it, so it may
+    # be at most $10; and it must be $11. Both checks apply, so no file passes in such a
+    # month (a code change sets that month's guard).
+    later = check(11.0, earlier=1_000_000)
     assert any("earlier UTC months" in p for p in later), later
-    lowered = check(19.5, earlier=10_000_000)
-    assert any("not the M4 guard" in p for p in lowered), lowered
+    # Lowered to the earlier-months ceiling ($10): that check holds, but the exact-value
+    # check still refuses it (the case the M4 test had at $19.50 after $10 earlier).
+    lowered = check(10.0, earlier=1_000_000)
+    assert any("not the new work's 8b guard $11.00" in p for p in lowered), lowered
     assert not any("earlier UTC months" in p for p in lowered), lowered
+    # December (the release is not built for it) and February are refused.
+    for when in (dt.datetime(2026, 12, 31, 23, 59, tzinfo=dt.UTC), T0.replace(month=2, day=1)):
+        assert any("built for the UTC month 2027-01 only" in p for p in check(11.0, now=when))
 
 
 GOOD_FLAGS = {
@@ -424,12 +451,16 @@ def box_ready(
         ctx.start = ctx.start.with_start(m4.SmokeStart(RELEASE, T0))
 
 
+# C0's MANUAL answer for the 8B: the new work's 8B track cap ($11, the owner's answer of
+# 2026-12-20) and the account statement with its new key (`no_unrecorded_top_up`).
 CONFIRM = {
-    "cap_usd": 52.50,
+    "cap_usd": 11,
     "auto_pay_off": True,
     "auto_reload_off": True,
-    "no_top_up": True,
+    "no_unrecorded_top_up": True,
 }
+# The 70B's, under the test-only 70B track (`hypothetical_70b_track`: M4's old $52.50).
+CONFIRM_70B = {**CONFIRM, "cap_usd": 52.50, "p11_reaper_live": True, "fp8_smoke_passed": True}
 LEASE_OK = {
     "caller": "user/loom-poolmgr-lease-writer",
     "credentials_method": "shared-credentials-file",
@@ -533,8 +564,11 @@ def test_c0_passes_and_records_m4s_start(tmp_path: Path, monkeypatch: pytest.Mon
     assert res.numbers["lease_writer"]["caller"] == "user/loom-poolmgr-lease-writer"
     start = M4Start.load(ctx.acceptance_dir / START_FILE)
     assert start.started_at == T0  # before the first create
-    # §4 C18: the first paid C0's balance is the teardown's baseline (kept once set).
-    assert start.balance_baseline_usd == Decimal(BALANCE) and start.balance_baseline_at == T0
+    # §4 C18: the first paid C0's balance is the teardown's baseline (kept once set), dated
+    # at its read (after the MANUAL answer at +10 s), not at C0's start (spec §4 C0).
+    read_at = T0 + dt.timedelta(seconds=10)
+    assert res.numbers["balance_read"]["reads"][-1]["at"] == read_at.isoformat()
+    assert start.balance_baseline_usd == Decimal(BALANCE) and start.balance_baseline_at == read_at
     # Nothing secret went into an argv: every exec is the script name or a CLI word.
     for call in k.runner.calls:
         assert "sk-" not in " ".join(call)
@@ -546,9 +580,7 @@ def test_c0_before_the_70b_records_the_smoke(
     ctx, k = make_ctx(tmp_path, phase="70b", start=M4Start(started_at=T0))
     box_ready(tmp_path, ctx, k, "70b", monkeypatch)
     ctx.args.fp8_smoke_record = [str(smoke_record(tmp_path))]
-    answer_manual(
-        ctx, k.clock, "c0", {**CONFIRM, "p11_reaper_live": True, "fp8_smoke_passed": True}, at=5
-    )
+    answer_manual(ctx, k.clock, "c0", CONFIRM_70B, at=5)
     res = m4.run_item(ctx, "c0", m4.c0)
     assert res.status == "PASS", res.notes
     start = M4Start.load(ctx.acceptance_dir / START_FILE)
@@ -565,7 +597,7 @@ def test_c0_before_the_70b_records_the_smoke(
     ]
     assert start.release_pass(RELEASE) is not None and start.smoke_micros == 930_000
     assert res.numbers["fp8_smoke_passed_on_release"] == "smoke-run-7"
-    assert res.numbers["plan"]["m4_to_date_usd"] == "0.9300"
+    assert res.numbers["plan"]["new_work_to_date_usd"] == "0.9300"
     # One counted run may still start, for a new 70B release (§9 answer 21): its $1.25
     # stays held out of the 70B's open cap, $52.50 - $0.93 - $1.25 = $50.32.
     assert res.numbers["plan"]["fp8_smoke_held_out"] is True
@@ -584,14 +616,12 @@ def test_c0_before_the_70b_records_a_retried_smoke(
         str(smoke_record(tmp_path, "smoke-run-7", passed=False, usd="1.19")),
         str(smoke_record(tmp_path, "smoke-run-8", started=T0 + dt.timedelta(hours=3))),
     ]
-    answer_manual(
-        ctx, k.clock, "c0", {**CONFIRM, "p11_reaper_live": True, "fp8_smoke_passed": True}, at=5
-    )
+    answer_manual(ctx, k.clock, "c0", CONFIRM_70B, at=5)
     res = m4.run_item(ctx, "c0", m4.c0)
     assert res.status == "PASS", res.notes
     start = M4Start.load(ctx.acceptance_dir / START_FILE)
     assert [r.run_id for r in start.fp8_smoke_runs] == ["smoke-run-7", "smoke-run-8"]
-    assert res.numbers["plan"]["m4_to_date_usd"] == "2.1200"
+    assert res.numbers["plan"]["new_work_to_date_usd"] == "2.1200"
     assert res.numbers["plan"]["open_cap_usd"] == "50.3800"  # 52.50 - 2.12
 
 
@@ -780,13 +810,22 @@ def test_the_70b_c0_refuses_without_a_passed_8b_and_m4s_start(
     ("answer", "why"),
     [
         ({**CONFIRM, "cap_usd": 25}, "cap_usd is $25"),
-        # §9 Q23: the driver's cap and the user's M4 total are one number, $52.50; the
-        # old cap ($35) and the old total ($48) are refused.
-        ({**CONFIRM, "cap_usd": 35}, "cap_usd is $35, not the driver's $52.50"),
-        ({**CONFIRM, "cap_usd": 48}, "cap_usd is $48, not the driver's $52.50"),
+        # The new work's 8B track cap is $11 (the owner's answer of 2026-12-20); M4's
+        # $52.50 and its old $35 are refused.
+        ({**CONFIRM, "cap_usd": 52.50}, "cap_usd is $52.5, not the new work's 8b track cap $11"),
+        ({**CONFIRM, "cap_usd": 35}, "cap_usd is $35, not the new work's 8b track cap $11"),
         ({**CONFIRM, "auto_pay_off": False}, "not confirmed"),
-        # P5: a top-up would make the $50 bound per session, not for M4.
-        ({**CONFIRM, "no_top_up": False}, "not confirmed"),
+        # P5: a top-up other than a recorded deposit breaks the money identity.
+        ({**CONFIRM, "no_unrecorded_top_up": False}, "not confirmed"),
+        # M4's key alone (an answer written for M4) never counts.
+        (
+            {
+                k: v
+                for k, v in {**CONFIRM, "no_top_up": True}.items()
+                if k != "no_unrecorded_top_up"
+            },
+            "lacks",
+        ),
         ({"cap_usd": 52.50}, "lacks"),
         (None, "no answer within 300 s"),
     ],
@@ -818,8 +857,8 @@ def test_c0_takes_a_serving_balance_up_to_50(
     res = m4.run_item(ctx, "c0", m4.c0)
     assert res.status == "PASS", res.notes
     assert res.numbers["balance_usd"] == balance
-    # The open cap before the first session: $52.50 less two smoke caps held out.
-    assert res.numbers["plan"]["open_cap_usd"] == "50.0000"
+    # The open cap before the first session: the 8B track's $11, no smoke held out.
+    assert res.numbers["plan"]["open_cap_usd"] == "11.0000"
     assert (ctx.acceptance_dir / START_FILE).exists()
 
 
@@ -835,7 +874,7 @@ def test_the_70b_c0_needs_a_balance_of_at_least_the_sessions_plan(
     box_ready(tmp_path, ctx, k, "70b", monkeypatch)
     FakeBilling(k, balance=balance)  # nothing billed since the baseline: settled
     ctx.args.fp8_smoke_record = [str(smoke_record(tmp_path))]
-    confirm = {**CONFIRM, "p11_reaper_live": True, "fp8_smoke_passed": True}
+    confirm = CONFIRM_70B
     answer_manual(ctx, k.clock, "c0", confirm, at=5)
     res = m4.run_item(ctx, "c0", m4.c0)
     assert res.numbers["plan"]["estimate_usd"] == "28.7980"
@@ -1220,8 +1259,6 @@ def test_a_partial_8b_report_does_not_open_the_70b() -> None:
 
 # -- C0's 70B MANUAL gates (§4 C0, §6: P11 live, the FP8 smoke passed)
 
-CONFIRM_70B = {**CONFIRM, "p11_reaper_live": True, "fp8_smoke_passed": True}
-
 
 @pytest.mark.parametrize(
     ("answer", "why"),
@@ -1275,9 +1312,7 @@ def test_c0_takes_the_baseline_from_the_session_that_started_m4(
     ctx, k = make_ctx(tmp_path, phase="70b", start=M4Start(started_at=T0))
     box_ready(tmp_path, ctx, k, "70b", monkeypatch)
     ctx.args.fp8_smoke_record = [str(smoke_record(tmp_path))]
-    answer_manual(
-        ctx, k.clock, "c0", {**CONFIRM, "p11_reaper_live": True, "fp8_smoke_passed": True}, at=5
-    )
+    answer_manual(ctx, k.clock, "c0", CONFIRM_70B, at=5)
     res = m4.run_item(ctx, "c0", m4.c0)
     assert res.status == "PASS", res.notes
     start = M4Start.load(ctx.acceptance_dir / START_FILE)
@@ -1399,9 +1434,7 @@ def test_c0_records_a_refused_smoke_run_with_its_cost_but_not_as_one_of_two(
         str(smoke_record(tmp_path, "smoke-run-7", started=T0 + dt.timedelta(hours=3))),
     ]
     ctx.args.fp8_smoke_refused = [str(refused_record(tmp_path))]
-    answer_manual(
-        ctx, k.clock, "c0", {**CONFIRM, "p11_reaper_live": True, "fp8_smoke_passed": True}, at=5
-    )
+    answer_manual(ctx, k.clock, "c0", CONFIRM_70B, at=5)
     res = m4.run_item(ctx, "c0", m4.c0)
     assert res.status == "PASS", res.notes
     start = M4Start.load(ctx.acceptance_dir / START_FILE)
@@ -1412,7 +1445,7 @@ def test_c0_records_a_refused_smoke_run_with_its_cost_but_not_as_one_of_two(
     assert refused.refused_pods[0]["pod"] == "fakepod000001"
     assert refused.refused_pods[0]["reason"] == "misplaced"
     assert refused.refused_pods[0]["terminated"] is True
-    assert res.numbers["plan"]["m4_to_date_usd"] == "2.1242"
+    assert res.numbers["plan"]["new_work_to_date_usd"] == "2.1242"
     doc = json.loads((ctx.acceptance_dir / START_FILE).read_text())
     assert doc["fp8_smoke"][2]["refused_before_engine"][0]["pod"] == "fakepod000001"
 
@@ -1591,7 +1624,7 @@ def test_the_first_smoke_run_may_start_with_two_caps_held_out() -> None:
     v = m4.smoke_room_verdict([serving_row("50.00")], M4Start(started_at=T0), NOW)
     assert v.ok and v.smoke_runs_left == 2
     doc = v.to_json()
-    assert (doc["m4_to_date_usd"], doc["held_out_usd"], doc["refused"]) == (
+    assert (doc["new_work_to_date_usd"], doc["held_out_usd"], doc["refused"]) == (
         "50.0000",
         "2.5000",
         None,
@@ -1722,7 +1755,10 @@ def test_after_a_pass_on_an_old_release_the_open_cap_still_holds_one_smoke_cap()
     # $52.50 - $51.25 - $1.25 = $0.
     start = M4Start(started_at=T0, fp8_smoke_runs=[run_on("s1", RELEASE, True)])
     assert start.smoke_runs_left == 1
-    assert m4.open_cap_micros(51_250_000, smoke_runs_left=start.smoke_runs_left) == 0
+    assert (
+        m4.open_cap_micros(51_250_000, smoke_runs_left=start.smoke_runs_left, cap_micros=52_500_000)
+        == 0
+    )
 
 
 def test_the_70b_c0_on_release_b_refuses_a_pass_made_on_release_a(
@@ -2467,7 +2503,7 @@ def test_a_typed_cost_never_replaces_a_recorded_run_at_the_70b_c0(
     assert any("a typed --fp8-smoke entry never replaces" in n for n in res.notes), res.notes
     kept = M4Start.load(ctx.acceptance_dir / START_FILE)
     assert kept.smoke_micros == 2_130_000  # f1's $1.20 kept, p2's $0.93 added
-    assert res.numbers["plan"]["m4_to_date_usd"] == "2.1300"
+    assert res.numbers["plan"]["new_work_to_date_usd"] == "2.1300"
     # Without the typed entry, the same C0 passes.
     ctx.args.fp8_smoke, ctx.args.fp8_smoke_usd = None, None
     ctx.start = kept

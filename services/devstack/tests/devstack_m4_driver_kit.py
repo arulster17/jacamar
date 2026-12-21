@@ -31,7 +31,9 @@ from loom_devstack.m4_session import (
     Timing,
 )
 
-T0 = dt.datetime(2026, 12, 7, 12, 0, tzinfo=dt.UTC)
+# The new work's 8B guard is built for January 2027 (`m4_session.TRACK_GUARD_MONTH`): C0 and the
+# probe refuse in any other UTC month, so the fake clock starts inside it.
+T0 = dt.datetime(2027, 1, 7, 12, 0, tzinfo=dt.UTC)
 PRICE_8B = 1_160_000  # $1.16/h, the 8B's ratio price (spec §6)
 PRICE_70B = 9_240_000  # $9.24/h, the 70B's ratio price (spec §6; $8.42 before 2026-12-11)
 
@@ -186,6 +188,23 @@ class FakeRunner:
 
     def cli_count(self, *prefix: str) -> int:
         return sum(1 for c in self.cli if c[: len(prefix)] == list(prefix))
+
+
+def hypothetical_70b_track(monkeypatch: Any) -> None:
+    """Give the 70B track a cap, a guard and a month for a test of the 70B code paths only.
+    NOT the owner's numbers: the owner has not set the 70B track's cap or guard
+    (`m4_session.TRACK_70B_NOT_SET`; the driver refuses the 70B). M4's old figures ($52.50,
+    with M4's FP8 smoke hold-out, and $29.50, the 70B serving file's value) stand in, so the
+    70B code keeps the tests it had until a code change with the owner's yes sets the track
+    (`test_devstack_nw_money.py` checks the refusal without this)."""
+    from decimal import Decimal
+
+    from loom_devstack import m4_session
+
+    monkeypatch.setitem(m4_session.TRACK_CAP_USD, "70b", Decimal("52.50"))
+    monkeypatch.setitem(m4_session.TRACK_CAP_REASON, "70b", "test only: M4's old cap")
+    monkeypatch.setitem(m4_session.TRACK_GUARD_USD, "70b", Decimal("29.50"))
+    monkeypatch.setitem(m4_session.TRACK_GUARD_MONTH, "70b", (T0.year, T0.month))
 
 
 @dataclass

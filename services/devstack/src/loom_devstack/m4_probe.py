@@ -55,7 +55,11 @@ What it does, in order:
    `cgroup-reopen`). Then the money (below). Then the
    operator's MANUAL confirmation (`manual/probe-c0.json`, as C0's: the prompt says this
    is a diagnostic probe and names its cap). Then the serving balance, read and settled
-   by the driver itself (`m4_c18.c0_balance`) against M4's baseline.
+   by the driver itself (`m4_c18.c0_balance`) against the new work's baseline plus its
+   recorded deposits. A probe whose time box, `lease_ttl_s` and the reaper's tail could
+   run past the end of the guard's month is refused (`m4_acceptance.guard_month_problems`,
+   checked in the preflight and again before the wake; the operator's reading of the
+   owner's answer of 2026-12-21, which names C0).
 2. C7's wake (`m4_acceptance.wake_and_wait`, with every stop rule of `SessionCtx`). The
    pod's stages are recorded, with the seconds of each.
 3. Both paths' C10 preflight (`m4_items_load.c10_preflight`), once.
@@ -99,17 +103,22 @@ default all run. A step that raises is recorded (its `error`) and the probe goes
 stop (`SessionStop`) ends it.
 
 Money. Three bounds, all checked before the first create:
-- M4's own rule: the driver's cap (`M4_CAP_USD`, $52.50 since the user's answer of
-  2026-12-11; $35 when the probe was approved) and M4's open cap (the cap - M4 to date -
-  $1.25 x the FP8 smoke runs still allowed). The probe's plan is
+- The new work's 8B track (since 2026-12-20; in M4 it was M4's $52.50 cap and its smoke
+  hold-out): the track's cap (`m4_session.TRACK_CAP_USD`, $11, the owner's answer of
+  2026-12-20, one number for the trial pod and the 8B sessions) and its open cap (the cap -
+  the new work's to-date; no FP8 smoke money held out). The probe's plan is
   priced as `plan` prices a session: the 8B's price ceiling ($1.16/h) x max(time box +
   lease_ttl_s, the reaper's tail of 2.5 h). `ctx.require_budget` runs before every step,
-  as in a session. The serving guard (`monthly_cap_usd`, exactly `SERVING_GUARD_USD`,
-  $29.50 since 2026-12-11; it was 32.5) is the manager's, and the preflight checks it as
-  C0 does.
+  as in a session. The serving guard (`monthly_cap_usd`, exactly
+  `m4_session.TRACK_GUARD_USD`, $11.00, in the month it was built for, 2027-01: the
+  refusal in any other month is the operator's gate, with the owner's yes of 2026-12-21)
+  is the manager's, and the preflight checks it as C0 does. When the new work has no start yet,
+  the probe is its first paid start: its preflight records the start and the balance it
+  read as the new work's baseline (`START_FILE`), dated at the read, after every check
+  passed (the operator's reading, with the owner's yes of 2026-12-21, spec §9 item 33).
 - The probe's own cap (`--cap-usd`, default and highest $2.50: `PROBE_CAP_USD`). Who needs
   it: the owner, who approved the probe at that cap. Where it comes from: the owner's
-  answer above ("cap $2.50, inside M4's $48"). It is never above M4's open cap. The plan
+  answer above ("cap $2.50, inside M4's $48"). It is never above the open cap. The plan
   (the price ceiling x (time box + lease_ttl_s)) must fit it, and before every step the
   pod spend since the probe started plus the step's need (live pods x (the step's planned
   seconds + lease_ttl_s), a create at the price ceiling) must fit it too.
@@ -144,9 +153,11 @@ status (`ITEM_STATUSES`), no `verdict` field and no item record (`item` with `st
 `withhold_verdicts` replaces any such field before the report is written and lists it in
 `verdict_fields_withheld`. Every other text (identifiers, keys, the driver's stop reasons
 and state names, an error's own words) is written exactly as the driver has it. It never
-writes `m4-8b.json` or any other session or verdict report, and never writes
-`m4-start.json`. It reads `m4-start.json` (M4's start and balance baseline, for the money
-rules above) and `m4-rehearse.json` (the rehearsal check `run` makes), both read-only.
+writes `m4-8b.json` or any other session or verdict report, and never writes M4's
+`m4-start.json`. It reads the new work's `new-work-start.json` (its start and balance
+baseline, for the money rules above) and `m4-rehearse.json` (the rehearsal check `run`
+makes); it writes `new-work-start.json` only when the new work has no start yet (the
+probe is then its first paid start, after every preflight check passed).
 Since the release after 8b8a19c its preflight, in both modes, also reads every session
 report and probe report in the acceptance directory (`m4-8b*.json`, `m4-70b*.json` and
 `m4-probe-*.json`, moved-aside copies included) and `m4-cgroup-reopens.json`, read-only
@@ -189,19 +200,22 @@ from loom_devstack.m4_requests import RequestSetError, load_set
 from loom_devstack.m4_session import (
     CGROUP_STOP,
     FALLBACK_SETTLE_S,
-    M4_CAP_USD,
+    NEW_WORK,
     PRICE_CEILING_USD_PER_H,
     REAPER_TAIL_S,
     SERVING_BALANCE_MAX_USD,
     SIGNAL_SETTLE_S,
+    START_FILE,
     NotRun,
     PodRow,
     SessionCtx,
     SessionStop,
     billed_micros,
+    held_smoke_runs,
     m4_to_date_micros,
     open_cap_micros,
     redact,
+    track_cap_micros,
     usd,
     usd_micros,
 )
@@ -492,25 +506,30 @@ def money_check(
     to_date = m4_to_date_micros(
         list(rows), started_at=start.started_at, smoke_micros=start.smoke_micros, now=now
     )
-    left = start.smoke_runs_left
-    open_cap = open_cap_micros(to_date, smoke_runs_left=left)
+    # The new work's 8B track (the owner's $11 of 2026-12-20, one number for the trial pod
+    # and the 8B sessions); no FP8 smoke money held out. With no start recorded yet the new
+    # work has spent nothing (to-date 0): the probe may be its first paid start, and then
+    # records the start and its baseline after the balance read (`probe_preflight`).
+    left = held_smoke_runs(PROBE_PHASE, start)
+    cap = track_cap_micros(PROBE_PHASE)
+    open_cap = open_cap_micros(to_date, smoke_runs_left=left, cap_micros=cap or 0)
     probe_est = probe_estimate_micros(plan.time_box_s, lease_ttl_s)
     m4_est = m4_estimate_micros(plan.time_box_s, lease_ttl_s)
-    if start.started_at is None:
-        problems.append(
-            "m4-start.json records no M4 start: M4 to date cannot be counted (the probe never"
-            " writes m4-start.json)"
-        )
+    if cap is None:
+        problems.append("the probe's track has no cap set by the owner")
     if plan.cap_micros <= 0 or plan.cap_micros > usd_micros(PROBE_CAP_USD):
         problems.append(
             f"the probe's cap ${usd(plan.cap_micros)} is not in (0, ${PROBE_CAP_USD}] (the"
             " owner's cap for the probe)"
         )
     if plan.cap_micros > open_cap:
-        problems.append(f"the probe's cap ${usd(plan.cap_micros)} > M4's open cap ${usd(open_cap)}")
+        problems.append(
+            f"the probe's cap ${usd(plan.cap_micros)} > the new work's open cap ${usd(open_cap)}"
+        )
     if m4_est > open_cap:
         problems.append(
-            f"the probe priced by M4's rule ${usd(m4_est)} > M4's open cap ${usd(open_cap)}"
+            f"the probe priced by a session's rule ${usd(m4_est)} > the new work's open cap"
+            f" ${usd(open_cap)}"
         )
     if probe_est > plan.cap_micros:
         problems.append(
@@ -525,11 +544,12 @@ def money_check(
     record = {
         "price_ceiling_usd_per_h": str(PRICE_CEILING_USD_PER_H[PROBE_PHASE]),
         "lease_ttl_s": lease_ttl_s,
-        "m4_cap_usd": str(M4_CAP_USD),
-        "m4_to_date_usd": usd(to_date),
+        "work": NEW_WORK,
+        "cap_usd": None if cap is None else usd(cap),
+        "new_work_to_date_usd": usd(to_date),
         "fp8_smoke_runs_left": left,
-        "m4_open_cap_usd": usd(open_cap),
-        "m4_rule_estimate_usd": usd(m4_est),
+        "open_cap_usd": usd(open_cap),
+        "rule_estimate_usd": usd(m4_est),
         "probe_cap_usd": usd(plan.cap_micros),
         "probe_estimate_usd": usd(probe_est),
         "planned_s": plan.planned_s,
@@ -588,18 +608,26 @@ def probe_confirmation(ctx: SessionCtx, plan: ProbePlan, m4_est: int) -> dict[st
     """The operator's MANUAL confirmation before the wake (`manual/probe-c0.json`), as a
     paid run's C0: the probe's cap and the serving account's three settings. Refused on a
     timeout or a wrong answer (no pod is created)."""
-    need = ["probe_cap_usd", "auto_pay_off", "auto_reload_off", "no_top_up"]
+    need = ["probe_cap_usd", "auto_pay_off", "auto_reload_off", "no_unrecorded_top_up"]
     cap = usd(plan.cap_micros)
+    track = track_cap_micros(PROBE_PHASE)
+    listed = (
+        "; ".join(
+            f"${d.usd} at {d.at.isoformat()} (stated by {d.stated_by})" for d in ctx.start.deposits
+        )
+        or "none"
+    )
     prompt = (
-        f"a DIAGNOSTIC PROBE, not an acceptance session: one {ctx.model} pod on this release;"
-        " its numbers are never an item's evidence. Its own cap is"
-        f" ${cap} (the owner's answer of 2026-12-10: cap $2.50, inside M4's $48); M4's"
-        f" ${M4_CAP_USD} driver cap and the serving guard still apply. Confirm"
-        f" {', '.join(need)}: probe_cap_usd is this probe's cap (answer {cap}); the RunPod"
-        " serving account has auto-pay and auto-reload off and no top-up since its"
-        f" ${SERVING_BALANCE_MAX_USD} funding of 2026-12-04 (P5). The driver then reads the"
-        f" balance itself (it must settle, be at most ${SERVING_BALANCE_MAX_USD} and at least"
-        f" ${usd(m4_est)})"
+        f"a DIAGNOSTIC PROBE (the new work's trial pod), not an acceptance session: one"
+        f" {ctx.model} pod on this release; its numbers are never an item's evidence. Its own"
+        f" cap is ${cap} (the owner's cap $2.50 for a trial pod; standing yes of 2026-12-20,"
+        " Q8); the new work's 8B track cap"
+        f" ${usd(track or 0)} and the serving guard still apply. Confirm {', '.join(need)}:"
+        f" probe_cap_usd is this probe's cap (answer {cap}); the RunPod serving account has"
+        " auto-pay and auto-reload off, and no top-up since the new work's baseline other"
+        f" than the deposits the driver recorded ({listed}). The driver then reads the"
+        f" balance itself (it must settle against the baseline plus those deposits, be at"
+        f" most ${SERVING_BALANCE_MAX_USD} and at least ${usd(m4_est)})"
     )
     try:
         answer = ctx.manual("c0", prompt)
@@ -644,9 +672,17 @@ def probe_preflight(ctx: SessionCtx, plan: ProbePlan, report: dict[str, Any]) ->
             PROBE_SET,
             elastic_ip=args.elastic_ip,
             earlier_months_micros=drv.earlier_months_micros(rows, ctx.start, now),
+            now=now,
         )
     else:
         problems.append("the serving file could not be read from the poolmgr container")
+    # The guard's month must hold the whole probe, with its own time box: the operator's
+    # reading of the owner's answer of 2026-12-21, "Refuse near month end (Recommended)",
+    # which names C0 (stricter: the trial pod's creates count against the same guard);
+    # checked again right before the wake.
+    problems += drv.guard_month_problems(
+        PROBE_PHASE, now, time_box_s=plan.time_box_s, lease_ttl_s=ctx.timing.lease_ttl_s
+    )
     try:
         problems += drv.check_gateway_metrics(drv.fetch_text(args.gateway_metrics))
     except Exception as e:
@@ -703,18 +739,25 @@ def probe_preflight(ctx: SessionCtx, plan: ProbePlan, report: dict[str, Any]) ->
     m4_est = m4_estimate_micros(plan.time_box_s, ctx.timing.lease_ttl_s)
     probe_confirmation(ctx, plan, m4_est)
     record["confirmed"] = True
-    # The settled balance, against M4's baseline (read only: the probe never records one).
+    # The settled balance, against the new work's baseline and its recorded deposits. With
+    # no start recorded yet, the probe is the new work's first paid start: the balance is
+    # read once (not checked against a bill: C18's identity of the next session checks it)
+    # and, once every check below has passed, recorded as the new work's start and baseline
+    # (the owner's Q8 of 2026-12-20: the trial pod may run before a counting session).
     start = ctx.start
-    if start.balance_baseline_usd is None or start.balance_baseline_at is None:
+    first = start.started_at is None
+    if not first and (start.balance_baseline_usd is None or start.balance_baseline_at is None):
         raise ProbeRefused(
-            "probe refused: m4-start.json holds no balance baseline (a paid session's C0"
-            " records it; the probe never does)"
+            f"probe refused: {START_FILE} records the new work's start but no balance baseline"
         )
     res = ItemResult("c0", "probe preflight")
     try:
-        balance = m4_c18.c0_balance(
-            ctx, res, (start.balance_baseline_usd, start.balance_baseline_at)
+        baseline = (
+            None
+            if first or start.balance_baseline_usd is None or start.balance_baseline_at is None
+            else (start.balance_baseline_usd, start.balance_baseline_at)
         )
+        balance = m4_c18.c0_balance(ctx, res, baseline)
     except Exception as e:
         record["balance_read"] = res.numbers.get("balance_read")
         raise ProbeRefused(
@@ -726,14 +769,39 @@ def probe_preflight(ctx: SessionCtx, plan: ProbePlan, report: dict[str, Any]) ->
         PROBE_PHASE,
         plan.time_box_s,
         m4_est,
-        usd_micros(money["m4_to_date_usd"]),
-        usd_micros(money["m4_open_cap_usd"]),
-        start.smoke_runs_left,
+        usd_micros(money["new_work_to_date_usd"]),
+        usd_micros(money["open_cap_usd"]),
+        held_smoke_runs(PROBE_PHASE, start),
+        track_cap_micros(PROBE_PHASE),
     )
     try:
         drv.check_balance(balance, priced, at_start=None)
     except AcceptanceError as e:
         raise ProbeRefused(str(e).replace("preflight refused", "probe refused")) from None
+    late = drv.guard_month_problems(
+        PROBE_PHASE,
+        ctx.clock.now(),
+        time_box_s=plan.time_box_s,
+        lease_ttl_s=ctx.timing.lease_ttl_s,
+    )
+    if late:
+        record["problems"] = late
+        raise ProbeRefused(f"probe refused: {late[0]}")
+    if first:
+        # Dated at the balance read (a deposit credited before it is in this balance).
+        try:
+            read_at = m4_c18.last_read_at(res)
+        except AcceptanceError as e:
+            raise ProbeRefused(str(e).replace("preflight refused", "probe refused")) from None
+        start.started_at = now
+        start.balance_baseline_usd = balance
+        start.balance_baseline_at = read_at
+        start.save(ctx.acceptance_dir / START_FILE)
+        record["new_work_start"] = {
+            "started_at": now.isoformat(),
+            "balance_baseline": {"usd": str(balance), "at": read_at.isoformat()},
+            "from": "this probe's preflight (the new work's first paid start)",
+        }
 
 
 # ---------------------------------------------------------------------------- figures
@@ -1941,7 +2009,7 @@ def run_probe(
             report["spend"] = {
                 "probe_accrual_usd": usd(probe_spent_micros(rows, since, now)),
                 "source": "serving_pods: the manager's price x seconds, not RunPod's bill",
-                "m4_to_date_usd": usd(
+                "new_work_to_date_usd": usd(
                     m4_to_date_micros(
                         rows,
                         started_at=ctx.start.started_at,

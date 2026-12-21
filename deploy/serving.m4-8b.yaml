@@ -8,14 +8,21 @@
 version: 1
 provider: runpod
 spend:
-  # The M4 guard: the user's answer of 2026-12-11, "$29.50, checked by C0 (Recommended)"
-  # (spec §9 Q24; it was 32.5). Who needs it: the manager; it is the only check on the
-  # creates the manager starts itself. Where it comes from (spec §6 "Lost manager"): at
-  # least 29.06, so the 70B's wake after a passed C0 fits (50 - 23.87 + 8.78 x 1200 s /
-  # 3600); at most 29.5779, so one lost-manager case stays inside the $50 balance
-  # ((G + 20.1733) x 1.005 <= 50). C0 and the probe refuse any other value
-  # (m4_session.SERVING_GUARD_USD).
-  monthly_cap_usd: 29.5
+  # The new work's 8B track guard (2026-12-20): the owner chose "Equal to the cap
+  # (Recommended)" in the question form; the option's description (the operator's wording,
+  # shown to the owner) gave, with the $11 cap, "$11.00 if the release is built for
+  # January, $31.85 if for December". Built for January 2027 (the December figure is not
+  # built). Who needs it: the manager; it is the only check on the creates the manager
+  # starts itself. Where it comes from: equal to the 8B track's $11 cap. It admits the wake
+  # (11 - 4.127667 + 1.16 x 1200 s / 3600 = 7.259 <= 11) and keeps one lost-manager case
+  # inside the serving balance of about $29.28 ((11 - 0.363333 + 2.90) x 1.005 = 13.60;
+  # 0.363333 = the listed $1.09/h x lease_ttl_s 1200 s, the manager's own reserve,
+  # loom_poolmgr.spend.guard_allows). C0 and the probe refuse any other value, and refuse
+  # in any UTC month but 2027-01 (m4_session.TRACK_GUARD_USD, TRACK_GUARD_MONTH: the
+  # operator's gate, with the owner's yes of 2026-12-21), and refuse a start whose session
+  # could run past the end of that month (m4_acceptance.guard_month_problems, the month-end
+  # refusal; spec §3, "The new work's calendar"). M4's guard was 29.5 (spec §9 Q24).
+  monthly_cap_usd: 11.0
   alert_fractions: [0.5, 0.8, 1.0]
   max_price_ratio: 1.05            # the default 1.25 admits a 2x H100 SXM at $10.98/h ($8.78 x 1.25)
 placement:

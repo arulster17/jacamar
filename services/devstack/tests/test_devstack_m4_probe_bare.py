@@ -44,7 +44,7 @@ def test_the_trial_s_plan_is_its_own_steps_inside_the_probes_box_and_cap() -> No
     assert plan.cap_micros == usd_micros("2.50") and plan.time_box_s == 5400
     record, problems = probe.money_check(plan, [], M4Start(STARTED), T0, 1200)
     assert problems == [] and record["probe_estimate_usd"] == "2.1267"
-    assert record["m4_rule_estimate_usd"] == "2.9000"
+    assert record["rule_estimate_usd"] == "2.9000"
     assert plan.to_json()["bare_trial"] is True
     assert plan.to_json()["bare_trial_order"] == list(probe.BARE_TRIAL_ORDER)
     no_logs = probe.plan_of(p.parse_args(["probe", "--bare-trial", "--skip-pod-logs"]))

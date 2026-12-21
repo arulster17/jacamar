@@ -64,11 +64,6 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(m4, "cmd_session", session)
     monkeypatch.setattr(m4, "cmd_plan", plan)
     monkeypatch.setattr(m4, "cmd_teardown", teardown)
-
-    def verdict(args: argparse.Namespace) -> int:
-        raise Recorded("verdict", args, None)
-
-    monkeypatch.setattr(m4, "cmd_verdict", verdict)
     monkeypatch.delenv("LOOM_DOMAIN", raising=False)
     monkeypatch.delenv("LOOM_ELASTIC_IP", raising=False)
 
@@ -125,7 +120,6 @@ def test_an_only_run_writes_its_own_report(driver: Any) -> None:
         (["plan", "--phase", "8b"], "m4-plan-8b.json"),
         (["plan", "--phase", "70b", "--fp8-smoke-usd", "0.93"], "m4-plan-70b.json"),
         (["teardown"], "m4-teardown.json"),
-        (["verdict"], "m4-verdict.json"),
     ],
 )
 def test_plan_and_teardown_as_deploy_passes_them(
@@ -136,14 +130,18 @@ def test_plan_and_teardown_as_deploy_passes_them(
     assert got.ns.json == f"/var/lib/loom/acceptance/{report}"
 
 
-@pytest.mark.parametrize("mode", ["m3", "m4-8b", "m4-70b"])
-def test_verdict_runs_in_any_serving_mode(driver: Any, mode: str) -> None:
-    """`verdict` reads reports only: deploy's mode gate (rehearse in m3, run --phase P in
-    m4-P) does not apply to it, and the driver takes the options deploy sets."""
-    assert "verdict" in deploy.M4_COMMANDS
-    got, name = driver(["verdict"], mode)
-    assert name == "m4-verdict.json" and got.command == "verdict"
-    assert (got.ns.release, got.ns.domain) == (RELEASE, DOMAIN)
+def test_verdict_is_gone_from_deploy_and_the_driver(capsys: pytest.CaptureFixture[str]) -> None:
+    """The owner's answer of 2026-12-21, "Delete it (Recommended)" (spec §9 item 33): no
+    `verdict` command. loom-deploy refuses it in `m4_args`, before `cmd_acceptance_m4`
+    reaches `move_aside`, so M4's m4-verdict.json is never moved; the driver's parser
+    has no such subcommand (a usage error, exit 2)."""
+    assert "verdict" not in deploy.M4_COMMANDS
+    with pytest.raises(deploy.Refused, match="subcommand"):
+        deploy.m4_args(["verdict"])
+    with pytest.raises(SystemExit) as e:
+        m4.parser().parse_args(["verdict"])
+    assert e.value.code == 2
+    assert not hasattr(m4, "cmd_verdict") and not hasattr(m4, "m4_verdict")
 
 
 def test_the_options_deploy_sets_are_the_drivers_box_options() -> None:

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from devstack_m4_driver_kit import T0, Kit, make_ctx
+from devstack_m4_driver_kit import T0, Kit, hypothetical_70b_track, make_ctx
 
 from loom_devstack import m4_acceptance as m4
 from loom_devstack.acceptance import ItemResult
@@ -28,6 +28,14 @@ from loom_devstack.m4_session import (
     Tenant,
     Trickle,
 )
+
+
+@pytest.fixture(autouse=True)
+def _seventy_b_track(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 70B's tests here run its code under M4's old figures (`hypothetical_70b_track`):
+    the owner has not set the 70B track; `test_devstack_nw_money.py` checks the refusal."""
+    hypothetical_70b_track(monkeypatch)
+
 
 M8 = MODEL_OF["8b"]
 COMPANIONS = ("c3", "c8", "c9", m4.RENEWAL)
@@ -460,7 +468,9 @@ def test_the_report_is_json_without_the_tenants_key(tmp_path: Path) -> None:
     assert "sk-loom-tenant-secret" not in text
     doc = json.loads(text)
     assert doc["driver"] == "loom-m4-acceptance" and doc["phase"] == "8b"
-    assert doc["cap_usd"] == "52.50" and "CLAUDE.md" in doc["cap_reason"]
+    # The new work's 8B track (the owner's answer of 2026-12-20), never M4's $52.50.
+    assert doc["work"] == "new-work" and doc["track"] == "8b"
+    assert doc["cap_usd"] == "11" and "2026-12-20" in doc["cap_reason"]
     assert doc["stop"]["reason"] == "budget" and doc["passed"] is False
     assert [i["item"] for i in doc["items"]] == ["c0", "c7", "c2", "c18"]
     assert doc["budget"] and doc["stopping"]["reason"] == "budget"

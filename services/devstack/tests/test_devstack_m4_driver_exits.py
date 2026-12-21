@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 import yaml
-from devstack_m4_driver_kit import PRICE_70B, T0, make_ctx
+from devstack_m4_driver_kit import PRICE_70B, T0, hypothetical_70b_track, make_ctx
 
 from loom_devstack import deploy
 from loom_devstack import m4_acceptance as m4
@@ -32,6 +32,14 @@ from loom_devstack.m4_session import (
     Timing,
 )
 from loom_platform.serving import ServingConfig
+
+
+@pytest.fixture(autouse=True)
+def _seventy_b_track(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 70B's tests here run its code under M4's old figures (`hypothetical_70b_track`):
+    the owner has not set the 70B track; `test_devstack_nw_money.py` checks the refusal."""
+    hypothetical_70b_track(monkeypatch)
+
 
 REPO = Path(__file__).resolve().parents[3]
 M8, M70 = MODEL_OF["8b"], MODEL_OF["70b"]

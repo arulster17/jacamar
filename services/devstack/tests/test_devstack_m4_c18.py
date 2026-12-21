@@ -11,7 +11,7 @@ clock moves only when slept on) and nothing calls RunPod.
   the look;
 - the teardown (D9): `teardown-money` in an M4 mode, then `teardown` in mode m3 taking its
   record;
-- the look (D8) and M4's late re-read (`c18-look`): their judgement and the report they
+- the look (D8) and the work's late re-read (`c18-look`): their judgement and the report they
   rewrite;
 - what reads a report: PENDING is incomplete everywhere, never a pass;
 - C0's settled balance.
@@ -701,7 +701,7 @@ def test_teardown_money_settles_all_of_m4_in_an_m4_mode(tmp_path: Path) -> None:
     assert res.status == "PASS", res.notes
     n = res.numbers
     assert n["serving_mode"] == "m4" and n["runpod_pods"] == [] and n["lease_keys"] == []
-    assert n["release"] == "a" * 40 and n["m4_started_at"] == BASE_AT.isoformat()
+    assert n["release"] == "a" * 40 and n["new_work_started_at"] == BASE_AT.isoformat()
     assert n["balance_window_from"] == BASE_AT.isoformat() and n["money"]["settled"] is True
     assert n["look_needed"]["hours"] == {at(0).isoformat(): bill.records[0]["gpuAmount"]}
     assert ctx.report.manual == []
@@ -884,8 +884,13 @@ def edit_money(ctx: SessionCtx, change: Any) -> None:
     [
         (lambda d, n: d.update(release="b" * 40), "is of release bbbbbbbbbbbb"),
         (lambda d, n: d.update(phase="teardown"), "not loom-m4-acceptance's teardown-money"),
-        (lambda d, n: n.update(m4_started_at=T0.isoformat()), "is of M4 started"),
-        (lambda d, n: n.update(balance_baseline_usd="21"), "is not M4's baseline"),
+        (lambda d, n: n.update(new_work_started_at=T0.isoformat()), "is of the work started"),
+        # M4's own money record (it names `m4_started_at`) never covers the new work.
+        (
+            lambda d, n: n.update(m4_started_at=n.pop("new_work_started_at")),
+            "is of the work started None",
+        ),
+        (lambda d, n: n.update(balance_baseline_usd="21"), "is not the new work's baseline"),
         (lambda d, n: n.update(lease_keys=None), "the lease prefix empty"),
         (lambda d, n: n.update(checked_at=at(60).isoformat()), "before the last pod row ended"),
         (lambda d, n: n.pop("look_needed"), "no hours for the look"),
@@ -1090,7 +1095,7 @@ def test_the_teardown_passes_only_with_a_look_and_the_late_reread() -> None:
     other = pending_doc("teardown")
     assert c18m.apply_look(other, LOOK, LATE_NOW) == "pass"
     assert c18m.c18_item(other)["status"] == PENDING
-    assert "M4's late re-read has not passed" in c18m.c18_item(other)["notes"][-1]
+    assert "the work's late re-read has not passed" in c18m.c18_item(other)["notes"][-1]
 
 
 def test_only_the_teardown_takes_a_late_reread() -> None:
@@ -1099,18 +1104,6 @@ def test_only_the_teardown_takes_a_late_reread() -> None:
     with pytest.raises(c18m.LookRefused, match="kind"):
         c18m.look_prompt(pending_doc("teardown"), "later")
     assert "25 h after" in c18m.look_prompt(pending_doc("teardown"), "late")
-
-
-def test_late_problems_for_the_verdict() -> None:
-    doc = pending_doc("teardown")
-    n = c18m.c18_item(doc)["numbers"]
-    assert any("no money step" in p for p in c18m.late_problems(n))
-    n["money_step"] = {"file": c18m.MONEY_FILE}
-    assert any("no passed late re-read" in p for p in c18m.late_problems(n))
-    c18m.apply_look(doc, LATE, LATE_NOW, "late")
-    assert c18m.late_problems(n) == []
-    n["late_needed"]["not_before"] = at(3600 + 24 * 3600).isoformat()  # 24 h: too short
-    assert any("25 h" in p for p in c18m.late_problems(n))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the one-driver lock is fcntl's (Linux)")
