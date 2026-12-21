@@ -1303,7 +1303,9 @@ m3): run `teardown-money` first, switch, then run `teardown` (below). Run the la
 after the 70B: `verdict` takes only a teardown whose C18 came after both sessions', whose
 window starts at M4's baseline, and which holds the money step's record and a passed late
 re-read. M4 passes only when `loom_deploy acceptance --driver m4 -- verdict` exits 0 (any
-mode; report `m4-verdict.json`).
+mode; report `m4-verdict.json`). Since 2026-12-21 there is no `verdict` command (spec §9
+item 33, the owner's "Delete it (Recommended)"): M4's verdict ran on 2026-12-16, and only
+release ac675c6's code reproduces it; `loom-deploy` refuses `-- verdict` and moves nothing.
 
 **C18's money and the console look** (spec §4 C18, §9 Q16: the user's D4-D7 of
 2026-12-09). The operator gives no balance: the driver reads it, with RunPod's per-pod bill,
