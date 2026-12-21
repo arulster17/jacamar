@@ -7,8 +7,10 @@
                 [--serving m3|m4-8b|m4-70b] [--force-serving-switch] [--no-prune]
     loom-deploy status                    the current release and the compose services
     loom-deploy rollback                  apply the previous release
-    loom-deploy prune [--dry-run]         remove the images of releases older than the two
-                                          release.json names (a full apply also does this)
+    loom-deploy prune [--dry-run]         remove the images of releases release.json does not
+                                          name (its release, previous and services); images
+                                          a container uses are kept (a full apply also does
+                                          this)
     loom-deploy acceptance --p4-release <sha> [-- <loom-m3-acceptance options>]
     loom-deploy acceptance --driver m4 -- <loom-m4-acceptance arguments>
 
@@ -2361,8 +2363,9 @@ def apply_release(
     serving_pods cannot be read (the operator checked `loom-poolmgr status` by hand). A
     switch reads serving_pods twice: before anything is written, and again after the pull
     and the migration, just before the first service is updated. After a successful full
-    apply (`only` None, rollback included) the old releases' images are pruned
-    (`prune_images`) unless `no_prune`; the prune never changes the exit code."""
+    apply (`only` None, rollback included) the images of releases release.json does not
+    name are pruned (`prune_images`) unless `no_prune`; the prune never changes the exit
+    code."""
     paths = Paths()
     log = DeployLog(paths, sha)
     try:
@@ -2608,8 +2611,9 @@ def cmd_status() -> int:
 
 # ---------------------------------------------------------------------------- prune
 
-# §6.6 step 6 and `loom-deploy prune`: remove the images of releases older than the ones
-# release.json names. The keep set is `release`, `previous` and every release `services`
+# §6.6 step 6 and `loom-deploy prune`: remove the images of releases release.json does not
+# name, older or newer (after a rollback and a new release, the release rolled back from
+# is one of them). The keep set is `release`, `previous` and every release `services`
 # names (after an `--only` apply some services run another one), plus every image a
 # container uses, running or stopped. No number of its own: "the running release and the
 # one before it" are release.json's `release` and `previous`, the two `rollback` needs.
@@ -3044,7 +3048,9 @@ def prune_images(
 def cmd_prune(dry_run: bool) -> int:
     """`loom-deploy prune [--dry-run]`: the same prune as after a full apply. Refused (exit
     2, stderr only, no record) while the apply-in-progress marker exists, when no release
-    is recorded, and while M4's driver container runs. 0: done (or a dry run); 1: the
+    is recorded, and while M4's driver container `<project>-m4-acceptance` exists in any
+    state but created, exited or dead (running, restarting, paused, removing; the same rule
+    as `cmd_acceptance_m4`). 0: done (or a dry run); 1: the
     prune failed. `--dry-run` prints the plan, removes nothing and writes no record."""
     paths = Paths()
     rec = load_release(paths)
@@ -3067,7 +3073,9 @@ def cmd_prune(dry_run: bool) -> int:
 
 
 def last_prune(paths: Paths) -> str:
-    """`status`'s line: the deploy log's last `prune` record."""
+    """`status`'s line: the deploy log's last `prune` record, on one line (a `failed`
+    detail may hold a docker error's stderr, newlines included: whitespace runs print as
+    one space)."""
     try:
         lines = paths.deploy_log.read_text(errors="replace").splitlines()
     except FileNotFoundError:
@@ -3081,7 +3089,7 @@ def last_prune(paths: Paths) -> str:
             continue
         if isinstance(rec, dict) and rec.get("step") == "prune":
             status = str(rec.get("status"))
-            detail = rec.get("detail")
+            detail = " ".join(str(rec.get("detail") or "").split())
             tail = f": {detail}" if detail else ""
             if status == "start":
                 tail = " (no ok or failed record after it)"
@@ -3605,14 +3613,14 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--no-prune",
         action="store_true",
-        help="skip the prune of old releases' images after a successful full apply",
+        help="skip the image prune after a successful full apply",
     )
     sub.add_parser("status", help="the current release and the compose services")
     sub.add_parser("rollback", help="apply the previous release (and prune, keeping both)")
     pp = sub.add_parser(
         "prune",
-        help="remove the images of releases older than release.json's release and previous "
-        "(images a container uses are kept)",
+        help="remove the images of releases release.json does not name (its release, "
+        "previous and services); images a container uses are kept",
     )
     pp.add_argument("--dry-run", action="store_true", help="print the plan, remove nothing")
     cp = sub.add_parser(

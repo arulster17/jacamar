@@ -431,7 +431,8 @@ no release in use needs.
   manifest); `--dry-run` prints the plan, removes nothing and logs nothing. It is refused
   (exit 2, the reason on stderr, no record) while the apply-in-progress marker exists,
   when no release is recorded, and while M4's driver container `<project>-m4-acceptance`
-  runs.
+  exists in any state but created, exited or dead (running, restarting, paused or
+  removing; the same rule as `loom-deploy acceptance --driver m4`).
 
 *(M4-1, `docs/m4-1-ca-rollover-spec.md`.)* Step 2 builds and checks everything in memory
 before it writes a file: the pod CA bundle (`pod-ca` plus `pod-ca-next`, rendered as the

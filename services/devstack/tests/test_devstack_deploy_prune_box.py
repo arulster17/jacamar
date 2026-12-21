@@ -11,9 +11,11 @@ What is pinned here: a full apply keeps the release it applied and release.json'
 the real previous; a rollback keeps both; a failed apply, an `--only` apply and `apply
 --no-prune` make no `image` call; images a container uses (running or stopped), images with
 a reference outside the release repositories and images with none are kept; an
-unreadable kept manifest or a refused removal is `prune`/`failed` with exit 0 and no
-marker; never `image rm -f`, never a `prune` subcommand; no account id or ECR host in any
-deploy-log record; `loom-deploy prune [--dry-run]` and its refusals; `status`'s line.
+unreadable kept manifest, a refused removal or a current image that never arrived
+(`pull_skip`, guard (i)) is `prune`/`failed` with exit 0 and no marker; a kept previous
+release whose images are not on the box is `keep: absent`, not a failure; never `image rm
+-f`, never a `prune` subcommand; no account id or ECR host in any deploy-log record;
+`loom-deploy prune [--dry-run]` and its refusals; `status`'s line.
 """
 
 from __future__ import annotations
@@ -280,6 +282,63 @@ def test_a_refused_removal_is_a_failed_prune_and_exit_0(at: At) -> None:
     assert_exit(status, 0)
     assert "last prune: " in status.stdout and " failed: " in status.stdout, ran(status)
     assert ACCOUNT not in status.stdout.split("last prune: ", 1)[1].splitlines()[0]
+
+
+def test_a_current_image_not_on_the_box_removes_nothing(at: At) -> None:
+    """Guard (i) through `loom-deploy`: C's web image never arrives (`pull_skip`), so a
+    value of the current manifest matches no local image: `prune`/`failed`, exit 0, no
+    `image rm`, no marker, and A's images stay."""
+    box = at("A,B")
+    box.publish(SHA_C)
+    web = fake_image(box.releases[SHA_C]["images"]["web"])[0]
+    assert web not in box.image_ids()
+    box.docker_cfg = box.load_docker()
+    box.docker_cfg["pull_skip"] = ["web"]
+    box.save_docker()
+    before = box.image_ids()
+    n_tl, n_log = len(box.timeline()), len(box.log_records())
+    proc = apply(box, SHA_C)  # exit 0: the apply succeeded
+    assert web not in box.image_ids(), "the fake pulled the skipped image"
+    recs = prunes(box, n_log)
+    assert [r["status"] for r in recs] == ["start", "failed"], recs
+    detail = recs[-1]["detail"]
+    assert "the current release's web image (<ecr>/loom/web@" in detail, detail
+    assert "matches no local image" in detail and "nothing removed" in detail, detail
+    assert "warning: prune failed:" in proc.stderr, ran(proc)
+    assert not [c for c in image_calls(box, n_tl) if c[:2] == ["image", "rm"]]
+    assert before <= box.image_ids(), "an image was removed"
+    assert loom_ids(box, SHA_A) <= box.image_ids()
+    assert not (box.var_lib / "apply-in-progress.json").exists(), "a prune left a marker"
+    no_account(box)
+
+
+def test_a_previous_release_not_on_the_box_is_absent_not_a_failure(at: At) -> None:
+    """B's Loom images are gone from the store before C is applied: each prints `keep:
+    absent <B12> <key>`, the prune is `ok`, and A's images are still removed."""
+    box = at("A,B")
+    doc = box.image_state()
+    gone = loom_ids(box, SHA_B)
+    for iid in gone:
+        doc["images"].pop(iid)
+    box.save_image_state(doc)
+    n_log = len(box.log_records())
+    proc = apply(box, SHA_C)
+    for key in sorted(LOOM_IMAGES):
+        assert f"keep: absent {SHA_B[:12]} {key}" in proc.stdout, ran(proc)
+    keep_b = [x for x in proc.stdout.splitlines() if x.startswith(f"keep {SHA_B[:12]}: ")]
+    assert len(keep_b) == 1, ran(proc)
+    # The three third-party images are shared with C and still on the box.
+    assert keep_b[0].startswith(f"keep {SHA_B[:12]}: 3 images, "), keep_b
+    assert keep_b[0].endswith(f", {len(LOOM_IMAGES)} absent"), keep_b
+    assert f"keep: absent {SHA_C[:12]}" not in proc.stdout, ran(proc)
+    recs = prunes(box, n_log)
+    assert [r["status"] for r in recs] == ["start", "ok"], recs
+    assert "removed 6 of 6 images" in recs[-1]["detail"], recs[-1]
+    have = box.image_ids()
+    assert not loom_ids(box, SHA_A) & have, "release A's images are still there"
+    assert all_ids(box, SHA_C) <= have
+    never_forced(box)
+    no_account(box)
 
 
 # ---------------------------------------------------------------- loom-deploy prune

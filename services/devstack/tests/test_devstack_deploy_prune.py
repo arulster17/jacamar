@@ -599,3 +599,17 @@ def test_status_shows_the_last_prune(env: Env) -> None:
     assert " failed: x <ecr>/loom/web" in line, line
     log.record("apply", "ok")
     assert d.last_prune(env.paths) == line
+
+
+def test_status_shows_a_multi_line_failure_on_one_line(env: Env) -> None:
+    """A docker error's stderr tail (kept in the `failed` detail) may hold newlines; the
+    `last prune:` line stays one line, each whitespace run one space."""
+    three_releases(env)
+    env.docker.override["ps -a"] = subprocess.CompletedProcess(
+        [], 1, "", f"first line\n\tsecond {REGISTRY}/loom/web\r\nthird  line\n"
+    )
+    assert not env.prune(applied=manifest(SHA_C))
+    assert "\n" in env.log()[-1]["detail"], "the test needs a detail with a newline"
+    line = d.last_prune(env.paths)
+    assert "\n" not in line and "\r" not in line and "\t" not in line, repr(line)
+    assert line.endswith(": first line second <ecr>/loom/web third line"), line

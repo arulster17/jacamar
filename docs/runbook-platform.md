@@ -379,8 +379,9 @@ owner's yes first, as any other box action. Then, in the session:
 `loom_deploy prune --dry-run` (prints the plan: what it keeps, removes and leaves alone,
 nothing removed, nothing logged), and, with the owner's yes to that plan, `loom_deploy
 prune`. It is refused while the apply-in-progress marker exists (run the full apply
-first, "After a failed apply"), when no release is recorded, and while
-`loom-m4-acceptance` runs. Never `docker image prune -a` or `docker system prune` by hand
+first, "After a failed apply"), when no release is recorded, and while container
+`loom-m4-acceptance` exists in any state but created, exited or dead (running,
+restarting, paused or removing). Never `docker image prune -a` or `docker system prune` by hand
 instead: they do not keep the previous release, which `rollback` needs.
 
 **CloudWatch agent.** Install its config on the box once, after the first apply (both files
