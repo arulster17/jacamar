@@ -659,8 +659,10 @@ Each needs an account, money or a hard-to-reverse choice.
    setup) before M3 Stage B; nothing in Stage A needs it.
 6. **Google OAuth client and email sending** (accounts). Auth.js needs a Google OAuth
    client (the user creates it in Google Cloud) and an email sender for verification
-   and low-balance mail. **Recommendation:** Amazon SES in the same AWS account; the user
-   requests production access, which AWS reviews (a few days).
+   and low-balance mail. (Google sign-in was dropped on 2026-12-20; sign-in is by email
+   link only, so the OAuth client is no longer needed.) **Recommendation:** Amazon SES in
+   the same AWS account; the user requests production access, which AWS reviews (a few
+   days).
 7. **US datacenters only for serving pods** (latency, data location). **Recommendation:
    yes**: lower time to first token from `us-east-1` and one place to name in the
    privacy policy, at the cost of fewer GPUs to choose from. Revisit if stock blocks M4.
