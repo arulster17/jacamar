@@ -128,9 +128,12 @@ aws ssm get-command-invocation --region $AWS_REGION --instance-id $INSTANCE --co
    (never a value) and never overwrites one. Put nothing into `auth` by hand: `apply`
    needs only the `auth_secret` that `secrets init` makes, and a secret that already has a
    value is left whole, so an `auth` put by hand without `auth_secret` would make `apply`
-   stop naming it. (Google sign-in, whose keys were once merged into `auth` by hand here,
-   was dropped on 2026-12-20; `apply` renders no Google variable, and Google keys left in
-   `auth` change nothing it renders.)
+   stop naming it. (Google sign-in, whose keys were once merged into `auth` by hand in
+   step 2, was dropped on 2026-12-20. With the `loom-deploy.py` of a release that carries
+   commit 79e1ecc (PR #170, merged into `main` as eb977cf on 2026-12-20) or later, `apply`
+   renders no Google variable, and Google keys left in `auth` change nothing it renders;
+   an older release's `loom-deploy.py` renders `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`
+   when `auth` holds both keys.)
 2. Put the Stripe values from **your laptop** (or, on native Windows, the box as in the
    note below), not Run Command (your
    principal may `PutSecretValue`; the secrets' policies deny only `GetSecretValue` to
@@ -172,6 +175,11 @@ aws ssm get-command-invocation --region $AWS_REGION --instance-id $INSTANCE --co
 
    The `ses-smtp-password` pipe starts with `aws iam create-access-key`, which the instance
    role cannot call, so it stays off the box: use WSL.
+
+   Until 2026-12-20 this step also merged `google_id` and `google_secret` into `auth` on
+   the box, in an interactive session (the step the B4 row of
+   [phase1-m3-acceptance.md](phase1-m3-acceptance.md) cites). Google sign-in was dropped
+   that day, so that part was removed; its text is in this file at `main` 05180dc.
 3. **SES SMTP**: two steps, because only your own (operator) credentials may call IAM; the
    instance role has no `iam:` action.
    a. Get `loom-deploy.py` onto your laptop (any Python 3.9 or later; it uses only the

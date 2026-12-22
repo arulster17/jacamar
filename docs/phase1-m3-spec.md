@@ -1503,8 +1503,11 @@ Configured for production: `AUTH_URL=https://<domain>`, `AUTH_SECRET`,
 carry the domain or the name are rendered by `loom-deploy` from the site parameter (§6.11).
 The CSP already allows `https://checkout.stripe.com`. Google sign-in was dropped on
 2026-12-20: sign-in is by email link only, `AUTH_GOOGLE_ID`/`_SECRET` (on this list until
-then) are no longer set, `loom-deploy` renders no Google variable (contracts §2), and the
-CSP no longer allows Google's sign-in page.
+then) are no longer set (the web app reads no Google variable, contracts §2), and the
+CSP no longer allows Google's sign-in page. `loom-deploy` from a release that carries
+commit 79e1ecc (PR #170, merged into `main` as eb977cf on 2026-12-20) or later renders no
+Google variable (contracts §13); an older release's `loom-deploy` renders
+`AUTH_GOOGLE_ID`/`_SECRET` when the `auth` secret holds both keys.
 
 One code change, not only configuration: the product name comes from `LOOM_BRAND_NAME`, read
 at request time, and no user-facing text names the product otherwise (§6.11's list; A35,
