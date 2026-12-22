@@ -196,11 +196,12 @@ all of them hold (C0 checks the ones it can see).
 site key (P10), so no IP is committed; `monthly_cap_usd: 29.5`, the M4 guard of the
 user's answer of 2026-12-11 (§9 Q24; `SERVING_GUARD_USD`; C0 refuses any other value, and
 any value in a later month after M4 spend in an earlier one, §6). **Since the new work
-(2026-12-20, §9 item 32)** the 8B file holds `monthly_cap_usd: 11.0`, the new work's 8B
-track guard (`TRACK_GUARD_USD`, "Equal to the cap (Recommended)", built for January 2027:
-C0 and the probe refuse any other value and any UTC month but 2027-01,
-`TRACK_GUARD_MONTH`, the operator's gate with the owner's yes of 2026-12-21, §9 item 33,
-and any start whose session could pass the month's end, `guard_month_problems`); the 70B
+(2026-12-20, §9 item 32)** the 8B file holds the new work's 8B track guard; **since
+2026-12-22 (§9 item 35)** it is `monthly_cap_usd: 50.0` (`TRACK_GUARD_USD`, the owner's "$50,
+as I proposed", in any month: C0 and the probe refuse any other value, in no month by the
+calendar, and refuse any start whose session could pass the end of the current UTC month,
+`guard_month_problems`; from 2026-12-20 to 2026-12-22 it was 11.0, "Equal to the cap
+(Recommended)", built for January 2027 only, items 32 and 33); the 70B
 file keeps 29.5, which no C0 admits (the 70B track has no cap or guard set,
 `TRACK_70B_NOT_SET`), and `loom-deploy apply` refuses the mode m4-70b until the owner sets
 the 70B track's numbers (`deploy.SERVING_REFUSED`; the owner's answer of 2026-12-21, §9
@@ -653,36 +654,45 @@ playground.
 - **The new work's calendar** (2026-12-20, §9 item 32). The return to the 70B is new work,
   not M4 reopened (the owner's answer to question 1, "New work (Recommended)"), and "No,
   January is fine (Recommended)" (question 2): paid runs may happen in January. The code
-  change the bullet above names is made: the 8B file's guard is the new work's $11.00 for
-  January 2027 (`TRACK_GUARD_MONTH`), and the new work counts from its own start
+  change the bullet above names is made: the new work counts from its own start
   (`new-work-start.json`: its start, its baseline balance read at its first paid start
   with its time, and its recorded deposits), never from M4's 2026-12-05 baseline, so
   C0, C18 and `teardown-money` no longer need RunPod's bill to reach back to December.
-  December C0s refuse (the release is not built for December: its guard would have been
-  $31.85, by the form shown to the owner, the option's description, the operator's
-  wording). February and later refuse too: **the operator's gate, with
-  the owner's yes of 2026-12-21** ("January only, labelled mine (Recommended)", §9 item
-  33), not M4's rule, and stricter than the owner's "No, January is fine
-  (Recommended)". Why: the owner's guard choice (the manager can never out-spend the
-  driver's $11) holds only inside one calendar month. A February run needs a small PR
-  with the owner's yes that sets the new month and its guard (at most $11 less the new
-  work's spend before that month, the earlier-months check, §6). **Month end** (the
-  owner's answer of 2026-12-21, "Refuse near month end (Recommended)", §9 item 33): an
+  **Since 2026-12-22 (§9 item 35) no month is pinned:** the 8B file's guard is $50.00
+  (`TRACK_GUARD_USD`) in any month, and C0 and the probe no longer refuse by calendar
+  month or lower the guard by the new work's spend in earlier months (the owner: "remove
+  the month check, so the release can start in any month", "$50, as I proposed" and, for
+  the earlier-months ceiling, "Yes, remove it (Recommended)"). From 2026-12-20 to
+  2026-12-22 the guard was $11.00, built for January 2027 only: December and February
+  and later were refused (the operator's gate with the owner's yes of 2026-12-21, "January
+  only, labelled mine (Recommended)", item 33), and a January C0 was refused after any of
+  the new work's spend in December (the earlier-months check). The driver's own $11 cap
+  is unchanged and counts from the new work's start, not the month (§6). One calendar
+  limit is in the code, not in a rule: RunPod's per-pod bill, as the driver reads it,
+  starts about one month back (the API's default; `m4_billing_ops` sends no start), and
+  `m4_c18.parse_read` marks a read whose bill starts after its window's start as unable
+  to decide, so C0's settled balance refuses once the new work's baseline (set at its
+  first paid start) is older than that (C0, §4). A first paid start in December 2026 sets
+  the baseline then. **Month end** (the owner's answer of 2026-12-21, "Refuse near month
+  end (Recommended)", §9 item 33, kept by the owner's answer of 2026-12-22, "Keep, for the
+  current month (Recommended)", item 35): an
   8B C0 (the answer names C0) and the trial pod's preflight (the operator's reading of
   that answer, stricter: the trial pod's own creates count against the same guard, with
   the probe's own time box) refuse a start when now + the time box + `lease_ttl_s`
   (the session's plan: 11,610 + 1,200 = 12,810 s for the 8B; the probe's `--time-box-min`
   + 1,200 s) + the reaper's tail (`REAPER_TAIL_S`, 9,000 s: `SERVING_MIN_AGE` 2 h + up to
   one 15-minute wait for the reaper's next run + one failed run's 15 minutes, §6 "Lost
-  manager") is later than the end of the guard's
-  month (2027-02-01T00:00Z); exactly at the end is admitted. The check runs at the start
+  manager") is later than the end of the current UTC month at the check (since
+  2026-12-22, in every month; until then the end of the guard's pinned month,
+  2027-02-01T00:00Z); exactly at the end is admitted. The check runs at the start
   of C0 (or of the probe's preflight) and again right before the start is recorded, after
   the MANUAL step and the balance read; the wake follows at once. Who needs it: the owner,
-  whose $11 guard stops limiting the manager's own creates once the month's count starts
+  whose guard stops counting the session's earlier pods once the month's count starts
   again at 0. Every figure is an existing constant. For the 8B the last admitted start is
-  2027-01-31T17:56:30Z (6 h 3 min 30 s before the end); the option's cost line, "the last
-  4 hours or so of January cannot start a session", left the reaper's tail out (the
-  operator's note, not the owner's words).
+  6 h 3 min 30 s before the end of each month (2026-12-31T17:56:30Z in December 2026; the
+  trial pod, with its 90-minute default box, 2026-12-31T19:40:00Z); the option's cost line
+  of 2026-12-21, "the last 4 hours or so of January cannot start a session", left the
+  reaper's tail out (the operator's note, not the owner's words).
   The new work's end date is not set (the owner, 2026-12-20: "End date: ask me once the
   work is sized.").
 
@@ -693,7 +703,7 @@ model" items run in both sessions. Every item writes its numbers to the JSON rep
 
 | ID | Check | How | Pass | Recorded |
 |---|---|---|---|---|
-| C0 | Preflight | Driver, before each session | Release is a clean commit of `main`; the mode and the serving file agree (P10) and the file is as §3 with provider runpod and `[<EIP>/32]`; no mock-backend flag; P3-P13 and P15 present; the rehearsal's report for this release exists, from the box through the public URL, every item PASS recomputed from its items, and its C5b cut under 6 MB read from the gateway's log (§3 step 1; no exception, §9 Q11); before the 70B, the 8B's report the same: every 8B item PASS (NOT RUN refuses the 70B), its C5b cut under 6 MB from the log, the same release; the request sets match their sha256; RunPod `list_pods()` empty; `loom-poolmgr status` shows no holds; no other org holds an unrevoked key; the budget rule (§3) holds; no two D stops in a row since the last check that found a cgroup counter, counted from the session and probe reports in the acceptance directory, unless the operator gave the user's word at the MANUAL step `cgroup-reopen` (§3 stop rules, "No cgroup counter after the wake (D)"; the trial pod's stops count, the operator's reading of the user's yes to reading 4); `monthly_cap_usd` exactly $29.50 (the user's answer of 2026-12-11, §9 Q24; before it, ≤ 32.5) and ≤ $29.50 − M4's `serving_pods` spend in earlier UTC months (the guard cannot see that, nor the FP8 smoke runs, §6; both checks apply). From the poolmgr container, the lease writer check (`infra/aws/platform/README.md`, "M4", "Live check"): STS `GetCallerIdentity` is the IAM user `loom-poolmgr-lease-writer`, and a put, a list of the prefix showing it, a get, a delete and a second delete of `serving/leases/m4-check` succeed (each failure reported as its error code only). C3's CSR (`--c3-csr`) parses, its self-signature verifies and its key is EC P-256. Before the 70B: `--fp8-smoke-record <run-record.json>` (the bench's own record of the run) given once per counted smoke run that got a pod, the failed one too (refused without one; at most two counted; a run whose record shows it got no pod and spent nothing is taken but not counted, §3 step 3), each recorded in `m4-start.json` with its id, cost, commit, times and pass, and added to M4-to-date; the runs given are kept in `m4-start.json` even when C0 fails (§9 answer 21, the driver's own list); every start the check before a smoke run allowed (all kept) must be answered by the record of a run that began after it, every counted run must have answered its own start on that start's release, one run (counted or not) per start, and a counted run on a passed run's commit that began after that pass is refused (§3, "Before each FP8 smoke run": the same whatever order the records come in); a run given again whose id is already kept is refused unless it is the same entry or a bench record replacing a typed entry at no lower cost; `--fp8-smoke <run id> --fp8-smoke-usd <usd>` only for a counted run the bench wrote no record for (its cost counts; its result, commit and start time are not recorded, so it cannot be matched to an allowed start and C0 refuses until the owner decides). One counted run must be recorded as passed (§3 step 3's pass rule and status `completed`, applied by the driver to the record) on the release's commit (§9 answer 21); a pass on another commit, or with no recorded commit, is refused. A run record is refused when its cost is known to be too low or not known to be complete (as below, and a create whose pod is not known). A run whose pods were all refused before any engine started is given instead as `--fp8-smoke-refused <its refused-before-engine.json>`, once per such run: recorded in `m4-start.json` with each pod's id and reason and added to M4-to-date, but not one of the two (§9 answer 20). Refused: a record that is not the bench's, not of `runpod-smoke-fp8`, does not say that no engine started, names no refused pod, or whose cost leaves something out (`spent_excludes`, a persistent volume's charge), is known to be too low (a pod refused at create that was not terminated) or is not known to be complete (`unknown_creates`: a create whose pod is not known, §9 answer 20); a run given both ways. **Since the new work (2026-12-20, §9 item 32):** the 70B's C0 refuses at once (`TRACK_70B_NOT_SET`: the 70B track has no cap or guard); the 8B's guard is checked against `TRACK_GUARD_USD` ($11.00) in its UTC month only (2027-01; the operator's gate, with the owner's yes of 2026-12-21, §9 item 33) and against the new work's spend in earlier months; the plan fits the 8B track's open cap ($11 − the new work's to-date, no smoke held out); the operator's cap answer is the track's (11) and the top-up confirmation is `no_unrecorded_top_up` (no top-up other than the recorded deposits); the balance settles against the new work's baseline plus the recorded deposits, and the first paid C0 (or the trial pod's preflight) records the new work's start and baseline in `new-work-start.json`, the baseline dated at the balance read (not at C0's start: a deposit credited in between is in that balance and must not be recordable again; review finding 6). **Since 2026-12-21 (§9 item 33):** C0 and the trial pod's preflight refuse a start whose session could pass the end of the guard's month (§3, "The new work's calendar", **Month end**), checked at their start and again right before the start is recorded. M4's text follows. **Manual:** the operator confirms the driver's $52.50 cap (the user's answer of 2026-12-11, §9 Q23, one number for the driver's cap and the user's M4 total; CLAUDE.md, "Spending money": the answer is 52.50, and anything else is refused; before 2026-12-11 the cap was $35 and the answer 35), auto-pay and auto-reload off and no top-up since the $50 funding (P5; refused otherwise) and, before the 70B, that P11 is live and the FP8 smoke passed on the release's commit (§3 step 3). **The balance** (§9 Q16, rule 6): the driver reads the RunPod serving balance itself, from the poolmgr container (`m4_billing_ops`: GraphQL `clientBalance` and REST `/v2/billing/pods`), and takes it only settled: its drop since M4's baseline equals RunPod's per-pod GPU + disk + CPU bill for every pod created since, within $0.0001, read every minute up to 2 h after M4's last pod was gone (a C0 long after the last session reads once); unsettled, unreadable, or a billed pod no `serving_pods` row holds: refused. Then ≤ $50 (P5's backstop, the user's decision of 2026-12-04, §9 Q8) and ≥ the session's plan (`plan`'s estimate, §7). The first paid C0's balance is recorded in `m4-start.json` as C18's teardown baseline, dated at M4's start (when M4 started earlier with none recorded: the balance at `started_at` from the report of the session that set it, else the operator's `m4_start_balance_usd`, at most $50 and at least today's balance, which the settled read then checks against RunPod's bill; with no baseline at all, M4 has spent nothing and this read is the baseline, recorded as not checked against a bill (`settled: null`): the session's C18 identity checks it). RunPod's per-pod bill answers about one month back only (`metadata.query.startTime`; the driver sends no start), so once M4's baseline is older than that C0 refuses, never passes | Release sha, M4-to-date, balance, free memory, each FP8 smoke run's id and cost, the lease writer as the ARN's resource part (`user/loom-poolmgr-lease-writer`; never the ARN, which holds the account id) |
+| C0 | Preflight | Driver, before each session | Release is a clean commit of `main`; the mode and the serving file agree (P10) and the file is as §3 with provider runpod and `[<EIP>/32]`; no mock-backend flag; P3-P13 and P15 present; the rehearsal's report for this release exists, from the box through the public URL, every item PASS recomputed from its items, and its C5b cut under 6 MB read from the gateway's log (§3 step 1; no exception, §9 Q11); before the 70B, the 8B's report the same: every 8B item PASS (NOT RUN refuses the 70B), its C5b cut under 6 MB from the log, the same release; the request sets match their sha256; RunPod `list_pods()` empty; `loom-poolmgr status` shows no holds; no other org holds an unrevoked key; the budget rule (§3) holds; no two D stops in a row since the last check that found a cgroup counter, counted from the session and probe reports in the acceptance directory, unless the operator gave the user's word at the MANUAL step `cgroup-reopen` (§3 stop rules, "No cgroup counter after the wake (D)"; the trial pod's stops count, the operator's reading of the user's yes to reading 4); `monthly_cap_usd` exactly $29.50 (the user's answer of 2026-12-11, §9 Q24; before it, ≤ 32.5) and ≤ $29.50 − M4's `serving_pods` spend in earlier UTC months (the guard cannot see that, nor the FP8 smoke runs, §6; both checks apply). From the poolmgr container, the lease writer check (`infra/aws/platform/README.md`, "M4", "Live check"): STS `GetCallerIdentity` is the IAM user `loom-poolmgr-lease-writer`, and a put, a list of the prefix showing it, a get, a delete and a second delete of `serving/leases/m4-check` succeed (each failure reported as its error code only). C3's CSR (`--c3-csr`) parses, its self-signature verifies and its key is EC P-256. Before the 70B: `--fp8-smoke-record <run-record.json>` (the bench's own record of the run) given once per counted smoke run that got a pod, the failed one too (refused without one; at most two counted; a run whose record shows it got no pod and spent nothing is taken but not counted, §3 step 3), each recorded in `m4-start.json` with its id, cost, commit, times and pass, and added to M4-to-date; the runs given are kept in `m4-start.json` even when C0 fails (§9 answer 21, the driver's own list); every start the check before a smoke run allowed (all kept) must be answered by the record of a run that began after it, every counted run must have answered its own start on that start's release, one run (counted or not) per start, and a counted run on a passed run's commit that began after that pass is refused (§3, "Before each FP8 smoke run": the same whatever order the records come in); a run given again whose id is already kept is refused unless it is the same entry or a bench record replacing a typed entry at no lower cost; `--fp8-smoke <run id> --fp8-smoke-usd <usd>` only for a counted run the bench wrote no record for (its cost counts; its result, commit and start time are not recorded, so it cannot be matched to an allowed start and C0 refuses until the owner decides). One counted run must be recorded as passed (§3 step 3's pass rule and status `completed`, applied by the driver to the record) on the release's commit (§9 answer 21); a pass on another commit, or with no recorded commit, is refused. A run record is refused when its cost is known to be too low or not known to be complete (as below, and a create whose pod is not known). A run whose pods were all refused before any engine started is given instead as `--fp8-smoke-refused <its refused-before-engine.json>`, once per such run: recorded in `m4-start.json` with each pod's id and reason and added to M4-to-date, but not one of the two (§9 answer 20). Refused: a record that is not the bench's, not of `runpod-smoke-fp8`, does not say that no engine started, names no refused pod, or whose cost leaves something out (`spent_excludes`, a persistent volume's charge), is known to be too low (a pod refused at create that was not terminated) or is not known to be complete (`unknown_creates`: a create whose pod is not known, §9 answer 20); a run given both ways. **Since the new work (2026-12-20, §9 item 32):** the 70B's C0 refuses at once (`TRACK_70B_NOT_SET`: the 70B track has no cap or guard); the 8B's guard is checked against `TRACK_GUARD_USD`, exactly ($50.00 since 2026-12-22, in any month, §9 item 35; from 2026-12-20 it was $11.00 in the UTC month 2027-01 only and at most $11.00 less the new work's spend in earlier months, items 32 and 33); the plan fits the 8B track's open cap ($11 − the new work's to-date, no smoke held out); the operator's cap answer is the track's (11) and the top-up confirmation is `no_unrecorded_top_up` (no top-up other than the recorded deposits); the balance settles against the new work's baseline plus the recorded deposits, and the first paid C0 (or the trial pod's preflight) records the new work's start and baseline in `new-work-start.json`, the baseline dated at the balance read (not at C0's start: a deposit credited in between is in that balance and must not be recordable again; review finding 6). **Since 2026-12-21 (§9 item 33):** C0 and the trial pod's preflight refuse a start whose session could pass the end of the guard's month (§3, "The new work's calendar", **Month end**; since 2026-12-22, §9 item 35, the current UTC month at the check, in every month), checked at their start and again right before the start is recorded. M4's text follows. **Manual:** the operator confirms the driver's $52.50 cap (the user's answer of 2026-12-11, §9 Q23, one number for the driver's cap and the user's M4 total; CLAUDE.md, "Spending money": the answer is 52.50, and anything else is refused; before 2026-12-11 the cap was $35 and the answer 35), auto-pay and auto-reload off and no top-up since the $50 funding (P5; refused otherwise) and, before the 70B, that P11 is live and the FP8 smoke passed on the release's commit (§3 step 3). **The balance** (§9 Q16, rule 6): the driver reads the RunPod serving balance itself, from the poolmgr container (`m4_billing_ops`: GraphQL `clientBalance` and REST `/v2/billing/pods`), and takes it only settled: its drop since M4's baseline equals RunPod's per-pod GPU + disk + CPU bill for every pod created since, within $0.0001, read every minute up to 2 h after M4's last pod was gone (a C0 long after the last session reads once); unsettled, unreadable, or a billed pod no `serving_pods` row holds: refused. Then ≤ $50 (P5's backstop, the user's decision of 2026-12-04, §9 Q8) and ≥ the session's plan (`plan`'s estimate, §7). The first paid C0's balance is recorded in `m4-start.json` as C18's teardown baseline, dated at M4's start (when M4 started earlier with none recorded: the balance at `started_at` from the report of the session that set it, else the operator's `m4_start_balance_usd`, at most $50 and at least today's balance, which the settled read then checks against RunPod's bill; with no baseline at all, M4 has spent nothing and this read is the baseline, recorded as not checked against a bill (`settled: null`): the session's C18 identity checks it). RunPod's per-pod bill answers about one month back only (`metadata.query.startTime`; the driver sends no start), so once M4's baseline is older than that C0 refuses, never passes | Release sha, M4-to-date, balance, free memory, each FP8 smoke run's id and cost, the lease writer as the ARN's resource part (`user/loom-poolmgr-lease-writer`; never the ARN, which holds the account id) |
 | C1 | mTLS path through the real gateway, per model | Wake with one request (503 `model_unavailable` + `Retry-After`), wait until ready, then the SDK's four calls (chat and completions, streamed and not) through `https://api.<domain>/v1` | All 200. Pool hash URL is `https://<public_ip>:<mapped 8443>` and `server_name` = pod id, equal to the `serving_pods` row. A TLS connection from the poolmgr container with SNI = pod id sees a certificate whose SAN is the pod id; one expecting another name fails. The proxy logs no peer for accepted connections (`proxy.py:240,262,266` are its only peer lines), so the source address is proven by C2's log lines (the proxy sees the EIP), C13's `allow` file (exactly `<EIP>/32`) and these calls passing that allowlist | Pod id, data center, URL |
 | C2 | Refused without our client certificate, per model | From the poolmgr container (the EIP passes the allowlist): TLS with no client certificate; with a certificate from a throwaway CA; with a valid client certificate but no `X-Loom-Pod-Token`. The first two send an HTTP request after the handshake and read until EOF or the alert (TLS 1.3 checks the client certificate after the client's Finished) | No HTTP response in the first two, and the proxy log has `TLS handshake with <EIP> failed` (WARNING, `proxy.py:266`) for each, not the DEBUG close (`:262`); the third gets 403 (`proxy.py:374`) | Log lines (counts only) |
 | C3 | Refused from another IP with a valid client certificate, per model (§9 Q6) | **Manual**, overlapped with C10 so it costs no extra pod time; design below the table. Before the session, on the laptop: `loom-m4-acceptance --external --c3-prepare` prints the laptop's public IPv4, makes a fresh EC P-256 key (mode 0600 in `--c3-dir`, never printed) and prints a CSR for it as one base64 line. The operator starts the box run with `--other-ip <ip> --c3-csr <base64>` (no TTY: `compose run -T`, `deploy.py:1995`). At C3 the driver has the poolmgr container sign the CSR with the pod CA (valid 15 min) and prints the certificate as one base64 line, its serial and validity, the pod's `<ip>:<port>` and pod id (never the pool hash: it holds the token). On the laptop: `loom-m4-acceptance --external --c3-dir <dir> --pod <ip>:<port> --server-name <pod id> --client-cert <base64>` checks the certificate, opens TLS 1.3 to the pod with that certificate and key (an HTTP request follows if a handshake completes), then deletes the key and certificate whatever the result; the operator writes its JSON report to the box (`manual/<phase>-c3.json`), which the box run requires; the box run polls the proxy log. Since 2026-12-05 the other-IP host is the operator EC2 instance `loom-m4-operator` (or a laptop); "laptop" below means that host | The whole pass row (§9 Q11): without the other-IP host's report within the wait C3 is NOT RUN, and the session does not pass. Laptop: TCP connects, zero bytes back, no ServerHello, its own `pass`, its `laptop_ip` equal to `--other-ip` (a probe that could not read its address does not pass), key and certificate deleted. Pod log: `refused connection from <laptop IP>: source address not allowed` (`proxy.py:238-240`) inside the probe window, and no `TLS handshake with <laptop IP>` line. Match the laptop's IP: scanners leave refused lines too. The certificate was valid at the probe: the box's check that it chains to the `pod-ca` in use (one of the CAs a pod's `ca.crt` trusts, `proxy.py:143-146`) passed, the laptop's check that it holds the laptop key's public key passed, and the probe time lies within its notBefore-notAfter. The laptop's key file is gone after the probe. The proxy log neither rotated nor the proxy restarted during the probe (a lost `TLS handshake with` line would pass unseen) | Laptop IP, log line time, certificate serial, notBefore, notAfter, probe time, key deleted |
@@ -1172,23 +1182,31 @@ driver admits; M4's stay as M4's record.
   comes from (the option's text): the trial pod at its cap 2.50 + one 8B session at full
   plan 4.13 + one retry at full plan 4.13 = 10.76, rounded up (the 8B's plan: 12,810 s at
   $1.16/h = $4.127667). No FP8 smoke money is held out of it.
-- *The 8B serving file's guard: $11.00* (`TRACK_GUARD_USD`; "Equal to the cap
-  (Recommended)"), for January 2027 only (`TRACK_GUARD_MONTH`; the December figure,
-  20.84 + 11 = 31.85, is not built). Who needs it: the pool manager (its own creates). It
-  admits the wake (at most 11 − 4.127667 = 6.872333 of the month spent before a wake, plus
-  the create's reserve 1.16 × 1200 s / 3600 = 0.386667: 7.259 ≤ 11), and one lost-manager
-  case stays inside the serving balance of about $29.28 (the manager's own create at a
-  month-to-date of at most 11 − 0.363333 at the listed $1.09/h, plus the reaper's tail
-  1.16 × 9000 s / 3600 = 2.90: 13.536667, × 1.005 = 13.60, $2.60 over the guard). The
-  0.363333 is the manager's own reserve: `spend.guard_allows` (called by
-  `manager._try_create`) reserves the price book's listed price, $1.09/h for `l40s-x1`, no
-  disk, × `lease_ttl_s` 1,200 s. The form shown to the owner (the option's description,
-  the operator's wording) said "about $2.58 over the guard": it
-  took the reserve at the price ceiling rounded to 0.39 ((11 − 0.39 + 2.90) × 1.005 =
-  13.578); the smaller reserve the manager uses lets its last create pass a little later,
-  so the worst case is $2.60 (the operator's note). Both are inside the balance. The guard
-  holds only inside its month: see §3, "The new work's calendar" (February, **Month
-  end**).
+- *The 8B serving file's guard: $50.00, in any month* (`TRACK_GUARD_USD`; the owner's
+  decision of 2026-12-22, "$50, as I proposed", §9 item 35; it replaces the $11.00 for
+  January 2027 only of 2026-12-20, "Equal to the cap (Recommended)", items 32 and 33). Who
+  needs it: the pool manager (its own creates). Where it comes from: the owner's number.
+  The manager counts every priced `serving_pods` row of the UTC month, so December 2026
+  already holds M4's spend ($20.84 as the manager counted it, a figure read on
+  2026-12-22). The guard admits the wake there too: at most 20.84 + 11 − 4.127667 =
+  27.712333 of the month spent before a wake, plus the create's reserve at most
+  1.16 × 1200 s / 3600 = 0.386667: 28.099 ≤ 50 (December needs a guard of at least about
+  $28.10; $11 would refuse even the first December wake). The reserve the manager uses is
+  `spend.guard_allows`'s (called by `manager._try_create`): the price book's listed price,
+  $1.09/h for `l40s-x1`, no disk, × `lease_ttl_s` 1,200 s = 0.363333. **The guard no
+  longer keeps a lost manager inside the serving balance.** The manager's own create can
+  pass at a month-to-date of at most 50 − 0.363333, and the reaper's tail adds
+  1.16 × 9000 s / 3600 = 2.90: 52.536667 counted, 52.80 with RunPod's +0.5% (C18's limit),
+  above the most the account may hold at C0 ($50, `SERVING_BALANCE_MAX_USD`). In such a
+  case the prepaid balance, not the guard, is the ceiling: the owner's decision ("the
+  prepaid balance stays the hard ceiling, as I accepted for a lost manager on
+  2026-12-04"). That RunPod stops pods at a $0 balance is not measured (§6, "Lost
+  manager"). The operator's estimates told to the owner (§9 item 35): one orphaned pod
+  about $13.97; repeated manager creates after the driver is lost about $31.86 of the
+  new work's in December 2026, and in a fresh month the whole prepaid balance. Until
+  2026-12-22 the $11.00 guard kept one such case at $2.60 over the guard (13.60, inside
+  the $29.28 balance; the form had said "about $2.58"). The month-end refusal stays: see
+  §3, "The new work's calendar" (**Month end**).
 - *The 70B track: no cap and no guard* (the owner: "The 70B track's cap is decided later,
   when its hold lifts."). The 70B phase's C0 and `plan`, `run --phase 70b`, and the check
   before an FP8 smoke run refuse with that text (`TRACK_70B_NOT_SET`) until a code change
@@ -3294,6 +3312,66 @@ answer recorded in 19 (2026-12-10: the probe pod).
       m8g.medium rehearsal of that day was invalid by it (7.056 against 5.73 + 1 ms). Before a
       paid 70B this needs work on the test client, not a looser number (the operator's note).
     - Rows 14 to 24 were not in that list; the next 8B judges them too.
+
+35. **Decided 2026-12-22, the owner: the 8B guard is $50 in any month; the month pin and the
+    earlier-months ceiling are removed; the month-end refusal stays for the current month.**
+    The owner's message, typed at about 17:00Z in the main session, exact:
+
+    "Change of plan: I want the paid 8B in December, as soon as it can be done properly, and I do not want a month-pinned guard any more. Proposal for you to check in the code first: keep the driver's $11 track cap as it is (it counts from the money start point, not the month); set the manager's monthly guard to $50 and remove the month check, so the release can start in any month; the prepaid balance stays the hard ceiling, as I accepted for a lost manager on 2026-12-04. Tell me if any check depends on the guard equalling the cap, and what the worst case is in dollars. If it holds, build that gate PR; my own yes to merge it when CI is green and the fresh review is clean, if it changes only the guard value, the month check, and their tests and spec lines."
+
+    The owner's answers in the question form, at about 17:07Z (each question in short, the
+    operator's summary, not its exact text; each option label exact):
+    1. The earlier-months ceiling (C0 and the probe refuse when the file's guard is above
+       `TRACK_GUARD_USD` less the new work's spend in earlier UTC months, so with an exact
+       $50 any December spend would refuse every January start): "Yes, remove it
+       (Recommended)".
+    2. The month-end refusal (item 33's "Refuse near month end (Recommended)"; removing the
+       month pin would have turned it off without a word): "Keep, for the current month
+       (Recommended)". A start whose session (time box + `lease_ttl_s` + the reaper's tail)
+       could pass the end of the current UTC month is refused, in every month; it no longer
+       reads a pinned month.
+    3. The guard's value: "$50, as I proposed".
+
+    The worst case, as the operator told it to the owner with the questions (the operator's
+    estimates, from the code's constants, not measured): today's design (guard $11,
+    January only) about $13.60; with the guard at $50, one orphaned pod about $13.97 (the
+    $11 cap and one reaper tail of $2.90, × 1.005); repeated manager creates after the
+    driver is lost about $31.86 of the new work's in December 2026 (the month already holds
+    M4's $20.84) and, in a fresh month, the whole prepaid balance ($49.28 after the owner's
+    $20, $29.28 without). December needs a guard of at least about $28.10 for the wake to
+    be admitted. **Not measured:** nothing in the code has measured that RunPod stops pods
+    at a $0 balance (§6, "Lost manager"); the auto-pay and auto-reload settings are the
+    operator's confirmation at C0's MANUAL step, not read by code.
+
+    What the code showed for "any check depends on the guard equalling the cap" (the
+    operator's reading of the code at 5b9e3c6): no runtime check compares the guard with
+    the cap; two tests asserted it, and comments and this spec built their arithmetic on
+    it. Removing the month pin also needed two more changes, which answers 1 and 2 cover:
+    the month entry carried the 70B refusal (now keyed on `TRACK_GUARD_USD` alone, the
+    same refusal), and the month-end refusal read the pinned month.
+
+    What this replaces and what stays: item 32's "Equal to the cap (Recommended)" ($11.00
+    for January 2027) and item 33's "January only, labelled mine (Recommended)" are
+    replaced by this item, and so is item 33's earlier-months check; item 33's month-end
+    rule stays, re-anchored to the current UTC month. The 8B track's cap of $11
+    (`TRACK_CAP_USD`, counted from the new work's start, not the month), the $20 deposit
+    limit (`DEPOSITS_MAX_USD`), the $50 balance maximum at C0 (`SERVING_BALANCE_MAX_USD`)
+    and the 70B refusal (`TRACK_70B_NOT_SET`; `loom-deploy apply` still refuses mode
+    m4-70b) stay. Items 32, 33 and 34 stay as written, as the record of those days.
+
+    What changes (the operator's build, not the owner's words): `deploy/serving.m4-8b.yaml`
+    holds `monthly_cap_usd: 50.0`; `m4_session.TRACK_GUARD_USD["8b"]` is $50.00 and
+    `TRACK_GUARD_MONTH` is removed; `m4_acceptance.check_guard` checks the value only
+    (exactly $50.00) and `earlier_months_micros` is removed; `guard_month_end(phase, now)`
+    gives the end of the UTC month that holds `now`, and `guard_month_problems` is checked
+    where it was (C0's start and end, the probe's preflight and before its wake). For the
+    8B the last admitted December 2026 start is 2026-12-31T17:56:30Z (computed in
+    `test_devstack_nw_answers.py` from the constants). §3 ("Serving files", "The new
+    work's calendar"), §4 C0 and §6 ("The new work's money") are brought to this item.
+    A calendar limit that stays in the code (no rule; §3, "The new work's calendar"):
+    RunPod's per-pod bill, as the driver reads it, starts about one month back, and C0's
+    settled balance refuses once the new work's baseline is older than that; a first paid
+    start in December 2026 sets the baseline then.
 
 The questions as first asked:
 
