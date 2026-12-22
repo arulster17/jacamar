@@ -157,53 +157,34 @@ def test_check_release() -> None:
 
 
 def test_the_committed_m4_serving_files_pass_their_own_session() -> None:
-    # The 8B file holds the new work's 8B track guard, $11.00 (the owner's answer of
-    # 2026-12-20, "Equal to the cap (Recommended)"); the 70B file M4's old $29.50, which
-    # passes only under the test-only 70B track (`hypothetical_70b_track`, autouse here).
-    assert serving("8b").spend.monthly_cap_usd == float(TRACK_GUARD_USD["8b"]) == 11.0
+    # The 8B file holds the new work's 8B track guard, $50.00 (the owner's decision of
+    # 2026-12-22, "$50, as I proposed", spec §9 item 35); the 70B file M4's old $29.50,
+    # which passes only under the test-only 70B track (`hypothetical_70b_track`, autouse
+    # here).
+    assert serving("8b").spend.monthly_cap_usd == float(TRACK_GUARD_USD["8b"]) == 50.0
     assert serving("70b").spend.monthly_cap_usd == 29.5
     for phase in ("8b", "70b"):
-        assert (
-            m4.check_serving(serving(phase), phase, elastic_ip=EIP, earlier_months_micros=0, now=T0)
-            == []
-        )
-    wrong = m4.check_serving(serving("8b"), "70b", elastic_ip=EIP, earlier_months_micros=0, now=T0)
+        assert m4.check_serving(serving(phase), phase, elastic_ip=EIP) == []
+    wrong = m4.check_serving(serving("8b"), "70b", elastic_ip=EIP)
     assert any("not exactly llama-3.3-70b-instruct-fp8" in p for p in wrong)
-    other_ip = m4.check_serving(
-        serving("8b"), "8b", elastic_ip="3.3.3.3", earlier_months_micros=0, now=T0
-    )
+    other_ip = m4.check_serving(serving("8b"), "8b", elastic_ip="3.3.3.3")
     assert any("gateway_egress_cidrs" in p for p in other_ip)
 
 
-def test_the_guard_must_be_exactly_11_in_its_month_and_counts_earlier_months() -> None:
-    # The owner's answer of 2026-12-20: the 8B guard equals the $11 cap, built for January
-    # 2027. A higher or a lower value is refused, and so is any other month.
-    def check(cap: float, earlier: int = 0, now: dt.datetime = T0) -> list[str]:
-        return m4.check_serving(
-            serving("8b", monthly_cap_usd=cap),
-            "8b",
-            elastic_ip=EIP,
-            earlier_months_micros=earlier,
-            now=now,
-        )
+def test_the_guard_must_be_exactly_50() -> None:
+    # The owner's decision of 2026-12-22 (spec §9 item 35): the 8B guard is $50.00. A higher
+    # or a lower value is refused, the old $11.00 and M4's $29.50 included. The check reads
+    # no clock and no spend: the month check and the earlier-months ceiling are removed by
+    # that decision (C0 in three months: test_devstack_nw_money.py; the month-end rule:
+    # test_devstack_nw_answers.py).
+    def check(cap: float) -> list[str]:
+        return m4.check_serving(serving("8b", monthly_cap_usd=cap), "8b", elastic_ip=EIP)
 
-    assert check(11.0) == []
-    for other in (10.99, 11.01, 29.5, 31.85, 1):
+    assert check(50.0) == []
+    for other in (49.99, 50.01, 11.0, 29.5, 31.85, 28.10, 1, 100.0):
         problems = check(other)
-        assert any("not the new work's 8b guard $11.00" in p for p in problems), (other, problems)
-    # $1 of the new work's spend in an earlier UTC month: the guard cannot see it, so it may
-    # be at most $10; and it must be $11. Both checks apply, so no file passes in such a
-    # month (a code change sets that month's guard).
-    later = check(11.0, earlier=1_000_000)
-    assert any("earlier UTC months" in p for p in later), later
-    # Lowered to the earlier-months ceiling ($10): that check holds, but the exact-value
-    # check still refuses it (the case the M4 test had at $19.50 after $10 earlier).
-    lowered = check(10.0, earlier=1_000_000)
-    assert any("not the new work's 8b guard $11.00" in p for p in lowered), lowered
-    assert not any("earlier UTC months" in p for p in lowered), lowered
-    # December (the release is not built for it) and February are refused.
-    for when in (dt.datetime(2026, 12, 31, 23, 59, tzinfo=dt.UTC), T0.replace(month=2, day=1)):
-        assert any("built for the UTC month 2027-01 only" in p for p in check(11.0, now=when))
+        assert any("not the new work's 8b guard $50.00" in p for p in problems), (other, problems)
+    assert len(check(11.0)) == 1  # one refusal, with no month or earlier-months text
 
 
 GOOD_FLAGS = {

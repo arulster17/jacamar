@@ -1,10 +1,11 @@
 """M4's serving files and the compose side of the serving modes (docs/phase1-m4-spec.md
-§2 P10, §3; the guard: the new work's 8B track $11.00, the owner's answer of 2026-12-20; the
-70B file keeps M4's $29.50, which no C0 admits since the 70B track is not set, §6, §9).
+§2 P10, §3; the guard: the new work's 8B track $50.00, the owner's decision of 2026-12-22,
+§9 item 35; the 70B file keeps M4's $29.50, which no C0 admits since the 70B track is not
+set, §6, §9).
 
 - `deploy/serving.m4-8b.yaml` and `deploy/serving.m4-70b.yaml` list one model each and are
   exactly §3: provider runpod, `gateway_egress_cidrs` the Elastic IP's slot (one, filled
-  by loom-deploy), `monthly_cap_usd` 11.0 in the 8B file (`m4_session.TRACK_GUARD_USD`,
+  by loom-deploy), `monthly_cap_usd` 50.0 in the 8B file (`m4_session.TRACK_GUARD_USD`,
   which C0 and the probe check it against) and 29.5 in the 70B file (M4's
   `SERVING_GUARD_USD`, history), `max_price_ratio` 1.05,
   `max_replacements_per_hour` 1, `lease_ttl_s` 1200, `bootstrap_timeout_s` 1200,
@@ -37,8 +38,8 @@ from loom_devstack import deploy
 from loom_devstack.m4_session import SERVING_GUARD_USD, TRACK_GUARD_USD
 from loom_platform.serving import load_serving
 
-# The guard each file holds: the 8B file the new work's 8B track guard (the owner's answer
-# of 2026-12-20, "Equal to the cap (Recommended)", built for January 2027); the 70B file
+# The guard each file holds: the 8B file the new work's 8B track guard (the owner's decision
+# of 2026-12-22, "$50, as I proposed", any month; spec §9 item 35); the 70B file
 # M4's old $29.50 (the 70B track has no guard set; C0 and `plan` refuse the 70B).
 GUARD = {"m4-8b": float(TRACK_GUARD_USD["8b"]), "m4-70b": float(SERVING_GUARD_USD)}
 
@@ -82,7 +83,7 @@ def test_the_template_is_section_3(mode: str) -> None:
     assert list(doc["models"]) == [model], doc["models"]
     assert doc["network"]["gateway_egress_cidrs"] == [f"{ELASTIC_IP}/32"]
     assert doc["spend"]["monthly_cap_usd"] == GUARD[mode]
-    assert GUARD == {"m4-8b": 11.0, "m4-70b": 29.5}
+    assert GUARD == {"m4-8b": 50.0, "m4-70b": 29.5}
     assert doc["spend"]["max_price_ratio"] == 1.05
     assert doc["lifecycle"]["max_replacements_per_hour"] == 1
     assert doc["lifecycle"]["lease_ttl_s"] == 1200
