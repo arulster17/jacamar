@@ -468,8 +468,8 @@ class Experiment(_Strict):
     repetitions: PositiveInt = 3
     allow_single_run: bool = False
     # A smoke check of the real path at minimal scale. Its cells share config hashes with
-    # the real experiment's, so it is left out of default reports and the results site;
-    # `quality.limit` is allowed only here.
+    # the real experiment's, so it is left out of default reports; `quality.limit` is
+    # allowed only here.
     smoke: bool = False
     slo: Slo | None = None
     cost_allocation: CostAllocationSpec = Field(default_factory=CostAllocationSpec)

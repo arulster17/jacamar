@@ -351,12 +351,11 @@ Competitor data is public list prices entered by hand in `bench/competitors.yaml
 Benchmarking a named third-party endpoint needs that provider's written permission and a
 legal review: [legal/competitor-benchmarking.md](legal/competitor-benchmarking.md).
 
-## Published data
+## Experiment files
 
-The results site loads no external scripts, fonts or images, and publishes experiment
-specs and provenance in full: keep credentials out of experiment files. The waitlist form
-has a honeypot field and stays disabled until a backend is configured
-([site.md](site.md#waitlist-endpoint)).
+Every result records its experiment spec and provenance in full (the results database,
+and `spec.json` and `provenance.json` under `results/`): keep credentials out of
+experiment files.
 
 ## Phase 1 control plane (M3)
 

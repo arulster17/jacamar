@@ -4,7 +4,7 @@ whose cells share a pod but not a checkpoint (runpod-smoke-h100, runpod-smoke-fp
 provider, variants and model, at test scale (one tiny workload, a small suite, one
 repetition). The smokes serve qwen3-8b-fp8 exactly as the 70B run serves
 llama-3.3-70b-instruct-fp8: own served id, suite lookup through also_models, gate against
-the BF16 cell, own recorded model and own report/site row.
+the BF16 cell, own recorded model and own report and competitiveness row.
 
 runpod-smoke-h100 (4e50b5a5, $1.18) failed at its second cell: warm restarts downloaded no
 weights, so the FP8 cell's offline engine found RedHatAI/Qwen3-8B-FP8-dynamic "not cached".
@@ -29,17 +29,21 @@ import yaml
 from moto import mock_aws
 from sqlalchemy import select
 
+from loom_bench import cli
+from loom_bench.cost import CostAllocation
 from loom_bench.experiment import EXPERIMENTS_DIR, Experiment, expand
 from loom_bench.jobs import EvalJob, LoadJob
+from loom_bench.prices import load_competitors
 from loom_bench.providers import runpod_api
 from loom_bench.providers.runpod import RunpodProvider, RunpodSettings
 from loom_bench.quality.suite import load_suite
 from loom_bench.records import Market
 from loom_bench.registry import load_registry
+from loom_bench.report.competitiveness import build_competitiveness
 from loom_bench.runner import RunnerContext, run_experiment
-from loom_bench.site.snapshot import export_snapshot, load_snapshot
+from loom_bench.slo import Slo
 from loom_bench.store.db import session_scope, upgrade
-from loom_bench.store.models import BenchColdStart, BenchEvalRun, BenchRun
+from loom_bench.store.models import BenchColdStart, BenchEvalRun, BenchExperiment, BenchRun
 
 from .fakes import FakeRunpod, script_pairs, script_var
 from .test_runpod_e2e import BUCKET, PodSim, s3_key, write_yaml
@@ -356,21 +360,26 @@ def test_eval_runs_are_recorded_per_checkpoint(pod_run):
     assert {e.config_hash for e in evals} == {base.config_hash, cand.config_hash}
 
 
-def test_the_fp8_row_gets_its_own_report_and_site_row(pod_run, tmp_path):
-    # Results group by the checkpoint each run recorded, so the FP8 config lands on the
-    # FP8 registry row's page (its display name) and BF16 stays on its own.
+def test_the_fp8_row_gets_its_own_report_and_competitiveness_row(pod_run):
+    # Results group by the checkpoint each run recorded, so the FP8 config is its own
+    # model (the FP8 registry row, with its display name) and BF16 stays on its own.
     outcome, _, ctx, (base, cand), _ = pod_run
     with session_scope(ctx.db_url) as s:
-        export_snapshot(s, tmp_path, [outcome.experiment_id])
-    snap = load_snapshot(tmp_path)
-    models = {m.model_id: m for m in snap.models}
+        row = s.get(BenchExperiment, outcome.experiment_id)
+        assert row is not None
+        slo = Slo.model_validate(row.spec["slo"])
+        results = cli._analyze_experiments(
+            s, [outcome.experiment_id], slo, CostAllocation.all_output(), ctx.prices
+        )
     for cell in (base, cand):
-        m = models[cell.spec.id]
-        assert (m.display_name, m.repo) == (cell.spec.display_name, cell.spec.hf.repo)
-        assert {r.config_hash for r in m.results} == {cell.config_hash}
-    assert models[cand.spec.id].display_name.endswith(" FP8")
-    entries = {e.id: e for e in snap.manifest.models}
-    assert entries[base.spec.id].configs == entries[cand.spec.id].configs == 1
-    assert snap.competitiveness is not None
-    rows = {r.model_id: r for r in snap.competitiveness.rows}
-    assert rows[cand.spec.id].display_name == cand.spec.display_name
+        assert {r.config_hash for r in results if r.model_repo == cell.spec.hf.repo} == {
+            cell.config_hash
+        }
+    assert cand.spec.display_name.endswith(" FP8")
+    comp = build_competitiveness(
+        results, ctx.registry, load_competitors(), price_book=ctx.prices, benchmarked_only=True
+    )
+    for cell in (base, cand):
+        (comp_row,) = [r for r in comp.rows if r.model_id == cell.spec.id]
+        assert comp_row.display_name == cell.spec.display_name
+        assert comp_row.best_config_hash in (None, cell.config_hash)

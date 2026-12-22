@@ -200,7 +200,7 @@ def quantization_text(q: str | None) -> str:
 
 def basis_text(row: LeaderboardRow) -> str:
     """Why the quoted config: its leaderboard standing, or why it is only a comparison
-    point (`leaderboard.headline_basis`, the same text as the site's)."""
+    point (`leaderboard.headline_basis`, the same text as the summary's)."""
     return headline_basis(row)
 
 
