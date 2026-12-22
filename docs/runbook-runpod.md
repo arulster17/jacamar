@@ -605,7 +605,7 @@ pod (worst case $2.20; SGLang's image pull took 226 s in b97dea4c, so 47 min lef
 uses t with reps-1 degrees of freedom, and at 2 reps (t ≈ 12.7) smoke 51ad57b0 failed
 every first point, so the climb never ran.
 `bench/tests/runner/test_plan.py` fails if the smoke and the real spec drift apart. It is
-`smoke: true`: left out of default reports and the results site, since its cells share
+`smoke: true`: left out of default reports, since its cells share
 config hashes with the real ones. The old smoke ran vLLM only with no eval, and the first
 8B sweep (058128e9) found the missing lm-eval extra hours in, after $3.39. Smoke 28d301fa
 scored divergence on the first 4 prompts only, all ASCII continuations, so it passed while

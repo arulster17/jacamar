@@ -17,7 +17,6 @@ htmlcov/
 /reports/
 bench/results/
 bench/.cache/
-site/_build/
 
 # Terraform
 .terraform/

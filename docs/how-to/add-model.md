@@ -185,6 +185,4 @@ every command at a scratch copy of the registry.
   `chat_template_kwargs` equal to the registry's.
 - **Competitor prices.** Add public list prices for the model to `bench/competitors.yaml`
   (`model_id` is the registry id) if you want the competitiveness view to compare it.
-- **Site.** The committed snapshot lists models; re-export it (`bench site export`) so the
-  new model gets its "first runs pending" page.
 - **Gated models.** The HF account behind `loom/hf-token` must have accepted the license.
