@@ -44,6 +44,7 @@ class ChatResult:
     usage: dict[str, Any] = field(default_factory=dict)
     message: dict[str, Any] = field(default_factory=dict)  # as returned by the server
     token_ids: list[int] | None = None  # vLLM, when asked with `return_token_ids`
+    prompt_token_ids: list[int] | None = None  # same: the prompt after the chat template
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +191,7 @@ class EvalClient:
                 usage=data.get("usage") or {},
                 message=message,
                 token_ids=choice.get("token_ids"),
+                prompt_token_ids=data.get("prompt_token_ids"),
             )
         except (KeyError, IndexError, TypeError) as e:
             raise EvalRequestError("/chat/completions: malformed response") from e

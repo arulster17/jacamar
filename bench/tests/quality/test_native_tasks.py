@@ -495,15 +495,18 @@ async def test_tool_tasks_store_every_scored_reply(tmp_path, kind, asked, suppor
         content, calls, finish = replies[body["messages"][0]["content"]]
         choice = {"message": {"role": "assistant", "content": content, "tool_calls": calls},
                   "finish_reason": finish}  # fmt: skip
+        answer = {"choices": [choice]}
         if supported and body.get("return_token_ids"):
             choice["token_ids"] = [128006, 5018, 128009]
-        return httpx.Response(200, json={"choices": [choice]})
+            answer["prompt_token_ids"] = [128000, 882]
+        return httpx.Response(200, json=answer)
 
     params = {"limit": 3} | ({"return_token_ids": True} if asked else {})
     async with fake_client(handler) as c:
         out = await build_task(kind, "tc", params).run(EvalContext(client=c, workdir=tmp_path))
     assert [r.score for r in out.items] == [1.0, 0.0, 0.0]
-    ids = {"token_ids": [128006, 5018, 128009]} if asked and supported else {}
+    ids = {"token_ids": [128006, 5018, 128009], "prompt_token_ids": [128000, 882]}
+    ids = ids if asked and supported else {}
     for r, item in zip(out.items, items, strict=True):
         content, calls, finish = replies[item.query]
         want = {"content": content, "finish_reason": finish, "tool_calls": calls}

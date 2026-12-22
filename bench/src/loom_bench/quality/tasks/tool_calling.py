@@ -394,9 +394,10 @@ def reply_meta(res: ChatResult) -> dict[str, Any]:
     """The scored reply as the server returned it, stored for every answered item.
 
     Uncapped (`max_tokens` bounds it), so a call the tool parser left in the text can be
-    read exactly. `token_ids` is there only when the server returned them (the task's
-    `return_token_ids`): decoded with special tokens kept, they are what the model wrote
-    before any parser ran.
+    read exactly. `token_ids` and `prompt_token_ids` are there only when the server
+    returned them (the task's `return_token_ids`): decoded with special tokens kept, they
+    are what the model wrote before any parser ran, and the prompt it saw, which tells one
+    chat template from another.
     """
     meta: dict[str, Any] = {
         "content": res.message.get("content"),
@@ -405,6 +406,8 @@ def reply_meta(res: ChatResult) -> dict[str, Any]:
     }
     if res.token_ids is not None:
         meta["token_ids"] = res.token_ids
+    if res.prompt_token_ids is not None:
+        meta["prompt_token_ids"] = res.prompt_token_ids
     return meta
 
 
@@ -440,8 +443,9 @@ class ToolCallingParams(TaskParams):
     categories: tuple[Category, ...] = ("simple", "multiple")
     limit: Annotated[int, Field(ge=1)] | None = None  # first N items of those categories
     max_tokens: Annotated[int, Field(ge=1)] = 512
-    # Ask for the scored reply's token ids (a vLLM request field) and store them. Off by
-    # default, so the request stays the same for servers that may reject the field.
+    # Ask for the token ids of the scored reply and its prompt (a vLLM request field) and
+    # store them. Off by default, so the request stays the same for servers that may
+    # reject the field.
     return_token_ids: bool = False
 
 
