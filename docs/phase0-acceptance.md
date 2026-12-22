@@ -378,7 +378,7 @@ above. An ambiguous prefix is refused with the ids it matches, and an unknown on
 `bench/tests/runner/test_cli_ids.py`.
 
 Note added 2026-12-22: `bench site export` was removed on 2026-12-22 (PR #190), and so
-was its row in `test_cli_ids.py`; see the note under D8.
+were its checks in `test_cli_ids.py`; see the note under D8.
 
 ### A4. Hard budget abort
 
@@ -842,7 +842,9 @@ the repository (its Pages API answered 404, read 2026-12-20 and 2026-12-22). The
 above stands as recorded, for the code as it was; this note claims nothing new passed.
 Other places on this page that name the removed code are left as written: the snapshot
 paragraph at the top, Setup, A3 and D1 (these two with a short note), P1
-(`test_site_ranking.py`) and open item 7.
+(`test_site_ranking.py`) and open item 7. Two PLAN.md items named below are no longer
+current: the publishing hold and open question 3 (the waitlist backend) were both closed
+as dropped on 2026-12-20 (PLAN.md, "Site scope (2026-12-20)").
 
 - Code: `bench/src/loom_bench/site/`. Pages: index, one per model, methodology, pricing,
   harness ([site.md](site.md)). Workflow `.github/workflows/site.yml` deploys only once
@@ -901,7 +903,8 @@ engine, GPU type, workload or eval task, and for pricing a model: [how-to/](how-
 
 Note added 2026-12-22: [site.md](site.md) and [waitlist.md](waitlist.md) are now short
 pages saying the results site and the waitlist were removed (PR #190; see the note under
-D8). Their earlier text is in git history (the last before PR #190 at commit `05180dc`).
+D8). Their text as this record cited it is at commit `6f4806f`, before PR #170
+(2026-12-20) cut them to "dropped" pages; the last text before PR #190 is at `05180dc`.
 D9's status stands as recorded.
 
 ## §7.7 outputs
