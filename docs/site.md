@@ -17,8 +17,8 @@ None: publishing was dropped with the site. Results are written up in
 
 ## Deployment
 
-None. GitHub Pages was never enabled on the repository, and the workflow that built the
-site is removed.
+None. GitHub Pages was not enabled on the repository (its Pages API answered 404,
+2026-12-20), and the workflow that built the site is removed.
 
 ## Waitlist endpoint
 

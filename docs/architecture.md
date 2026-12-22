@@ -166,8 +166,8 @@ implements `async run(EvalContext) -> TaskOutput` with one `ItemResult` per item
 **Store** (`store/`). Tables: `bench_experiments`, `bench_runs`, `bench_cold_starts`,
 `bench_eval_runs`, `bench_gate_decisions`, `bench_resources`, `bench_spend`,
 `waitlist_signups` (schema in [PLAN.md](PLAN.md#postgres-schema), migrations in
-`store/migrations/`); `waitlist_signups` is kept, but nothing writes to it since the
-waitlist was dropped (2026-12-20). Money is `BIGINT` micro-dollars. Per-request rows
+`store/migrations/`); `waitlist_signups` is kept; nothing writes to it (the waitlist
+was dropped on 2026-12-20). Money is `BIGINT` micro-dollars. Per-request rows
 are Parquet files referenced by `bench_runs.requests_uri`. The database is `--db`, else
 `$LOOM_DATABASE_URL`, else `postgresql+psycopg://loom:loom@localhost:5432/loom` (the
 docker-compose Postgres); SQLite URLs work for local use.
