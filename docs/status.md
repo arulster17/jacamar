@@ -103,7 +103,7 @@ Of the five, the f6ed82b miss is the one that bears on the pod-hop allowance bel
 
 ### Other open items
 
-- Stripe webhook retries: partly done. The retry schedule is measured for one failing delivery; the resend limit and a second failing delivery are not yet ([record](phase1-m3-acceptance.md)).
+- Stripe webhook retries: partly done. The retry schedule is measured for two failing deliveries (2026-12-07 and 2026-12-21/22: 3 attempts each, then Stripe gave up); the resend limit is not measured yet ([record](phase1-m3-acceptance.md)).
 - The RunPod client that the lab and the pool manager share moved to RunPod's REST API v2 after the old API went away.
 - The lab's paid smoke run has not yet passed end to end on v2, and some v2 checks have never been seen live ([spec](runpod-v2-migration-spec.md), §9).
 - Re-running the headline findings by id: not possible. The database of the first 41 experiments was lost, and the reports' `bench reproduce` lines name runs from it; their config hashes and image digests stay in [reports/](../reports/) ([bench/budget.yaml](../bench/budget.yaml)).
