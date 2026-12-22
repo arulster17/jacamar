@@ -4,8 +4,7 @@ Phase 0 is one Python package, `loom-bench` (`bench/src/loom_bench/`), with one 
 `bench`. It measures a registry model on a serving config (engine, engine args,
 parallelism, quantization, GPU, cloud) for latency, throughput, quality and cost per
 token at an SLO, and records enough provenance to re-run any number. There is no
-server: results go to Postgres (or SQLite) and Parquet on the machine running `bench`,
-and are published as a static site.
+server: results go to Postgres (or SQLite) and Parquet on the machine running `bench`.
 
 Inputs are config files, each validated by Pydantic when it is loaded (unknown keys are
 errors):
@@ -19,7 +18,6 @@ errors):
 | `bench/experiments/*.yaml` | `experiment.load_experiment` | One experiment: model, provider, variants, sweep, workloads, load, SLO, budget |
 | `bench/workloads/*.yaml` | `workloads.load_profile` | Workload profiles (request shapes) |
 | `bench/evals/*.yaml` | `quality.suite.load_suite` | Pinned quality suites per model |
-| `site/config.yaml` | `site.config.load_site_config` | Results site settings (waitlist form target) |
 
 ## Data flow
 
@@ -45,8 +43,6 @@ flowchart TD
     Q --> DB
     DB --> A[report.analyze_runs<br/>goodput + cost at SLO]
     A --> L[bench report / competitiveness / compare]
-    A --> SX[bench site export<br/>site/data snapshot]
-    SX --> SB[bench site build<br/>site/_build -> GitHub Pages]
 ```
 
 Step by step (`runner.run_experiment`):
@@ -85,8 +81,8 @@ Step by step (`runner.run_experiment`):
 8. **Teardown** always runs (`finally`), also on Ctrl-C and budget aborts.
 9. **Analyse** (`report.analyze_runs`). Groups completed runs by
    `(config_hash, workload, load_mode)`, aggregates repetitions per load point, finds
-   goodput, prices it. The same analysis feeds `bench report`, `bench competitiveness`,
-   the table printed after `bench run` and `bench site export`.
+   goodput, prices it. The same analysis feeds `bench report`, `bench competitiveness`
+   and the table printed after `bench run`.
 
 ## Module map
 
@@ -111,7 +107,6 @@ Step by step (`runner.run_experiment`):
 | `quality/` | Eval tasks, suites, gate, logprob divergence, sanity checks, code sandbox |
 | `store/` | SQLAlchemy models, Alembic migrations, repo functions, Parquet, CSV/Parquet export |
 | `report/` | Analysis, leaderboard, competitiveness, compare, methodology text |
-| `site/` | Snapshot export, static site build, waitlist count |
 | `mock/` | OpenAI-compatible mock backend with a simulated batching GPU |
 
 ## Contracts between modules
@@ -171,8 +166,9 @@ implements `async run(EvalContext) -> TaskOutput` with one `ItemResult` per item
 **Store** (`store/`). Tables: `bench_experiments`, `bench_runs`, `bench_cold_starts`,
 `bench_eval_runs`, `bench_gate_decisions`, `bench_resources`, `bench_spend`,
 `waitlist_signups` (schema in [PLAN.md](PLAN.md#postgres-schema), migrations in
-`store/migrations/`). Money is `BIGINT` micro-dollars. Per-request rows are Parquet
-files referenced by `bench_runs.requests_uri`. The database is `--db`, else
+`store/migrations/`); `waitlist_signups` is kept, but nothing writes to it since the
+waitlist was dropped (2026-12-20). Money is `BIGINT` micro-dollars. Per-request rows
+are Parquet files referenced by `bench_runs.requests_uri`. The database is `--db`, else
 `$LOOM_DATABASE_URL`, else `postgresql+psycopg://loom:loom@localhost:5432/loom` (the
 docker-compose Postgres); SQLite URLs work for local use.
 
@@ -206,8 +202,6 @@ results/<experiment id>/
   runs/<run id>/requests.parquet, provenance.json
   evals/<config hash>/samples.json   per-item scores for re-gating
 reports/               bench report / competitiveness / compare output
-site/data/             committed results snapshot (bench site export)
-site/_build/           rendered static site (gitignored)
 ```
 
 `results/` and `reports/` default to the current directory (`--out` changes them).
