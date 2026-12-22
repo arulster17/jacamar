@@ -3170,7 +3170,8 @@ answer recorded in 19 (2026-12-10: the probe pod).
     Decisions, "Housekeeping, rules and the rules review (2026-12-21)") was held on
     2026-12-22, over the operator's sheet of 24 rows (an untracked note of the operator's,
     `.claude/housekeeping-2026-12-21/limits-sheet-next-8b.md`; some rows have parts, a to
-    e). The owner's answers, one message, exact and whole:
+    e). The owner's answers, exact (the message's last sentence, about copying the
+    operator's sheet and naming this record's PR before opening it, is left out):
 
     "1: yes, keep 10 ms at p95 for (b) and c2, with the reason as you wrote it. 2: yes, the rehearsal stop binds the new work, the invalid pair included. 3: yes, review c8g.large right after the next 8B's result. 4: yes, ask me when it happens. 5: yes, 120 s in a later release, not the one this 8B runs on; its PR needs my own yes. 6: yes, from when the reason is written, never for stored runs. Rows 2 to 24: keep all."
 
@@ -3193,7 +3194,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
     **The reasons.** Most of them were written on 2026-12-22, after the numbers were chosen.
     They say who needs a number and why it is kept; they do not say that it was derived that
     way. The third column says where each number came from. The wording is the operator's;
-    the owner's is the message above. "The tracked reports" are the three in
+    the owner's words are the answers above. "The tracked reports" are the three in
     [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/) (the 8Bs on f6ed82b and
     ac675c6, and 70B attempt 2); other measured figures are in
     [phase1-m4-acceptance.md](phase1-m4-acceptance.md).
@@ -3222,13 +3223,13 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | 13b | C18: our count at most max($0.005, 0.5%) below RunPod's (`UNDER_USD`, `UNDER_SHARE`) | The operator's proposal; owner, 2026-12-09: "max($0.005, 0.5%) (Recommended)" (item 16). $0.005: a reason only in the operator's notes; 0.5%: no source | Who: the owner: a cap protects real money only if we never count too little. Why: this is the dangerous side, so it is tighter than 13a; no settled session on record was under. Where from: $0.005 from the operator's diagnosis of 2026-12-09; 0.5% is the operator's number, not derived |
     | 13c | C18 and C0: "settled" means the balance and the bill agree within $0.0001 (`IDENTITY_USD`) | The operator, 2026-12-09 (item 16, D6). The reason was only in the operator's notes | Who: C0 and C18, which must not judge a balance that is still moving. Why: far above the rounding seen once settled (under $0.0000001 in the sessions on record) and far below a real charge. Where from: the diagnosis of 2026-12-09 |
     | 13d | C18's look: each billed hour within $0.001 (`PAGE_USD`) | Owner, 2026-12-09, D8: the option's text held the $0.001 (item 17). A short reason is in the code (the page's last digit) | Who: the owner: this is the only check that the visible bill holds no surprise line. Why: the page rounds, so a correct hour can differ in its last digit; the largest difference on record is $0.000767 in the 23 hours of the final look. Where from: the page's own rounding |
-    | 13e | C18: FAIL if not settled 2 h after the last pod (`SETTLE_BOUND_S`) | Owner, 2026-12-09: "FAIL after 2 hours (Recommended)" (item 16, D6). It rested on one session then | Who: C18, which needs an end to the wait. Why: RunPod states about an hour of lag; 2 h is that hour and one spare. Five sessions in the record settled in 57.7 to 60.8 min (computed from its seconds). Where from: RunPod's stated lag and those sessions |
+    | 13e | C18: FAIL if not settled 2 h after the last pod (`SETTLE_BOUND_S`) | Owner, 2026-12-09: "FAIL after 2 hours (Recommended)" (item 16, D6). It rested on one session then | Who: C18, which needs an end to the wait. Why: RunPod states about an hour of lag; 2 h is that hour and one spare. Six sessions settled in 57.7 to 60.8 min (computed from the record's seconds); a seventh (24324b4) was seen settled at 78.3 min (item 16; its reads were sparse). Where from: RunPod's stated lag and those sessions |
     | 14 | C6: a killed pod is noticed within 105 s (2 x `pod_state_every_s` + `reconcile_every_s` + 30, `m4_items_usage.py`) | 75 s from the manager's own periods; the extra 30 s: no reason was written | Who: customers: a dead pod must leave the routing. Why: two pod checks, one manager round, and 30 s for a slow RunPod answer; measured 16.2 to 21.2 s. Where from: the settings; the 30 s is the operator's |
     | 15 | C14: the lease record at most 345 s old (`lease_renew_every_s` + `reconcile_every_s` + 30, `m4_items_pod.py`) | 315 s from the settings; the extra 30 s: no reason was written | Who: running customers: on a stale record the clean-up job could end the pod. Why: one renewal, one round, and 30 s for a slow storage or SSH call. Where from: the settings; the 30 s is the operator's |
-    | 16 | C10: the load clients start at most 0.5 s off plan (`GATEWAY_START_LATE_MAX_S`, `BARE_START_ALIGN_MAX_S`) | The operator, 2026-12-09; B's is a copy (approved with the package, 2026-12-13). Why a bound: written then; why 0.5: not | Who: the C10 verdict: the measuring window and the load must line up. Why: 0.5 s is a tenth of one 5 s reading; the clients were at most 0.02 s late in the tracked reports. Where from: the operator's number |
+    | 16 | C10: the load clients start at most 0.5 s off plan (`GATEWAY_START_LATE_MAX_S`, `BARE_START_ALIGN_MAX_S`) | The operator, 2026-12-09; B's is a copy (approved with the package, 2026-12-13). Why a bound: written then; why 0.5: not | Who: the C10 verdict: the measuring window and the load must line up. Why: 0.5 s is a tenth of one 5 s reading; in the tracked reports B's figure that this limit judges (`start.align_max_s`: lateness plus half the clock-offset width) was at most 0.037 s on the 8B and 0.041 s on the 70B, and the gateway client was at most 0.002 s late on both models. Where from: the operator's number |
     | 17 | C10: at most 2% cached prompt tokens on a path, and at most 1 point apart (`CACHE_FRACTION_MAX`, `CACHE_FRACTION_GAP`, `BARE_CACHE_FRACTION_GAP`) | The operator, 2026-12-05. 2%: partly ("M4's 8B session measured 0-0.5%", the code); 1 point: no reason was written | Who: the C10 verdict: no arm may get more help from the cache. Why: the same requests should get the same cache share, so a real gap means the arms were not alike; the tracked reports show at most 0.73%, the same on every arm. Where from: the operator's numbers |
     | 18 | C10: the direct path opens at most 0.25 new connections a request (`DIRECT_NEW_CONN_MAX`) | The operator, 2026-12-05. The two ends were written (a broken pool 1.0, a correct one at the 70B's peaks about 0.1); why 0.25 between them: not | Who: rule (b), which needs a sound yardstick. Why: 0.25 lies between healthy and broken; the tracked reports show at most 0.047 on the 8B and 0.121 on the 70B (computed). Where from: the operator's number |
-    | 19 | C10: no gap over 10 s in the CPU readings (2 x `STATS_EVERY_S`, `stats_missing`) | Owner, 2026-12-05: the kind of cause ("a missing stats sample"); the factor 2: no reason was written | Who: row 5b, which needs complete readings. Why: a reading may come late, but a whole one may not be missing. Where from: the reading's own 5 s, doubled |
+    | 19 | C10: no gap over 10 s in the CPU readings (2 x `STATS_EVERY_S`, `stats_missing`) | Owner, 2026-12-05: the kind of cause (a missing stats sample; item 11); the factor 2: no reason was written | Who: row 5b, which needs complete readings. Why: a reading may come late, but a whole one may not be missing. Where from: the reading's own 5 s, doubled |
     | 20 | C19 and C15: ready again within 180 s (`ADOPT_WAIT_S`); C19's request loop never pauses over 30 s (`C19_MAX_IDLE_S`) | The operator, 2026-12-01 and 2026-12-05. No reason for either size was written; why the pause limit exists: written (it would miss a restart window) | Who: customers, who need the pod back. Why: 180 s is the manager's own 120 s (`ADOPTION_DEADLINE_S`) and 60 s for the container to start; the pause limit is a backstop beside the rule that each restart window holds a request. Where from: the operator's numbers |
     | 21 | C15: gone after 3 rounds in a row without an answer (`C15_GONE_STREAK`); C17: the reload inside the stream, give or take 2 s (`CLOCK_SKEW_S`) | The operator, 2026-12-01. No reason for 3 or for 2 s was written; what the 2 s is for (pod clock against box clock): written | Who: the C15 and C17 verdicts. Why: one lost packet must not read as gone, and three rounds add only seconds to a 120 s limit; 2 s is generous for the clock difference. Where from: the operator's numbers |
     | 22 | C18: RunPod's list and the lease records empty within 120 s (`SETTLE_S`); C12: 20 pieces of 40 characters of prompt text searched for (`SUBSTRINGS`, `SUBSTRING_LEN`) | The operator, 2026-12-01. No reason was written for any of the three | Who: the owner, who must know that no pod is left and that no customer text is logged. Why: 120 s waits for two outside services; 40 characters are too long to match by chance; 20 pieces set the coverage (the rule is 0 hits). Where from: the operator's numbers |
@@ -3236,7 +3237,8 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | 24 | C7: a pod's download is too slow when the bytes left need more than 5/4 of the time to the start script's deadline less 60 s (`wait_weights` in `serve_engine.sh`; `WEIGHTS_ENGINE_ALLOWANCE_S` in the pool manager's `bootstrap.py`) | The operator, 2026-12-04 (PR #67; item 9). 60 s: a reason was written (under every engine start measured then). 5/4: what it is for was written (a download only a little short may run on); why that size: not | Who: the owner, so that a hopeless pod stops early. Why: the slack keeps it from stopping a download that could still finish. Known gap: a slow download can pass this check and still miss the start's deadline; that is a failed start too. Where from: the operator's numbers |
 
     **Row 1's reason** (the operator's wording, to which the owner said "yes, keep 10 ms at
-    p95 for (b) and c2, with the reason as you wrote it"):
+    p95 for (b) and c2, with the reason as you wrote it"; last point reworded for this
+    record):
     - Who needs it: the owner and the operator, as an alarm for gateway faults that the
       median misses. On t4g.medium the median passed at 6.348 ms while the p95 forms read
       14.502 and 16.163 ms (the rehearsal of 2026-12-10 on a0f7154, whose pair was also not
@@ -3252,11 +3254,15 @@ answer recorded in 19 (2026-12-10: the probe pod).
     **What the other answers mean** (the operator's reading):
     - **The rehearsal stop binds the new work** (answer 2). If the free rehearsal on the
       release that the 8B is to run on reads either form, (b) or c2, over 10.0 ms, or its
-      pair is invalid (not like-for-like by the paid rule, or a form missing), no paid 8B
-      starts. The first half is the owner's standing answer of 2026-12-10 (§7); the
-      invalid-pair half was the operator's addition and is now the owner's yes. The forms
-      stay recorded, not gated, by the driver (§7): the operator applies the stop before the
-      paid start.
+      pair is invalid, no paid 8B starts. The operator's reading of "invalid", not the
+      owner's words: anything the kit's forms check (`rehearsal-forms.py`) calls invalid or
+      missing, for example a pair not like-for-like by the paid rule, an attempt whose
+      verdict is not pass or that has an invalid reason, a form not measured on valid inputs,
+      an incomplete c2 join, an unreadable report, or a form missing. The first half is the
+      owner's standing answer of 2026-12-10 (§5, "The rehearsal's C10"). The invalid-pair
+      half was the operator's addition; the owner's yes of 2026-12-22 covers "the invalid
+      pair included". The forms stay recorded, not gated, by the driver (§7): the operator
+      applies the stop before the paid start.
     - **c8g.large** (answer 3) stays through the next 8B and is reviewed right after that
       8B's result.
     - **Two broken measurements in one session** (answer 4, row 6). Two texts disagree.
