@@ -1128,7 +1128,8 @@ CPU before a paid session. Since 2026-12-09:
   (about 5 to 6 hours, by the user's note), the user wrote: "Go for the
   paid 8B only if the rehearsal's numbers are at or under 10 ms. Over 10 ms: no paid run;
   continue the gateway fix work in the test rig, merge nothing." ([PLAN.md](PLAN.md),
-  Decisions, row "M4 on release a0f7154 (2026-12-10)"). (a) and
+  Decisions, row "M4 on release a0f7154 (2026-12-10)"). Since 2026-12-22 that stop, an
+  invalid pair included, binds the new work's 8B (the owner; §9 item 34). (a) and
   (c) need the bare arm: "not measured". With the forms: which attempt they come
   from (`attempt`, from 0), its verdict and invalid reasons; each repetition's loop-lag
   p99, prefix-cache share and mock step clock; and `like_for_like`: what the paid C10's
@@ -3162,6 +3163,131 @@ answer recorded in 19 (2026-12-10: the probe pod).
     in the driver's docstrings and C18's prompts are corrected, and the $2.58/$2.60
     difference is explained in §6 (findings 5 and 8); and the guard test's lowered-guard
     case is restored (finding 9).
+
+34. **Decided 2026-12-22, the owner: the limits the next 8B judges are kept, each now with
+    a written reason.** The sitting that the owner asked for on 2026-12-21 ("go through only
+    the limits the next 8B judges, in one sitting before its start"; [PLAN.md](PLAN.md),
+    Decisions, "Housekeeping, rules and the rules review (2026-12-21)") was held on
+    2026-12-22, over the operator's sheet of 24 rows (an untracked note of the operator's,
+    `.claude/housekeeping-2026-12-21/limits-sheet-next-8b.md`; some rows have parts, a to
+    e). The owner's answers, one message, exact and whole:
+
+    "1: yes, keep 10 ms at p95 for (b) and c2, with the reason as you wrote it. 2: yes, the rehearsal stop binds the new work, the invalid pair included. 3: yes, review c8g.large right after the next 8B's result. 4: yes, ask me when it happens. 5: yes, 120 s in a later release, not the one this 8B runs on; its PR needs my own yes. 6: yes, from when the reason is written, never for stored runs. Rows 2 to 24: keep all."
+
+    The six questions it answers, as put to the owner (the operator's words, not the
+    owner's):
+    1. Row 1: keep 10 ms at p95 with the reason given?
+    2. Row 1: does the rehearsal stop (over 10 ms or an invalid pair means no paid 8B) bind
+       the new work?
+    3. Row 1: review c8g.large right after the next 8B?
+    4. Row 6: after two broken measurements in one session, may the same release run again?
+       (CLAUDE.md says a broken-measurement re-run is not a gate FAIL; the spec has the
+       driver record it as a FAIL.) The operator's pick: ask the owner when it happens.
+    5. Row 11a: 120 s in the next release that is built anyway?
+    6. Question A: does "at least as strictly" bind a limit once its reason is written? The
+       operator's pick: yes, from then on and never for stored runs.
+
+    No number changes, and no release is needed for this item. Every recorded FAIL stays a
+    FAIL; nothing here is applied to a stored run.
+
+    **The reasons.** Most of them were written on 2026-12-22, after the numbers were chosen.
+    They say who needs a number and why it is kept; they do not say that it was derived that
+    way. The third column says where each number came from. The wording is the operator's;
+    the owner's is the message above. "The tracked reports" are the three in
+    [evidence/m4-c10-allowance/](evidence/m4-c10-allowance/) (the 8Bs on f6ed82b and
+    ac675c6, and 70B attempt 2); other measured figures are in
+    [phase1-m4-acceptance.md](phase1-m4-acceptance.md).
+
+    | Row | Limit | Where the number came from | The reason now written |
+    |---|---|---|---|
+    | 1 | The gateway's added time at p95: rule (b) and c2, 10 ms (`GATEWAY_BUDGET_MS`) | A copy of the plan's median figure (PLAN.md, Stack table: "p50 overhead well under 10 ms"), copied to p95 on 2026-12-01 in (c) and 2026-12-05 in (b), and into c2 on 2026-12-09. The number was never derived. Owner: PR #72's approval of 2026-12-05 named the corrected C10 test; c2 chosen 2026-12-09 ("Both c3 and c2 (Recommended)"); both kept 2026-12-12 | The text below the table |
+    | 2 | The gateway's share in rule (c), +10 ms (the same `GATEWAY_BUDGET_MS`) | The operator's proposal of 2026-12-01, "the gateway's overhead budget" (question 3); owner: "Accepted as written", 2026-12-01. No reason for p95 was written | Who and why: as row 1. (c) is the bare engine + 20 ms for the pod hop + the measured round trip + the gateway's 10 ms; this 10 must be the same number as rule (b)'s, or the two rules would disagree about what the gateway may cost. Where from: row 1's copy |
+    | 3 | Tokens per second at least 0.99 of the bare engine's (`BARE_TOK_S_FRACTION`) | Copied from the 1% error limit; approved with the bare-arm package, 2026-12-13. No reason of its own | Who: a customer whose stream hangs or is cut short without an error. Why: requests cancelled at the run's deadline are not in the error rate; this rule sees their lost tokens. Where from: the same 1% as the error limit, on purpose: a lost token and a lost request are the same harm |
+    | 4 | New pod connections at most the direct path's + max(5, 2% of requests), rule (r) (`REUSE_SLACK_MIN`, `REUSE_SLACK_FRACTION`) | The operator, 2026-12-05, after 9cf1e8d opened 3,433 connections for 3,438 streams (item 10). Why a rule: written then; why 5 and 2%: not. Owner: (r) kept 2026-12-12 | Who: customers, who wait for each new connection. Why: it detects a broken connection pool; it is not a speed limit. 2% is far below a broken pool (about one connection per request) and above the excess measured (at most 1 connection on the 8B and 3 on the 70B, the three tracked reports). Where from: the operator's numbers |
+    | 5a | The test client sends at most 50 ms late at p99 (`SEND_LAG_P99_MS`; B's copy `BARE_SEND_LAG_P99_MS`) | The operator, 2026-12-01. No reason for 50 was written. Owner, 2026-12-05: named the kind of cause (send lag), not the number | Who: the C10 verdict, so that every arm puts the same load on the engine. Why: 8B requests come about every 452 ms (computed: 1 / 2.2134 a second), so 50 ms late barely changes the pattern, and TTFT is timed from the real send (B's from the wire). Where from: the operator's number, never derived |
+    | 5b | CPU at 95% of one core for 3 slices of 5 s in a row (`CPU_AT_LIMIT`, `CPU_AT_LIMIT_RUN`; `GEN_CPU_AT_LIMIT_PCT`, `GEN_CPU_RUN`; B's copies) | The operator, 2026-12-01. Why one core: written then; why 95% and why 3: not. Owner, 2026-12-05: a gateway at its CPU limit is a miss | Who: the C10 verdict, to tell a slow test client from a slow product. Why: each program is one process, so 100% of a core is its ceiling; 95% leaves room for reading error; three slices are 15 s, so one short burst does not count. Known gap: slices at the ceiling that are not in a row pass. Where from: the operator's numbers |
+    | 5c | The comparison client's loop lag p99 at most 1 ms above its partner's (`LOOP_LAG_ASYM_MS`; B's copy `BARE_LOOP_LAG_ASYM_MS`) | The operator, 2026-12-05; B's is a copy (approved with the package, 2026-12-13). Why only that direction: written then; why 1 ms: not | Who: rules (a), (b) and (c), so that a slow stopwatch cannot help a pass. Why: 1 ms is a tenth of (b)'s 10 ms and a twentieth of the 20 ms pod hop; if row 1 changes, this reason is read again. Where from: the operator's number |
+    | 6 | One re-run in the session after a broken measurement (`INVALID_RERUNS` = 1) | The operator's question 3 of 2026-12-01 ("Accepted as written"); since the owner's decision of 2026-12-05 only for an invalid attempt, never after a miss. No reason for one was written | Who: whoever pays: a re-run costs less than a new session. Why not two: a second broken attempt in a row points to a fault that repeating will not fix. Where from: kept from question 3 |
+    | 7a | B: vLLM's TTFT mean at most 5 ms above the direct window's (`BARE_VLLM_TTFT_MEAN_GAP_MS`) | The largest gap on file then, 3.594 ms, plus a margin the operator chose (item 28); approved with the package, 2026-12-13. The margin had no reason | Who: rules (a) and (c), which a slow B would loosen. Why: the six 8B gaps measured since are -1.915 to +1.610 ms, so 5 leaves room for normal variation; a false NOT RUN stays possible, and six values are few. Where from: one measurement plus the operator's margin, checked against later data |
+    | 7b | B: longest silence at most 50 ms above the direct run's (`BARE_CHUNK_GAP_MS`) | Copied from row 5a's 50, another check (item 28); approved with the package, 2026-12-13. No reason for 50 was written | Who: rules (a) and (c). Why: well above the difference measured (at most 13.385 ms on the 8B, 21.553 ms on the 70B) and far below the engine stops seen (seconds). Known gap: the direct run's own longest silence is 168 to 216 ms on the 8B, so a pause of about that plus 50 ms in B passes. Where from: copied from row 5a |
+    | 8 | B's two watchers were alive: the compile guard, one line per 60 s and no gap over 120 s (`BARE_GUARD_SUMMARY_EVERY_S`, `BARE_GUARD_MAX_GAP_S`); the pod sampler, 0.9 lines a second and no gap over 2.0 s (`BARE_SAMPLER_MIN_LINES_FRACTION`, `BARE_SAMPLER_MAX_GAP_S`) | 120 s and 2.0 s: twice each program's own period, the operator's factor; 0.9: the probe's own choice, not measured (item 28); approved with the package, 2026-12-13 | Who: rules (a) and (c), so that a dead watcher cannot hide trouble. Why: one missed line passes, a second in a row does not. Where from: each program's own period, doubled; the 8B's longest gaps in the tracked reports are 60.061 s and 1.003 s |
+    | 9a | C11: the gateway's added time at p50 under 10 ms (`C11_P50_MS`) | **A reason was already written:** the plan's promise and its trigger, "Revisit Go only if the p50 overhead test (< 10 ms) fails" (PLAN.md, 2026-10-08). Why 10 and not another number: not found | Who: API customers (the public README states this limit) and the choice of Python for the gateway. Why and where from: the plan. It gives no reason for row 1, whose number was copied from here |
+    | 9b | C11 samples 400 pairs in 20 rounds of 20 (`C11_PAIRS`, `C11_ROTATE_EVERY`) | 400: copied from the M1 and M3 checks. New connections each round: the operator, 2026-12-05, reason written then (item 10); why 20: not | Who: whoever reads C11's verdict. Why: 20 fresh connections on each path, so that one lucky or unlucky network route cannot decide the median. Where from: the operator's choice |
+    | 10a | C15: the pod is not gone more than 5 s before its lease, box time (`OLD_RULE_SKEW_S`) | Carried over from the first driver (2026-12-01). Why the line stays: written 2026-12-05 (item 11); why 5: not | Who: customers with a request running on that pod. Why: it catches a pod clock more than 5 s fast, which the main test (in the pod's own time) would miss. Where from: the first driver; 5 was never derived |
+    | 10b | C15: the pod is gone within 120 s after its lease (`C15_GRACE_S`) | In the spec since 2026-12-01. No reason was written | Who: the owner's money: a pod that nobody manages must stop by itself. Why: room for the pod's own lease check, a stop call that fails and is tried again, and RunPod's shutdown; measured 4.1 to 26.7 s in five 8B sessions. Where from: the operator's number |
+    | 11a | C19: `Retry-After` 1 to 240 s (`C19_RETRY_AFTER_MIN_S`, `C19_RETRY_AFTER_MAX_S`) | The operator's proposal, approved by the owner 2026-12-06 (item 12). No reason for 240 was written. It equals the 8B's `cold_start_estimate_s`; that this is its source is a guess, not a record | Who: a customer's program that obeys the number. Why, until 120 s replaces it (below): no restart answer should ask for a longer wait than a full 8B cold start. Where from: the number approved 2026-12-06 |
+    | 11b | C19: 30 s with every request answered before and after the rollover (`C19_STEADY_S`) | The operator, 2026-12-05. What it is for: written then; why 30: not | Who: customers, who must see the service fully back. Why: 15 requests in a row, one every 2 s, over about two of the manager's 15 s rounds. Known gap: a fault that shows only later than 30 s is not covered. Where from: the operator's choice |
+    | 12 | The D stop: no sampler line within 60 s after the wake (`CGROUP_CHECK_WAIT_S`) | The sampler's first line may take 30 s, doubled by the operator; approved by the owner by name, 2026-12-13 (item 29) | Who: the owner's money: the session stops before the load is paid for. Why: by then the sampler has normally been writing for minutes, so 60 more seconds of silence is a fault. Where from: the sampler's 30 s, doubled |
+    | 13a | C18: our count at most max($0.05, 2%) above RunPod's (`OVER_USD`, `OVER_SHARE`) | The operator, 2026-12-01; owner, 2026-12-09: "Keep max($0.05, 2%) (Recommended)" (item 16). Not derived | Who: the owner and the driver: every cap is checked against our own count. Why: over-counting is the safe side; settled 8B sessions were $0.0077 to $0.0090 over, so $0.05 leaves room and is still small beside a session's plan; the 2% grows with the spend. Where from: the operator's number; the measurements only show that it fits |
+    | 13b | C18: our count at most max($0.005, 0.5%) below RunPod's (`UNDER_USD`, `UNDER_SHARE`) | The operator's proposal; owner, 2026-12-09: "max($0.005, 0.5%) (Recommended)" (item 16). $0.005: a reason only in the operator's notes; 0.5%: no source | Who: the owner: a cap protects real money only if we never count too little. Why: this is the dangerous side, so it is tighter than 13a; no settled session on record was under. Where from: $0.005 from the operator's diagnosis of 2026-12-09; 0.5% is the operator's number, not derived |
+    | 13c | C18 and C0: "settled" means the balance and the bill agree within $0.0001 (`IDENTITY_USD`) | The operator, 2026-12-09 (item 16, D6). The reason was only in the operator's notes | Who: C0 and C18, which must not judge a balance that is still moving. Why: far above the rounding seen once settled (under $0.0000001 in the sessions on record) and far below a real charge. Where from: the diagnosis of 2026-12-09 |
+    | 13d | C18's look: each billed hour within $0.001 (`PAGE_USD`) | Owner, 2026-12-09, D8: the option's text held the $0.001 (item 17). A short reason is in the code (the page's last digit) | Who: the owner: this is the only check that the visible bill holds no surprise line. Why: the page rounds, so a correct hour can differ in its last digit; the largest difference on record is $0.000767 in the 23 hours of the final look. Where from: the page's own rounding |
+    | 13e | C18: FAIL if not settled 2 h after the last pod (`SETTLE_BOUND_S`) | Owner, 2026-12-09: "FAIL after 2 hours (Recommended)" (item 16, D6). It rested on one session then | Who: C18, which needs an end to the wait. Why: RunPod states about an hour of lag; 2 h is that hour and one spare. Five sessions in the record settled in 57.7 to 60.8 min (computed from its seconds). Where from: RunPod's stated lag and those sessions |
+    | 14 | C6: a killed pod is noticed within 105 s (2 x `pod_state_every_s` + `reconcile_every_s` + 30, `m4_items_usage.py`) | 75 s from the manager's own periods; the extra 30 s: no reason was written | Who: customers: a dead pod must leave the routing. Why: two pod checks, one manager round, and 30 s for a slow RunPod answer; measured 16.2 to 21.2 s. Where from: the settings; the 30 s is the operator's |
+    | 15 | C14: the lease record at most 345 s old (`lease_renew_every_s` + `reconcile_every_s` + 30, `m4_items_pod.py`) | 315 s from the settings; the extra 30 s: no reason was written | Who: running customers: on a stale record the clean-up job could end the pod. Why: one renewal, one round, and 30 s for a slow storage or SSH call. Where from: the settings; the 30 s is the operator's |
+    | 16 | C10: the load clients start at most 0.5 s off plan (`GATEWAY_START_LATE_MAX_S`, `BARE_START_ALIGN_MAX_S`) | The operator, 2026-12-09; B's is a copy (approved with the package, 2026-12-13). Why a bound: written then; why 0.5: not | Who: the C10 verdict: the measuring window and the load must line up. Why: 0.5 s is a tenth of one 5 s reading; the clients were at most 0.02 s late in the tracked reports. Where from: the operator's number |
+    | 17 | C10: at most 2% cached prompt tokens on a path, and at most 1 point apart (`CACHE_FRACTION_MAX`, `CACHE_FRACTION_GAP`, `BARE_CACHE_FRACTION_GAP`) | The operator, 2026-12-05. 2%: partly ("M4's 8B session measured 0-0.5%", the code); 1 point: no reason was written | Who: the C10 verdict: no arm may get more help from the cache. Why: the same requests should get the same cache share, so a real gap means the arms were not alike; the tracked reports show at most 0.73%, the same on every arm. Where from: the operator's numbers |
+    | 18 | C10: the direct path opens at most 0.25 new connections a request (`DIRECT_NEW_CONN_MAX`) | The operator, 2026-12-05. The two ends were written (a broken pool 1.0, a correct one at the 70B's peaks about 0.1); why 0.25 between them: not | Who: rule (b), which needs a sound yardstick. Why: 0.25 lies between healthy and broken; the tracked reports show at most 0.047 on the 8B and 0.121 on the 70B (computed). Where from: the operator's number |
+    | 19 | C10: no gap over 10 s in the CPU readings (2 x `STATS_EVERY_S`, `stats_missing`) | Owner, 2026-12-05: the kind of cause ("a missing stats sample"); the factor 2: no reason was written | Who: row 5b, which needs complete readings. Why: a reading may come late, but a whole one may not be missing. Where from: the reading's own 5 s, doubled |
+    | 20 | C19 and C15: ready again within 180 s (`ADOPT_WAIT_S`); C19's request loop never pauses over 30 s (`C19_MAX_IDLE_S`) | The operator, 2026-12-01 and 2026-12-05. No reason for either size was written; why the pause limit exists: written (it would miss a restart window) | Who: customers, who need the pod back. Why: 180 s is the manager's own 120 s (`ADOPTION_DEADLINE_S`) and 60 s for the container to start; the pause limit is a backstop beside the rule that each restart window holds a request. Where from: the operator's numbers |
+    | 21 | C15: gone after 3 rounds in a row without an answer (`C15_GONE_STREAK`); C17: the reload inside the stream, give or take 2 s (`CLOCK_SKEW_S`) | The operator, 2026-12-01. No reason for 3 or for 2 s was written; what the 2 s is for (pod clock against box clock): written | Who: the C15 and C17 verdicts. Why: one lost packet must not read as gone, and three rounds add only seconds to a 120 s limit; 2 s is generous for the clock difference. Where from: the operator's numbers |
+    | 22 | C18: RunPod's list and the lease records empty within 120 s (`SETTLE_S`); C12: 20 pieces of 40 characters of prompt text searched for (`SUBSTRINGS`, `SUBSTRING_LEN`) | The operator, 2026-12-01. No reason was written for any of the three | Who: the owner, who must know that no pod is left and that no customer text is logged. Why: 120 s waits for two outside services; 40 characters are too long to match by chance; 20 pieces set the coverage (the rule is 0 hits). Where from: the operator's numbers |
+    | 23 | The driver's waits: a person's answer 300 s (`MANUAL_TIMEOUT_S`), no capacity 30 min (`NO_CAPACITY_WAIT_S`), a log line 30 s (`LOG_SETTLE_S`), a usage row 60 s (`ROW_WAIT_S`), the engine idle 30 s (`IDLE_WAIT_S`), a ledger post 140 s (`POSTED_WAIT_S`), a gateway counter 5 s (`METRIC_WAIT_S`) | The operator, 2026-12-01. What each waits for: written; no reason for the sizes was found (M3's driver waits 900 s for a person) | Who: the owner, so that a stuck step does not burn pod time. Why: each is meant to be longer than the thing it waits for, so that a step that is only slow does not end a good session. For the 300 s: stable power and network for the machine that drives the run, and someone present for the whole run. Where from: the operator's numbers; the actual waits were not collected |
+    | 24 | C7: a pod's download is too slow when the bytes left need more than 5/4 of the time to the start script's deadline less 60 s (`wait_weights` in `serve_engine.sh`; `WEIGHTS_ENGINE_ALLOWANCE_S` in the pool manager's `bootstrap.py`) | The operator, 2026-12-04 (PR #67; item 9). 60 s: a reason was written (under every engine start measured then). 5/4: what it is for was written (a download only a little short may run on); why that size: not | Who: the owner, so that a hopeless pod stops early. Why: the slack keeps it from stopping a download that could still finish. Known gap: a slow download can pass this check and still miss the start's deadline; that is a failed start too. Where from: the operator's numbers |
+
+    **Row 1's reason** (the operator's wording, to which the owner said "yes, keep 10 ms at
+    p95 for (b) and c2, with the reason as you wrote it"):
+    - Who needs it: the owner and the operator, as an alarm for gateway faults that the
+      median misses. On t4g.medium the median passed at 6.348 ms while the p95 forms read
+      14.502 and 16.163 ms (the rehearsal of 2026-12-10 on a0f7154, whose pair was also not
+      like-for-like). It is not a promise to customers: the README promises only the median.
+    - Why 10: a healthy gateway on this box (c8g.large) costs about 3 to 5 ms and noise adds
+      a few more, so 10 leaves room without hiding a fault.
+    - Where from: the plan's median figure, copied to p95 on 2026-12-01 and 2026-12-05. The
+      number was never derived.
+    - The risk that stays: a healthy 8B may still read over 10 ms on (b) roughly 3 to 15% of
+      the time (a rough estimate, the operator's note, not in the record). Such a reading is
+      judged by C10's rules like any other; this line excuses no miss.
+
+    **What the other answers mean** (the operator's reading):
+    - **The rehearsal stop binds the new work** (answer 2). If the free rehearsal on the
+      release that the 8B is to run on reads either form, (b) or c2, over 10.0 ms, or its
+      pair is invalid (not like-for-like by the paid rule, or a form missing), no paid 8B
+      starts. The first half is the owner's standing answer of 2026-12-10 (§7); the
+      invalid-pair half was the operator's addition and is now the owner's yes. The forms
+      stay recorded, not gated, by the driver (§7): the operator applies the stop before the
+      paid start.
+    - **c8g.large** (answer 3) stays through the next 8B and is reviewed right after that
+      8B's result.
+    - **Two broken measurements in one session** (answer 4, row 6). Two texts disagree.
+      CLAUDE.md, "Re-runs after a FAIL": an INVALID (test-client) re-run is not a gate FAIL,
+      and the same release may be re-measured after an invalid measurement. This section,
+      item 28 (item 3 says the same in other words): "If both attempts are invalid, C10 is
+      "not measured", which the driver records as a FAIL." Whether the same release may then run a new session is asked of the
+      owner when it happens. Whatever the answer, a "not measured" that was recorded as a
+      FAIL stays a FAIL.
+    - **C19's `Retry-After` maximum** (answer 5, row 11a) is planned to go from 240 to 120 s
+      in a later release, not the one the next 8B runs on, by its own PR with the owner's own
+      yes. Until then 240 stays in force. Why 120 (the operator's): a restarted manager gives
+      itself 120 s to take a pod back (`ADOPTION_DEADLINE_S`), so a longer "try again" is
+      wrong by our own rule; on the 8B, 240 is the answer from before PR #84, which this check
+      cannot catch. It is stricter. That constant's comment names "half of the 240 s ceiling"
+      and changes in the same PR.
+    - **Question A** (answer 6). "A test changes only to measure the right thing at least as
+      strictly" binds a limit from when its reason is written, never for stored runs. For the
+      rows above that is from this item on.
+
+    **Corrections the sheet made** (facts, no rule):
+    - B's guard and sampler cover (row 8) judge the 8B too. The operator's list of
+      2026-12-21 (part 1 of the untracked `rules-review.md`) named only the guard's 120 s,
+      and only for the 70B.
+    - The loop-lag limit (row 5c) did fire; that list said no cost was found. In 70B attempt 2
+      (2026-12-15) B's loop lag was over it in 2 of 3 repetitions (+1.230 and +1.290 ms over
+      the direct client's), flagged inputs beside three misses that stand. In the NO-GO of
+      2026-12-10 the pair was not like-for-like by it (9.469 against 7.981 + 1 ms), and the
+      m8g.medium rehearsal of that day was invalid by it (7.056 against 5.73 + 1 ms). Before a
+      paid 70B this needs work on the test client, not a looser number (the operator's note).
+    - Rows 14 to 24 were not in that list; the next 8B judges them too.
 
 The questions as first asked:
 
