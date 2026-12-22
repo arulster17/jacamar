@@ -31,9 +31,12 @@ numeric strings rejected). vLLM's `llama3_json` parser re-serialises the model's
 own JSON, so a quoted number in the arguments is the model's output, not the
 parser's.
 
-A failed item stores its raw tool calls and text (capped) and the expected call
-in `meta`, plus the parameter that failed, so a low score can be explained from
-the samples without re-running the model.
+Every answered item stores the scored reply as the server returned it in
+`meta["reply"]` (`reply_meta`), and the task's provenance holds the server's
+`/version` answer (`server_version`), which tells vLLM's Rust frontend from its
+Python one. A failed item also stores its raw tool calls and text (capped) and the
+expected call in `meta`, plus the parameter that failed, so a low score can be
+explained from the samples without re-running the model.
 
 `tool_calling_strict` is the same items and scoring with each tool sent in
 strict mode: `"strict": true` on the function and `additionalProperties: false`
@@ -63,7 +66,7 @@ from typing import Annotated, Any, ClassVar, Literal
 import yaml
 from pydantic import Field
 
-from loom_bench.quality.client import EvalRequestError, ToolCall
+from loom_bench.quality.client import ChatResult, EvalRequestError, ToolCall
 from loom_bench.quality.tasks.base import (
     Completion,
     EvalContext,
@@ -387,6 +390,24 @@ def failure_meta(
     return meta
 
 
+def reply_meta(res: ChatResult) -> dict[str, Any]:
+    """The scored reply as the server returned it, stored for every answered item.
+
+    Uncapped (`max_tokens` bounds it), so a call the tool parser left in the text can be
+    read exactly. `token_ids` is there only when the server returned them (the task's
+    `return_token_ids`): decoded with special tokens kept, they are what the model wrote
+    before any parser ran.
+    """
+    meta: dict[str, Any] = {
+        "content": res.message.get("content"),
+        "finish_reason": res.finish_reason,
+        "tool_calls": res.message.get("tool_calls"),
+    }
+    if res.token_ids is not None:
+        meta["token_ids"] = res.token_ids
+    return meta
+
+
 async def unconstrained_text(
     ctx: EvalContext, item: ToolItem, tools: list[dict[str, Any]], max_tokens: int
 ) -> dict[str, Any]:
@@ -419,6 +440,9 @@ class ToolCallingParams(TaskParams):
     categories: tuple[Category, ...] = ("simple", "multiple")
     limit: Annotated[int, Field(ge=1)] | None = None  # first N items of those categories
     max_tokens: Annotated[int, Field(ge=1)] = 512
+    # Ask for the scored reply's token ids (a vLLM request field) and store them. Off by
+    # default, so the request stays the same for servers that may reject the field.
+    return_token_ids: bool = False
 
 
 class ToolCallingTask(ParamTask[ToolCallingParams]):
@@ -436,6 +460,8 @@ class ToolCallingTask(ParamTask[ToolCallingParams]):
         if self.params.limit is not None:
             items = items[: self.params.limit]
 
+        server_version = await ctx.client.server_version()
+
         async def score(item: ToolItem) -> tuple[ItemResult, Completion | None]:
             tools = data.tools_for(item, strict=self.strict)
             content = item_hash(
@@ -447,12 +473,17 @@ class ToolCallingTask(ParamTask[ToolCallingParams]):
                     max_tokens=self.params.max_tokens,
                     tools=tools,
                     tool_choice="auto",
+                    return_token_ids=self.params.return_token_ids or None,  # None: not sent
                 )
             except EvalRequestError as e:
                 return failed_item(item.item_id, content, e), None
             match = check_call(res.tool_calls, item, data.functions[item.expected_name])
             text = res.text or "".join(c.arguments for c in res.tool_calls)
-            meta: dict[str, Any] = {"result": match.reason, "category": item.category}
+            meta: dict[str, Any] = {
+                "result": match.reason,
+                "category": item.category,
+                "reply": reply_meta(res),
+            }
             if not match.ok:
                 meta |= failure_meta(match, res.tool_calls, res.text, item)
                 if self.strict:
@@ -476,7 +507,8 @@ class ToolCallingTask(ParamTask[ToolCallingParams]):
                 "revision": str(data.version),
                 "sha256": data.sha256,
                 "license": "Apache-2.0",
-            }
+            },
+            "server_version": server_version,
         }
         if self.strict:
             out.provenance["tools"] = "strict: true, additionalProperties: false"

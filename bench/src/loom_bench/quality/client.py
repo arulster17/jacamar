@@ -42,6 +42,8 @@ class ChatResult:
     tool_calls: tuple[ToolCall, ...] = ()
     logprobs: dict[str, Any] | None = None
     usage: dict[str, Any] = field(default_factory=dict)
+    message: dict[str, Any] = field(default_factory=dict)  # as returned by the server
+    token_ids: list[int] | None = None  # vLLM, when asked with `return_token_ids`
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,9 +188,26 @@ class EvalClient:
                 tool_calls=calls,
                 logprobs=choice.get("logprobs"),
                 usage=data.get("usage") or {},
+                message=message,
+                token_ids=choice.get("token_ids"),
             )
         except (KeyError, IndexError, TypeError) as e:
             raise EvalRequestError("/chat/completions: malformed response") from e
+
+    async def server_version(self) -> dict[str, Any]:
+        """The JSON of the server's GET /version, or ``{"unavailable": reason}``.
+
+        vLLM's Rust frontend adds `rust_frontend_version` to it, its Python one does
+        not. Asked once with no retry, and never raises: it is a record, not a check.
+        """
+        try:
+            response = await self._http.get(f"{self.base_url.removesuffix('/v1')}/version")
+            if response.status_code != 200:
+                return {"unavailable": f"HTTP {response.status_code}"}
+            data = response.json()
+        except (httpx.HTTPError, ValueError) as e:
+            return {"unavailable": type(e).__name__}
+        return data if isinstance(data, dict) else {"unavailable": "not a JSON object"}
 
     async def complete(self, prompt: str, *, max_tokens: int, **params: Any) -> CompletionResult:
         body = self._body({"prompt": prompt, "max_tokens": max_tokens, **params})

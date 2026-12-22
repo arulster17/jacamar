@@ -42,7 +42,8 @@ class Completion:
 
     Native tasks on self-authored data keep a capped copy of a *failed* item's output
     in `ItemResult.meta` (see `clip`), so a low score can be explained from the stored
-    samples; passing items and third-party datasets store only hashes.
+    samples; passing items and third-party datasets store only hashes. The tool-calling
+    tasks also keep every item's reply (`tool_calling.reply_meta`).
     """
 
     item_id: str

@@ -419,7 +419,10 @@ async def test_tool_task_sends_tools_and_scores(tmp_path):
     assert sum(r.score for r in out.items) == 1.0
     assert by_id["s-timer-2"].meta["result"] == "missing_required_argument"
     assert by_id["s-timer-2"].meta["argument"] == "minutes"
+    # Every item keeps its scored reply; the capped output and expectation, failures only.
+    assert all(r.meta["reply"]["finish_reason"] == "tool_calls" for r in out.items)
     assert "output" not in by_id[target.item_id].meta
+    assert "expected" not in by_id[target.item_id].meta
 
 
 def test_check_call_names_the_failing_argument():
@@ -461,6 +464,87 @@ async def test_tool_task_stores_failed_output_and_expectation(tmp_path):
         "arguments": {"amount": [250], "from_currency": ["USD"], "to_currency": ["EUR"]},
     }
     assert "error" not in meta  # stored outputs never trip the request-error guard
+
+
+@pytest.mark.parametrize("kind", ["tool_calling", "tool_calling_strict"])
+@pytest.mark.parametrize("asked", [False, True])
+@pytest.mark.parametrize("supported", [False, True])
+async def test_tool_tasks_store_every_scored_reply(tmp_path, kind, asked, supported):
+    """A pass (item 0), a call the parser left as text and a wrong call each keep the
+    scored reply as returned; token ids only when asked for and returned."""
+    items = load_data().items[:3]
+    raw = _raw(items[1].expected_name, "{}") + " " * SAMPLE_CHARS  # longer than `clip` keeps
+    good = {"id": "c0", "type": "function", "function": {
+        "name": "get_weather", "arguments": '{"city": "porto", "unit": "celsius"}'}}  # fmt: skip
+    wrong = {"id": "c2", "type": "function", "function": {"name": "nope", "arguments": "{}"}}
+    replies = {
+        items[0].query: (None, [good], "tool_calls"),
+        items[1].query: (raw, [], "stop"),
+        items[2].query: ("", [wrong], "tool_calls"),
+    }
+    scored = []
+
+    def handler(request):
+        if request.url.path == "/version":
+            return httpx.Response(200, json={"version": "1"})
+        body = json.loads(request.content)
+        if body["tool_choice"] == "none":
+            assert "return_token_ids" not in body  # the diagnostic request is unchanged
+            return reply("diagnostic")
+        scored.append(body)
+        content, calls, finish = replies[body["messages"][0]["content"]]
+        choice = {"message": {"role": "assistant", "content": content, "tool_calls": calls},
+                  "finish_reason": finish}  # fmt: skip
+        if supported and body.get("return_token_ids"):
+            choice["token_ids"] = [128006, 5018, 128009]
+        return httpx.Response(200, json={"choices": [choice]})
+
+    params = {"limit": 3} | ({"return_token_ids": True} if asked else {})
+    async with fake_client(handler) as c:
+        out = await build_task(kind, "tc", params).run(EvalContext(client=c, workdir=tmp_path))
+    assert [r.score for r in out.items] == [1.0, 0.0, 0.0]
+    ids = {"token_ids": [128006, 5018, 128009]} if asked and supported else {}
+    for r, item in zip(out.items, items, strict=True):
+        content, calls, finish = replies[item.query]
+        want = {"content": content, "finish_reason": finish, "tool_calls": calls}
+        assert r.meta["reply"] == want | ids
+    assert len(scored) == 3
+    assert all(b.get("return_token_ids") == (True if asked else None) for b in scored)
+
+
+@pytest.mark.parametrize(
+    ("response", "want"),
+    [
+        (
+            httpx.Response(200, json={"version": "0.31", "rust_frontend_version": "0.31"}),
+            {"version": "0.31", "rust_frontend_version": "0.31"},
+        ),
+        (httpx.Response(200, json={"version": "0.30.0"}), {"version": "0.30.0"}),
+        (httpx.Response(404, json={"detail": "Not Found"}), {"unavailable": "HTTP 404"}),
+        (httpx.Response(200, text="<html>"), {"unavailable": "JSONDecodeError"}),
+        (httpx.Response(200, json=["0.30.0"]), {"unavailable": "not a JSON object"}),
+        (httpx.ConnectError("refused"), {"unavailable": "ConnectError"}),
+    ],
+)
+async def test_tool_task_records_the_server_version(tmp_path, response, want):
+    asked = []
+    answer = _tool_handler([], {})
+
+    def handler(request):
+        if request.method != "GET":
+            return answer(request)
+        asked.append(str(request.url))
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    async with fake_client(handler) as c:
+        out = await build_task("tool_calling", "tc", {"limit": 2}).run(
+            EvalContext(client=c, workdir=tmp_path)
+        )
+    assert asked == ["http://t/version"]  # once per eval, outside the /v1 prefix
+    assert out.provenance["server_version"] == want
+    assert len(out.items) == 2 and not any("error" in r.meta for r in out.items)
 
 
 # ---------------------------------------------------------------- tool_calling_strict

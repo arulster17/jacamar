@@ -144,6 +144,8 @@ async def test_tool_tasks_run_every_v2_item_on_the_mock_and_never_pair_with_v1(c
         assert run.version == version and len(run.items) == 135
         assert not [i.item_id for i in run.items if "error" in i.meta], name
         assert run.provenance["dataset"]["revision"] == "2"
+        assert "version" in run.provenance["server_version"]  # the mock's GET /version
+        assert all(i.meta["reply"]["finish_reason"] for i in run.items)
     decision = gate_against_baseline(suite_result_of(res), suite_result_of(res), TOOL_SUITE)
     assert {t.task: t.verdict for t in decision.tasks} == {
         "tool_calling": Verdict.PASS,

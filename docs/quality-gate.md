@@ -777,7 +777,14 @@ self-authored data keep a capped copy (`clip`, 2000 characters per string) of ea
 *failed* item's output in its `meta`: tool_calling the raw tool calls and text, the
 expected call and the parameter that failed; json_schema the raw reply and the main schema
 violation. A low score can then be explained from the samples (a quoted `"250"` for a
-number parameter shows as such) without re-running the model. Each config's `samples.json` keeps its
+number parameter shows as such) without re-running the model. The two tool-calling tasks
+also keep every answered item's scored reply, uncapped, in `meta["reply"]`: `content`,
+`finish_reason` and `tool_calls` as the server returned them, plus `token_ids` when the
+task sets `params: {return_token_ids: true}` (off by default; a vLLM request field) and the
+server returns them. Their provenance holds the server's `GET /version` answer
+(`server_version`, or `{"unavailable": reason}`): `rust_frontend_version` is in it only
+when vLLM's Rust frontend answered. None of this is scored. With replicates, the kept
+replies are the first pass's. Each config's `samples.json` keeps its
 divergence (with the config hash of the reference it was scored on) or its self-divergence,
 so `bench quality gate` re-decides with the same divergence and the same reported floor; a
 divergence scored on another baseline's reference is not reused (the divergence check is
