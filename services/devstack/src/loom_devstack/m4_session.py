@@ -135,8 +135,9 @@ MICROS_PER_USD = 1_000_000
 # work (Recommended)" (its description as shown begins: "Its own cap, calendar and money
 # start point; M4's record stays closed as FAILED."). So this driver now runs the new work:
 # its own cap per track, its own guard, its own money start point (`START_FILE`, never M4's
-# `M4_START_FILE`), and no January block of its own (the guard is built for one month,
-# `TRACK_GUARD_MONTH`, and a start whose session could pass that month's end is refused,
+# `M4_START_FILE`), and no calendar block of its own (since the owner's decision of
+# 2026-12-22, spec §9 item 35, the guard is not pinned to a month; a start whose session
+# could pass the end of the current UTC month is refused,
 # `m4_acceptance.guard_month_problems`). M4's constants below (`M4_CAP_USD`,
 # `SERVING_GUARD_USD`, `FP8_SMOKE_CAP_USD`'s hold-out) are M4's history: no step of the new
 # work is admitted under them. The owner's context of the same day, exact: "I do not need
@@ -175,52 +176,43 @@ TRACK_CAP_REASON: dict[str, str] = {
     )
 }
 # The 8B serving file's monthly spend guard (`spend.monthly_cap_usd` in
-# deploy/serving.m4-8b.yaml): $11.00. The owner's answer in the question form of
-# 2026-12-20, to "8B track only: what is the pool manager's monthly spend guard in the 8B
-# serving file? ...": "Equal to the cap (Recommended)" (the option's description, the
-# operator's wording shown to the owner: "With an $11 cap: $11.00 if the release is built
-# for January, $31.85 if for December (20.84 already counted + 11; re-read before it is
-# written)."). This release is built for
-# January 2027 (`TRACK_GUARD_MONTH`); the December figure (31.85) is not built.
+# deploy/serving.m4-8b.yaml): $50.00, in any month. The owner's decision of 2026-12-22
+# (spec §9 item 35): typed, "set the manager's monthly guard to $50 and remove the month
+# check, so the release can start in any month; the prepaid balance stays the hard
+# ceiling, as I accepted for a lost manager on 2026-12-04", and in the question form, "$50,
+# as I proposed". It replaces the answer of 2026-12-20, "Equal to the cap (Recommended)"
+# ($11.00, built for January 2027 only; spec §9 items 32 and 33). The driver's $11 track
+# cap (`TRACK_CAP_USD`) is unchanged: it counts from the new work's start, not the month.
 # Who needs it: the pool manager, whose guard is the only check on the creates it starts
 # itself (a second pod after a failed bootstrap, a replacement for a lost ready pod).
-# Where it comes from: equal to the cap, $11, for a month that holds none of the new
-# work's spend from an earlier month. The arithmetic (test_devstack_nw_money.py redoes it):
-# - The wake is admitted. C0 admits a session only when new-work-to-date + its plan
-#   (4.127667) <= 11, so the month-to-date before the wake is at most 11 - 4.127667 =
-#   6.872333; the manager reserves the listed price x `lease_ttl_s` for the create
+# Where it comes from: the owner's number. The arithmetic (test_devstack_nw_money.py redoes
+# it):
+# - The wake is admitted, in December too. The manager counts every priced `serving_pods`
+#   row of the UTC month, so December already holds M4's spend ($20.84, read on
+#   2026-12-22). C0 admits a session only when new-work-to-date + its plan (4.127667) <=
+#   11, so the month-to-date before the wake is at most 20.84 + 11 - 4.127667 = 27.712333;
+#   the manager reserves the listed price x `lease_ttl_s` for the create
 #   (`loom_poolmgr.spend.guard_allows`, called by `manager._try_create` with the price
 #   book's listed price, no disk): 1.09 x 1200 s / 3600 = 0.363333 at bench/prices.yaml's
 #   l40s-x1 $1.09/h, and at most 1.16 x 1200 s / 3600 = 0.386667 at the price ceiling:
-#   6.872333 + 0.386667 = 7.259 <= 11.
-# - One lost-manager case stays inside the serving balance (about $29.28 at M4's late
-#   re-read, 2026-12-16). The manager's own create passes at a month-to-date of at most
-#   11 - 0.363333 (the listed price's reserve, the smaller, so the later create) = 10.636667,
-#   and the reaper's tail adds 1.16 x 9000 s / 3600 = 2.90: the month ends at most at
-#   13.536667; with RunPod billing 0.5% above the count (C18's limit), 13.604350 <= 29.28,
-#   $2.60 over the guard. (The form shown to the owner, the option's description in the
-#   operator's wording, said "about $2.58 over the guard": it took the
-#   reserve at the price ceiling, rounded to 0.39, (11 - 0.39 + 2.90) x 1.005 = 13.578;
-#   the manager reserves the listed price, 0.363333, which lets its last create pass a
-#   little later, so 2.60 is the worst case. Both are inside the balance.)
-# C0 and the probe check that the 8B file holds exactly this value, in that month only.
-TRACK_GUARD_USD: dict[str, Decimal] = {"8b": Decimal("11.00")}
-# The UTC month the 8B guard was built for (year, month). The refusal in every other month
-# is the operator's gate, with the owner's yes of 2026-12-21 (spec §9 item 33: "January
-# only, labelled mine (Recommended)"); it is not M4's rule and is stricter than the owner's
-# words of 2026-12-20 ("No, January is fine (Recommended)"). Who needs it: the owner, whose
-# guard choice ("Equal to the cap (Recommended)": the manager can never out-spend the
-# driver's $11) holds only inside one calendar month: the manager's guard counts the
-# calendar month, so the same file in another month is a different rule. Where it comes
-# from: the form shown to the owner (the option's description, the operator's wording:
-# "$11.00 if the release is built for January") and the operator's build choice for
-# January 2027. C0 and the probe refuse in any other month: December (the release is not
-# built for it; it would have needed 31.85, by that description), and February and later until
-# a small PR with the owner's yes sets that month and its guard. A start whose session
-# could run past the end of this month is refused too (`m4_acceptance.guard_month_problems`,
-# the owner's answer of 2026-12-21, "Refuse near month end (Recommended)", which names C0;
-# the probe's refusal is the operator's reading of it).
-TRACK_GUARD_MONTH: dict[str, tuple[int, int]] = {"8b": (2027, 1)}
+#   27.712333 + 0.386667 = 28.099 <= 50. ($11 would refuse even December's first wake.)
+# - The guard no longer keeps a lost manager inside the serving balance. The manager's own
+#   create passes at a month-to-date of at most 50 - 0.363333 = 49.636667, and the
+#   reaper's tail adds 1.16 x 9000 s / 3600 = 2.90: 52.536667 counted, 52.80 with RunPod
+#   billing 0.5% above the count (C18's limit). That is above the most the serving
+#   account may hold at C0 (`SERVING_BALANCE_MAX_USD`, $50), so in such a case the prepaid
+#   balance, not the guard, is the ceiling: the owner's decision of 2026-12-22. That
+#   RunPod stops pods at a $0 balance is not measured. The operator's estimates told to
+#   the owner with the question: one orphaned pod, about $13.97 ((11 + 2.90) x 1.005);
+#   repeated manager creates after the driver is lost, about $31.86 of the new work's in
+#   December 2026 ((52.536667 - 20.84) x 1.005), and the whole balance in a fresh month.
+# C0 and the probe check that the 8B file holds exactly this value; they no longer refuse
+# by calendar month, and no longer lower the value by the new work's spend in earlier
+# months (both removed by the owner's decision of 2026-12-22: "Yes, remove it
+# (Recommended)" for the earlier-months ceiling). A start whose session could run past the
+# end of the current UTC month is still refused (`m4_acceptance.guard_month_problems`: the
+# owner's answer of 2026-12-22, "Keep, for the current month (Recommended)").
+TRACK_GUARD_USD: dict[str, Decimal] = {"8b": Decimal("50.00")}
 # The 70B track: no cap and no guard. The owner, 2026-12-20, exact: "The 70B track's cap is
 # decided later, when its hold lifts." Until a code change with the owner's yes sets them,
 # the 70B phase, its plan and the FP8 smoke's bookkeeping refuse with this text (M4's
@@ -642,9 +634,10 @@ def open_cap_micros(to_date_micros: int, *, smoke_runs_left: int, cap_micros: in
     the cap. The exceptions are the creates the manager starts on its own (§6 "Lost
     manager"): a second create after a failed bootstrap, and a replacement after a ready
     pod is lost mid-session. If the manager is then lost before that pod reaches
-    `ssh_online`, its reaper tail is not priced here; the serving guard (`TRACK_GUARD_USD`,
-    $11.00 in the 8B file) keeps one such case inside the serving balance (P5).
-    (M4's rule was the same with M4's $52.50 cap and its smoke runs held out.)"""
+    `ssh_online`, its reaper tail is not priced here. Since the owner's decision of
+    2026-12-22 (spec §9 item 35) the 8B file's guard (`TRACK_GUARD_USD`, $50.00) no longer
+    keeps such a case inside the serving balance: the prepaid balance is then the ceiling
+    (P5). (M4's rule was the same with M4's $52.50 cap and its smoke runs held out.)"""
     held = smoke_runs_left * usd_micros(FP8_SMOKE_CAP_USD)
     return cap_micros - to_date_micros - held
 

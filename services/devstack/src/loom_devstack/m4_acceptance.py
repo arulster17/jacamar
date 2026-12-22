@@ -69,11 +69,11 @@ The driver runs the new work (spec §9 items 32 and 33), not M4: its cap is the 
 (`m4_session.TRACK_CAP_USD`: the 8B track's $11, the owner's answer of 2026-12-20; the 70B
 track has none, so every 70B step refuses, `TRACK_70B_NOT_SET`); its open cap is that cap −
 the new work's to-date (no FP8 smoke money held out in the 8B track). The 8B serving file's
-guard must be exactly `m4_session.TRACK_GUARD_USD`, $11.00, in the UTC month it was built
-for (`TRACK_GUARD_MONTH`, 2027-01; the refusal in any other month is the operator's gate,
-with the owner's yes of 2026-12-21), and a paid start whose session could run past that
-month's end is refused (`guard_month_problems`; the owner's answer of 2026-12-21 names C0,
-and the trial pod's refusal is the operator's reading of it). M4's own figures ($52.50 cap, $29.50
+guard must be exactly `m4_session.TRACK_GUARD_USD`, $50.00, in any month (the owner's
+decision of 2026-12-22, spec §9 item 35), and a paid start whose session could run past the
+end of the current UTC month is refused (`guard_month_problems`; the owner's answer of
+2026-12-21 names C0, the trial pod's refusal is the operator's reading of it, and the
+owner's answer of 2026-12-22 keeps it for the current month). M4's own figures ($52.50 cap, $29.50
 guard) are M4's history (`M4_CAP_USD`, `SERVING_GUARD_USD`). Stop rules (§3), all enforced
 here or in `m4_session.SessionCtx`: the budget before each step (live pods x (planned
 length + `lease_ttl_s`) within the open cap, a step that creates a pod counting it for
@@ -154,7 +154,6 @@ from loom_devstack.m4_session import (
     TIME_BOX_S,
     TRACK_70B_NOT_SET,
     TRACK_CAP_REASON,
-    TRACK_GUARD_MONTH,
     TRACK_GUARD_USD,
     Deposit,
     Inconclusive,
@@ -170,7 +169,6 @@ from loom_devstack.m4_session import (
     SmokeStart,
     StopRequested,
     Timing,
-    billed_micros,
     c5b_problems,
     companion_join_s,
     expected_items,
@@ -1001,11 +999,9 @@ def check_serving(
     phase: str,
     *,
     elastic_ip: str | None,
-    earlier_months_micros: int,
-    now: dt.datetime,
 ) -> list[str]:
     """§3 "Serving files", §4 C0: the serving file the manager runs is the phase's, with
-    the new work's guard for its track and month (`check_guard`)."""
+    the new work's guard for its track (`check_guard`)."""
     out: list[str] = []
     if phase == "rehearse":
         if cfg.provider == "runpod":
@@ -1035,91 +1031,65 @@ def check_serving(
     for name, (got, exp) in want.items():
         if got != exp:
             out.append(f"{name} is {got}, not {exp}")
-    out += check_guard(
-        cfg.spend.monthly_cap_usd, phase, earlier_months_micros=earlier_months_micros, now=now
-    )
+    out += check_guard(cfg.spend.monthly_cap_usd, phase)
     return out
 
 
-def check_guard(
-    monthly_cap_usd: Any, phase: str, *, earlier_months_micros: int, now: dt.datetime
-) -> list[str]:
-    """The serving file's guard for the new work (§3 "Serving files"; the owner's answer
-    of 2026-12-20, "Equal to the cap (Recommended)"). The 70B track has none
-    (`TRACK_70B_NOT_SET`): refused. The 8B track's: exactly `TRACK_GUARD_USD` ($11.00),
-    only in the UTC month it was built for (`TRACK_GUARD_MONTH`, 2027-01), and at most the
-    guard less the new work's spend in earlier UTC months, which the manager's guard cannot
-    see (as M4's check, with the new work's start). In any other month C0 and the probe
-    refuse: the operator's gate, with the owner's yes of 2026-12-21 ("January only,
-    labelled mine (Recommended)", spec §9 item 33), not M4's rule. December would have
-    needed 31.85 (M4's $20.84 already counted in the month); a February run needs a small
-    PR with the owner's yes that sets the new month and its guard (at most $11 less the new
-    work's spend before that month)."""
+def check_guard(monthly_cap_usd: Any, phase: str) -> list[str]:
+    """The serving file's guard for the new work (§3 "Serving files"). The 70B track has
+    none (`TRACK_70B_NOT_SET`): refused. The 8B track's: exactly `TRACK_GUARD_USD` ($50.00),
+    in any month: the owner's decision of 2026-12-22 (spec §9 item 35), "$50, as I
+    proposed", which removed the month check (until then: $11.00, January 2027 only, the
+    owner's answers of 2026-12-20 and 2026-12-21, items 32 and 33) and, "Yes, remove it
+    (Recommended)", the ceiling of the guard less the new work's spend in earlier UTC
+    months."""
     track = track_of(phase)
     want = TRACK_GUARD_USD.get(track)
-    month = TRACK_GUARD_MONTH.get(track)
-    if want is None or month is None:
+    if want is None:
         return [TRACK_70B_NOT_SET]
-    out: list[str] = []
-    guard = usd_micros(monthly_cap_usd)
-    if guard != usd_micros(want):
-        out.append(
+    if usd_micros(monthly_cap_usd) != usd_micros(want):
+        return [
             f"spend.monthly_cap_usd {monthly_cap_usd} is not the new work's {track} guard"
-            f" ${want} (m4_session.TRACK_GUARD_USD, the owner's answer of 2026-12-20, \"Equal"
-            ' to the cap (Recommended)")'
-        )
-    at = now.astimezone(dt.UTC)
-    if (at.year, at.month) != month:
-        out.append(
-            f"the {track} guard ${want} was built for the UTC month {month[0]}-{month[1]:02d}"
-            f" only, and it is {at.year}-{at.month:02d}: the manager's guard counts the"
-            " calendar month, so another month needs its own guard, set by a code change"
-            " with the owner's yes (m4_session.TRACK_GUARD_MONTH; the operator's gate, with"
-            " the owner's yes of 2026-12-21)"
-        )
-    ceiling = usd_micros(want) - earlier_months_micros
-    if guard > ceiling:
-        out.append(
-            f"spend.monthly_cap_usd {monthly_cap_usd} > ${usd(ceiling)} (the guard ${want}"
-            " less the new work's spend in earlier UTC months, which the guard cannot see)"
-        )
-    return out
+            f" ${want} (m4_session.TRACK_GUARD_USD, the owner's decision of 2026-12-22,"
+            ' "$50, as I proposed")'
+        ]
+    return []
 
 
-def guard_month_end(phase: str) -> dt.datetime | None:
-    """The first instant after the UTC month the phase's track's guard was built for
-    (`TRACK_GUARD_MONTH`): 2027-02-01T00:00Z for the 8B track. None: no guard month (the
-    70B track, refused elsewhere)."""
-    month = TRACK_GUARD_MONTH.get(track_of(phase))
-    if month is None:
+def guard_month_end(phase: str, now: dt.datetime) -> dt.datetime | None:
+    """The first instant after the UTC month that holds `now`: the end of the month the
+    manager's guard is counting. None when the phase's track has no guard (the 70B track,
+    refused elsewhere)."""
+    if TRACK_GUARD_USD.get(track_of(phase)) is None:
         return None
-    year, mon = month
-    return dt.datetime(year + mon // 12, mon % 12 + 1, 1, tzinfo=dt.UTC)
+    at = now.astimezone(dt.UTC)
+    return dt.datetime(at.year + at.month // 12, at.month % 12 + 1, 1, tzinfo=dt.UTC)
 
 
 def guard_month_problems(
     phase: str, now: dt.datetime, *, time_box_s: float, lease_ttl_s: float
 ) -> list[str]:
     """A paid start (an 8B C0, the trial pod's preflight) is refused when its session could
-    still have a pod after the end of the guard's month: `now` + the time box + `lease_ttl_s`
-    (the session's plan, 12,810 s for the 8B) + the reaper's tail (`REAPER_TAIL_S`, 9000 s:
-    a manager lost before its pod's container starts, §6 "Lost manager") later than
-    `guard_month_end`. Exactly at the end is admitted (no pod time falls in the next month).
-    Why: the manager's guard counts the calendar month, so in the next month its count
-    starts again at 0 and the $11 guard no longer limits the pods it creates on its own.
-    Who needs it and where it comes from: the owner's answer of 2026-12-21, "Refuse near
-    month end (Recommended)" (spec §9 item 33), whose option's description names "C0" and
-    "now + the session's plan (12,810 s, about 3.6 h) + the reaper's tail"; applying it to
-    the trial pod's preflight too, with the probe's own time box, is the operator's reading
-    of that answer (stricter: the trial pod's creates count against the same guard). Where
-    it is checked (at the start and again right before the start is recorded) and that a
-    horizon exactly at the month's end is admitted are the operator's readings too; every
-    figure is an existing constant
-    (`TIME_BOX_S`, the serving file's `lease_ttl_s`, `REAPER_TAIL_S`), no new number. For
-    the 8B the last admitted start is 6 h 3 min 30 s before the month's end
-    (2027-01-31T17:56:30Z); the option's cost line ("the last 4 hours or so") left the
-    reaper's tail out."""
-    end = guard_month_end(phase)
+    still have a pod after the end of the current UTC month: `now` + the time box +
+    `lease_ttl_s` (the session's plan, 12,810 s for the 8B) + the reaper's tail
+    (`REAPER_TAIL_S`, 9000 s: a manager lost before its pod's container starts, §6 "Lost
+    manager") later than `guard_month_end(phase, now)`. Exactly at the end is admitted (no
+    pod time falls in the next month). Why: the manager's guard counts the calendar month,
+    so in the next month its count starts again at 0 and the guard no longer counts the
+    session's earlier pods. Who needs it and where it comes from: the owner's answer of
+    2026-12-21, "Refuse near month end (Recommended)" (spec §9 item 33), whose option's
+    description names "C0" and "now + the session's plan (12,810 s, about 3.6 h) + the
+    reaper's tail", kept for the current month in every month by the owner's answer of
+    2026-12-22, "Keep, for the current month (Recommended)" (spec §9 item 35; until then
+    the month was the guard's pinned month, January 2027). Applying it to the trial pod's
+    preflight too, with the probe's own time box, is the operator's reading of the 2026-12-21
+    answer (stricter: the trial pod's creates count against the same guard). Where it is
+    checked (at the start and again right before the start is recorded) and that a horizon
+    exactly at the month's end is admitted are the operator's readings too; every figure is
+    an existing constant (`TIME_BOX_S`, the serving file's `lease_ttl_s`, `REAPER_TAIL_S`),
+    no new number. For the 8B the last admitted start is 6 h 3 min 30 s before the end of
+    each month (2026-12-31T17:56:30Z in December 2026)."""
+    end = guard_month_end(phase, now)
     if end is None:
         return []
     span = time_box_s + lease_ttl_s + REAPER_TAIL_S
@@ -1128,11 +1098,11 @@ def guard_month_problems(
         return []
     return [
         f"a session started now could still have a pod after {end.isoformat()}, the end of"
-        f" the guard's month: now {now.astimezone(dt.UTC).isoformat()} + the time box"
-        f" {time_box_s:.0f} s + lease_ttl_s {lease_ttl_s:.0f} s + the reaper's tail"
-        f" {REAPER_TAIL_S:.0f} s = {horizon.isoformat()}; in the next month the manager's"
-        " guard counts from 0 (the owner's answer of 2026-12-21, \"Refuse near month end"
-        ' (Recommended)")'
+        f" the guard's month (the current UTC month): now {now.astimezone(dt.UTC).isoformat()}"
+        f" + the time box {time_box_s:.0f} s + lease_ttl_s {lease_ttl_s:.0f} s + the reaper's"
+        f" tail {REAPER_TAIL_S:.0f} s = {horizon.isoformat()}; in the next month the manager's"
+        " guard counts from 0 (the owner's answers of 2026-12-21, \"Refuse near month end"
+        ' (Recommended)", and of 2026-12-22, "Keep, for the current month (Recommended)")'
     ]
 
 
@@ -1247,15 +1217,6 @@ def fetch_text(url: str) -> str:
     import httpx
 
     return httpx.get(url, timeout=10, trust_env=False).text
-
-
-def earlier_months_micros(rows: Iterable[PodRow], start: M4Start, now: dt.datetime) -> int:
-    """The new work's `serving_pods` spend (since its start, `START_FILE`) before this UTC
-    month (the guard cannot see it, §6)."""
-    if start.started_at is None:
-        return 0
-    month = now.astimezone(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return sum(billed_micros(r, since=start.started_at, now=month) for r in rows)
 
 
 def memory_numbers() -> dict[str, Any]:
@@ -1486,15 +1447,14 @@ def c0(ctx: SessionCtx, res: ItemResult) -> None:
             ctx.serving,
             phase,
             elastic_ip=args.elastic_ip,
-            earlier_months_micros=earlier_months_micros(rows, ctx.start, now),
-            now=now,
         )
     else:
         problems.append("the serving file could not be read from the poolmgr container")
     if paid:
-        # The guard's month must hold the whole session (the owner's answer of 2026-12-21,
-        # "Refuse near month end (Recommended)"); checked again right before the start is
-        # recorded, after the balance read.
+        # The current UTC month must hold the whole session (the owner's answers of
+        # 2026-12-21, "Refuse near month end (Recommended)", and 2026-12-22, "Keep, for the
+        # current month (Recommended)"); checked again right before the start is recorded,
+        # after the balance read.
         problems += guard_month_problems(
             phase, now, time_box_s=TIME_BOX_S[phase], lease_ttl_s=ctx.timing.lease_ttl_s
         )
