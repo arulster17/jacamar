@@ -95,8 +95,9 @@ sends its OK mail after the first deploy. One still in ALARM then is a real faul
   sandbox's default API version; note its signing secret `whsec_...`. Details and the
   resend procedure: [runbook-stripe.md](runbook-stripe.md). The endpoint may be registered
   before the box exists (Stripe retries until it answers).
-- **Google**: nothing to set up. Google sign-in was dropped on 2026-12-20; sign-in is by
-  email link only, and the web app reads no Google variable
+- **Google**: nothing to set up. Google sign-in was dropped on 2026-12-20; on a release
+  that carries PR #170, sign-in is by email link only, and the web app reads no Google
+  variable
   ([phase1-contracts.md](phase1-contracts.md) §2).
 - The Stripe sandbox's public business name is set in the Stripe dashboard.
 

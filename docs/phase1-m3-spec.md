@@ -1502,10 +1502,10 @@ Configured for production: `AUTH_URL=https://<domain>`, `AUTH_SECRET`,
 `LOOM_INTERNAL_TOKEN`; the gateway's `LOOM_CORS_ORIGINS=https://<domain>`. The values that
 carry the domain or the name are rendered by `loom-deploy` from the site parameter (§6.11).
 The CSP already allows `https://checkout.stripe.com`. Google sign-in was dropped on
-2026-12-20: sign-in is by email link only, `AUTH_GOOGLE_ID`/`_SECRET` (on this list until
-then) are no longer set (the web app reads no Google variable, contracts §2), and the
-CSP no longer allows Google's sign-in page. `loom-deploy` from a release that carries
-commit 79e1ecc (PR #170, merged into `main` as eb977cf on 2026-12-20) or later renders no
+2026-12-20, in commit 79e1ecc (PR #170, merged into `main` as eb977cf the same day). In a
+release that carries that commit, sign-in is by email link only, `AUTH_GOOGLE_ID`/`_SECRET`
+(on this list until then) are no longer set (the web app reads no Google variable,
+contracts §2), the CSP no longer allows Google's sign-in page, and `loom-deploy` renders no
 Google variable (contracts §13); an older release's `loom-deploy` renders
 `AUTH_GOOGLE_ID`/`_SECRET` when the `auth` secret holds both keys.
 
