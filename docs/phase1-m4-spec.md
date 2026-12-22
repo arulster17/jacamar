@@ -657,7 +657,7 @@ playground.
   change the bullet above names is made: the new work counts from its own start
   (`new-work-start.json`: its start, its baseline balance read at its first paid start
   with its time, and its recorded deposits), never from M4's 2026-12-05 baseline, so
-  C0, C18 and `teardown-money` no longer need RunPod's bill to reach back to December.
+  C0, C18 and `teardown-money` no longer need RunPod's bill to reach back to M4's baseline.
   **Since 2026-12-22 (§9 item 35) no month is pinned:** the 8B file's guard is $50.00
   (`TRACK_GUARD_USD`) in any month, and C0 and the probe no longer refuse by calendar
   month or lower the guard by the new work's spend in earlier months (the owner: "remove
@@ -1688,8 +1688,9 @@ the open cap is the rule of PR #37: $52.50 − M4-to-date − $1.25 × r, r the 
 smoke runs not yet used (2 before the first, so $50.00; `MAX_SMOKE_RUNS`; a pass no
 longer sets r to 0, §9 answer 21), with the cost of every run that got a pod in
 M4-to-date; `SERVING_GUARD_USD` is $29.50 (§9 Q24), and the serving files'
-`monthly_cap_usd` must equal it and be at most it less M4's spend in earlier months (the
-committed files hold 29.5).
+`monthly_cap_usd` must equal it and be at most it less M4's spend in earlier months (M4's
+rule; the committed 70B file still holds 29.5, and the 8B file holds the new work's
+`TRACK_GUARD_USD`, $50.00 since §9 item 35).
 `SERVING_BALANCE_MAX_USD` is $50, the most C0's MANUAL half accepts for the serving
 balance (P5, §9 Q8); the least is the session's `plan` estimate. `REAPER_TAIL_S` (2.5 h:
 the reaper's `SERVING_MIN_AGE`, imported from `runpod_reaper_lambda.py`, and two runs of
