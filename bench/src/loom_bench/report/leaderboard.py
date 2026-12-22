@@ -415,8 +415,8 @@ def quality_verified(r: ConfigResult) -> bool:
 
 
 def headline_row(rows: Sequence[LeaderboardRow]) -> LeaderboardRow | None:
-    """The config whose cost is quoted for one board, by the site's index and pricing
-    pages, the summary and the competitiveness view alike: one rule everywhere.
+    """The config whose cost is quoted for one board, by the summary and the
+    competitiveness view alike: one rule everywhere.
 
     Rank 1 when any config is ranked. Otherwise the cheapest untrusted config whose
     quality does not keep it out (the gate's BF16 reference, a pass, or a review the

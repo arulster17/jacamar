@@ -1,14 +1,10 @@
-# Waitlist (dropped)
+# Waitlist (removed)
 
-The waitlist was dropped (the owner's decision, 2026-12-20), together with the results
-site it was part of ([site.md](site.md)). There is no waitlist form, no backend and no
-signups to count.
+The waitlist was dropped on 2026-12-20 (the owner's decision), together with the results
+site it was part of ([site.md](site.md)). There is no waitlist form and no backend. Its
+code (`add_waitlist_signup`, the `bench waitlist count` command and its tests) was removed
+in the change that cut this page down.
 
-The bench test `test_repo_waitlist_doc_has_an_empty_table`
-(`bench/tests/site/test_site_waitlist.py`) still reads this file: it looks for the words
-"No waitlist backend is live yet" and the empty table below. Both stay because that test
-reads them; they are not a plan. Whether the leftover waitlist code (and this test) is
-removed is not decided yet (an open question to the owner).
-
-| Date | Count | Source |
-|---|---|---|
+What remains: the `waitlist_signups` table in the bench results store, its model
+(`bench/src/loom_bench/store/models.py`) and its migration are kept as they are; nothing
+writes to the table.

@@ -1,7 +1,7 @@
 # Runbook: Phase 0 GPU runs on AWS
 
 Operating the Benchmark Lab against real GPUs: preflight, running, watching spend,
-incidents, reproducing, publishing and tearing everything down. One-time account setup
+incidents, reproducing, backing up results and tearing everything down. One-time account setup
 (quotas, HF token secret, Terraform, runner policy, `AwsSettings`) is in
 [aws-setup.md](aws-setup.md); do that first.
 
@@ -291,29 +291,16 @@ new experiment `<name>--reproduce` on the same provider (so an AWS reproduction 
 a host, is planned and capped like any run), and compares by config hash: exit 0 within
 normal variance, 6 outside or when the config hash no longer matches the original's. `bench report` prints the command for each result.
 
-## 6. Publishing results
+## 6. Backing up results
 
-1. Back up the results database; it is the only copy of the runs:
+Back up the results database; it is the only copy of the runs:
 
-   ```sh
-   docker compose exec postgres pg_dump -U loom loom > loom-$(date +%F).sql
-   ```
+```sh
+docker compose exec postgres pg_dump -U loom loom > loom-$(date +%F).sql
+```
 
-2. Pin the experiments to publish by full id in `site/config.yaml`
-   (`publish.experiments`), then export exactly those (with `-e` the snapshot is a
-   preview; the deploy workflow's `bench site build --require-pinned` refuses it):
-
-   ```sh
-   uv run bench site export --out site/data      # the pinned experiments
-   uv run bench site build
-   python -m http.server 8000 --directory site/_build
-   ```
-
-3. Review the numbers, warnings and provenance links, then commit `site/data/` on a
-   branch and open a pull request. Merging to `main` runs `.github/workflows/site.yml`,
-   which deploys to GitHub Pages once Pages is enabled ([site.md](site.md#deployment)).
-
-Snapshots publish experiment specs and provenance in full: keep secrets out of them.
+Results are not published as a site: the static results site was dropped on 2026-12-20
+and its code removed ([site.md](site.md)). Reports come from `bench report`.
 
 ## 7. The Qwen3-8B g6e.xlarge on-demand run (ran 2026-10-10/11)
 

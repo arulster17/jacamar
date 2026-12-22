@@ -83,17 +83,6 @@ def test_malformed_experiment_ids(db, args):
     assert_invalid(invoke(*args, "--db", db), f"not an experiment id: '{NOT_AN_ID}'")
 
 
-def test_site_export_of_an_unknown_experiment(db, tmp_path):
-    missing = "00000000-0000-0000-0000-000000000001"
-    result = invoke("site", "export", "-e", missing, "--out", tmp_path / "snap", "--db", db)
-    assert_invalid(result, f"no experiment {missing}")
-
-
-def test_site_build_without_a_snapshot(tmp_path):
-    result = invoke("site", "build", "--data", tmp_path / "none", "--out", tmp_path / "out")
-    assert_invalid(result, "cannot build the site")
-
-
 def test_unknown_quality_suite(tmp_path):
     result = invoke(
         "quality", "run", "no-such-suite", "--base-url", "http://127.0.0.1:1/v1", "--model", "m"
@@ -140,8 +129,6 @@ EXPERIMENT = "<experiment yaml>"
         ("reap", "--dry-run"),
         ("db", "upgrade"),
         ("quality", "gate", "--baseline", "a", "--candidate", "b"),
-        ("site", "export", "-e", NOT_AN_ID),
-        ("waitlist", "count", "--no-record"),
     ],
 )
 def test_unreachable_database_is_one_clean_line(tmp_path, monkeypatch, args):
