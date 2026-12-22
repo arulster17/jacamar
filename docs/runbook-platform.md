@@ -2,7 +2,7 @@
 
 Operating the platform (gateway, billing, web, pool manager, Redis, Prometheus, Grafana
 behind Caddy) on one EC2 box with RDS: Stage B from `terraform apply` to teardown, the
-deploy, the P4 rule, rollback, secrets, the Stripe endpoint, SES, Google, the alarm test.
+deploy, the P4 rule, rollback, secrets, the Stripe endpoint, SES, the alarm test.
 The design is [phase1-m3-spec.md](phase1-m3-spec.md) (§4, §6, §10); the interfaces are
 [phase1-contracts.md](phase1-contracts.md) §2. The pod CA is
 [runbook-pod-ca.md](runbook-pod-ca.md), Stripe is [runbook-stripe.md](runbook-stripe.md).
@@ -77,7 +77,7 @@ the other alarms whose missing data is breaching and whose metric only the runni
 publishes (P3, G3, S5). That is expected: acknowledge those mails and check that each
 sends its OK mail after the first deploy. One still in ALARM then is a real fault.
 
-## 3. DNS, SES, Stripe, Google (B3, B7, B24)
+## 3. DNS, SES, Stripe (B3, B7, B24)
 
 - **DNS** (B3): if `route53_zone_id` was set Terraform wrote the records; otherwise create
   the ones `terraform output` lists at your DNS host: A records for the apex, `api` and
@@ -95,8 +95,10 @@ sends its OK mail after the first deploy. One still in ALARM then is a real faul
   sandbox's default API version; note its signing secret `whsec_...`. Details and the
   resend procedure: [runbook-stripe.md](runbook-stripe.md). The endpoint may be registered
   before the box exists (Stripe retries until it answers).
-- **Google** (optional; the web app runs without it): an OAuth client with redirect URI
-  `https://<domain>/api/auth/callback/google`.
+- **Google**: nothing to set up. Google sign-in was dropped on 2026-12-20; on a release
+  that carries PR #170, sign-in is by email link only, and the web app reads no Google
+  variable
+  ([phase1-contracts.md](phase1-contracts.md) §2).
 - The Stripe sandbox's public business name is set in the Stripe dashboard.
 
 ## 4. Secrets (B4)
@@ -124,9 +126,15 @@ aws ssm get-command-invocation --region $AWS_REGION --instance-id $INSTANCE --co
 1. `secrets init` generates `internal-token`, `app-db-password`, `auth` (`auth_secret`),
    `redis` (password, CA, server certificate with SAN `redis`), `pod-ca` (2 years),
    `poolmgr-client`, `grafana`. It prints which it generated and which already had a value
-   (never a value) and never overwrites one. **Run it before you put Google values into
-   `auth`**: a secret that already has a value is left whole, so an `auth` holding only the
-   Google keys would lack `auth_secret` and `apply` would stop naming it.
+   (never a value) and never overwrites one. Put nothing into `auth` by hand: `apply`
+   needs only the `auth_secret` that `secrets init` makes, and a secret that already has a
+   value is left whole, so an `auth` put by hand without `auth_secret` would make `apply`
+   stop naming it. (Google sign-in, whose keys were once merged into `auth` by hand in
+   step 2, was dropped on 2026-12-20. With the `loom-deploy.py` of a release that carries
+   commit 79e1ecc (PR #170, merged into `main` as eb977cf on 2026-12-20) or later, `apply`
+   renders no Google variable, and Google keys left in `auth` change nothing it renders;
+   an older release's `loom-deploy.py` renders `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`
+   when `auth` holds both keys.)
 2. Put the Stripe values from **your laptop** (or, on native Windows, the box as in the
    note below), not Run Command (your
    principal may `PutSecretValue`; the secrets' policies deny only `GetSecretValue` to
@@ -144,10 +152,12 @@ aws ssm get-command-invocation --region $AWS_REGION --instance-id $INSTANCE --co
    unset SK WH
    ```
 
-   Google: merge `google_id` and `google_secret` into the `auth` JSON **on the box**, in an
-   interactive session (the secret's policy denies reading it from your laptop; the
-   instance role may read and put it). The values are typed at the prompt, not put on a
-   command line:
+   **Operator on Windows.** The laptop puts here (Stripe above, `ses-smtp-password` below,
+   which also puts with `file:///dev/stdin`) need a POSIX shell: Git Bash has no `jq`, and
+   the Windows `aws.exe` cannot read `--secret-string file:///dev/stdin`. Run them from
+   WSL, or do the Stripe put on the box in an interactive session as root (the instance
+   role may put `loom/platform/*` secrets, spec §5.6), with both values typed at a hidden
+   prompt, never on a command line, and no `get-secret-value`:
 
    ```sh
    aws ssm start-session --region $AWS_REGION --target $INSTANCE
@@ -155,26 +165,22 @@ aws ssm get-command-invocation --region $AWS_REGION --instance-id $INSTANCE --co
    sudo -i
    python3.12 -S - <<'EOF'
    import getpass, json, subprocess
-   def aws(*a, **k):
-       return subprocess.run(["aws", "secretsmanager", *a, "--region", "us-east-1"],
-                             check=True, text=True, **k)
-   cur = json.loads(aws("get-secret-value", "--secret-id", "loom/platform/auth",
-                        "--query", "SecretString", "--output", "text",
-                        stdout=subprocess.PIPE).stdout)
-   cur["google_id"] = getpass.getpass("google_id: ")
-   cur["google_secret"] = getpass.getpass("google_secret: ")
-   aws("put-secret-value", "--secret-id", "loom/platform/auth",
-       "--secret-string", "file:///dev/stdin", input=json.dumps(cur))
+   doc = {"secret_key": getpass.getpass("secret_key: "),
+          "webhook_secret": getpass.getpass("webhook_secret: ")}
+   subprocess.run(["aws", "secretsmanager", "put-secret-value", "--region", "us-east-1",
+                   "--secret-id", "loom/platform/stripe",
+                   "--secret-string", "file:///dev/stdin"],
+                  check=True, text=True, input=json.dumps(doc))
    EOF
    ```
 
-   **Operator on Windows.** The laptop puts here (Stripe above, `ses-smtp-password` below,
-   which also puts with `file:///dev/stdin`) need a POSIX shell: Git Bash has no `jq`, and
-   the Windows `aws.exe` cannot read `--secret-string file:///dev/stdin`. Run them from
-   WSL, or do a put on the box in an interactive session as root with the Google block's
-   `getpass` pattern (for Stripe: `json.dumps` of the two keys read with `getpass`, no
-   `get-secret-value`). The `ses-smtp-password` pipe starts with `aws iam
-   create-access-key`, which the instance role cannot call, so it stays off the box: use WSL.
+   The `ses-smtp-password` pipe starts with `aws iam create-access-key`, which the instance
+   role cannot call, so it stays off the box: use WSL.
+
+   Until 2026-12-20 this step also merged `google_id` and `google_secret` into `auth` on
+   the box, in an interactive session (the step the B4 row of
+   [phase1-m3-acceptance.md](phase1-m3-acceptance.md) cites). Google sign-in was dropped
+   that day, so that part was removed; its text is in this file at `main` 05180dc.
 3. **SES SMTP**: two steps, because only your own (operator) credentials may call IAM; the
    instance role has no `iam:` action.
    a. Get `loom-deploy.py` onto your laptop (any Python 3.9 or later; it uses only the
@@ -514,7 +520,7 @@ applied again.
 `terraform apply` (it rewrites the SSM parameter `/loom/platform/site`), then
 `loom_deploy apply --release $SHA` (session helper, section 5) with the same release: it re-renders every service's
 settings and updates every service but Redis. A new domain also needs DNS, the SES
-identity, the Stripe endpoint URL and the Google redirect URI (section 3).
+identity and the Stripe endpoint URL (section 3).
 
 ## 7. After a reboot or an EC2 auto-recovery
 
