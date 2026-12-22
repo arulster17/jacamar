@@ -20,7 +20,7 @@ spend:
   # loom_poolmgr.spend.guard_allows), and the reaper's tail adds 2.90, so 52.80 with
   # RunPod's +0.5%, above the $50 balance maximum: the prepaid balance is then the ceiling
   # (the owner's decision; that RunPod stops pods at $0 is not measured). C0 and the probe
-  # refuse any other value, in no month by the calendar, and refuse a start whose session
+  # refuse any other value, refuse no calendar month as such, and refuse a start whose session
   # could run past the end of the current UTC month (m4_acceptance.guard_month_problems;
   # spec §3, "The new work's calendar"). M4's guard was 29.5 (spec §9 Q24).
   monthly_cap_usd: 50.0

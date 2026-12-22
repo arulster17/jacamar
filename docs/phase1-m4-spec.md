@@ -198,8 +198,8 @@ user's answer of 2026-12-11 (§9 Q24; `SERVING_GUARD_USD`; C0 refuses any other 
 any value in a later month after M4 spend in an earlier one, §6). **Since the new work
 (2026-12-20, §9 item 32)** the 8B file holds the new work's 8B track guard; **since
 2026-12-22 (§9 item 35)** it is `monthly_cap_usd: 50.0` (`TRACK_GUARD_USD`, the owner's "$50,
-as I proposed", in any month: C0 and the probe refuse any other value, in no month by the
-calendar, and refuse any start whose session could pass the end of the current UTC month,
+as I proposed", in any month: C0 and the probe refuse any other value, refuse no calendar
+month as such, and refuse any start whose session could pass the end of the current UTC month,
 `guard_month_problems`; from 2026-12-20 to 2026-12-22 it was 11.0, "Equal to the cap
 (Recommended)", built for January 2027 only, items 32 and 33); the 70B
 file keeps 29.5, which no C0 admits (the 70B track has no cap or guard set,
