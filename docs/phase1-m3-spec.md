@@ -229,9 +229,9 @@ The facts, read on 2026-12-23 with the `loom-readonly` profile:
   2026-12-22T03:39Z, 2026-12-23T03:19Z): in each, the minute's log event is there, the
   gauge's value is about 10 s before the minute's start (a normal run), and the event
   reached CloudWatch Logs 0.907 to 4.505 s after its own timestamp and 25.0 to 63.2 s
-  before the alarm's query. None of the 78 log events in the six windows (the evaluated
-  minute and six minutes either side) has the value 0, so for those six it was not a
-  reported 0. In each window billing's `process_start_time_seconds` in the log events is
+  before the alarm's query. In none of the 78 log events in the six windows (the
+  evaluated minute and six minutes either side) is the gauge 0, so for those six it was
+  not a reported 0. In each window billing's `process_start_time_seconds` in the log events is
   one unchanged value, earlier than the window (2026-12-14T06:16:51Z for the two
   2026-12-16 minutes, 2026-12-17T08:55:01Z for the two 2026-12-19 minutes,
   2026-12-21T07:59:00Z for 2026-12-22T03:39Z, and 2026-12-22T17:47:47Z for
