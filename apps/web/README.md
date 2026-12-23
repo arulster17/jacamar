@@ -39,16 +39,17 @@ unset and Postgres is down.
 
 ## Dependencies
 
-**nodemailer is held at 10.x by an npm override, outside Auth.js's declared peer range.**
+**nodemailer is pinned to exactly 10.6.11 by an npm override, outside Auth.js's declared peer range.**
 Auth.js sends the magic-link email through nodemailer (`next-auth/providers/nodemailer`,
 `src/auth.config.ts`). next-auth 5.0.0-beta.32 and @auth/core 0.41.3 declare the optional
-peer range `^7.0.7 || ^8.0.5`, and no Auth.js release accepts 10 yet. `npm audit` lists
-nodemailer advisories for every version up to 10.1.3, so `package.json` asks for
-`^10.6.10` and its `"overrides": {"nodemailer": "$nodemailer"}` makes npm use that one
-copy for next-auth and @auth/core too (without the override, `npm ci` fails with
-ERESOLVE). The sign-in address check (`src/lib/signin-email.ts`) already keeps outsider
-strings away from nodemailer's address parser; the newer nodemailer is a second layer
-and clears the audit. `src/auth-magic-link-mail.test.ts` sends a magic link through
+peer range `^7.0.7 || ^8.0.5`, and no Auth.js release accepts 10 yet. nodemailer's own
+advisories cover every version up to 10.6.10 (the newest, GHSA-ppgq-hq5v-jvjg, is fixed
+in 10.6.11), so `package.json` pins exactly `10.6.11` (no range, so a newer release comes
+in only by a change here) and its `"overrides": {"nodemailer": "$nodemailer"}` makes npm
+use that one copy for next-auth and @auth/core too (without the override, `npm ci` fails
+with ERESOLVE). The sign-in address check (`src/lib/signin-email.ts`) already keeps
+outsider strings away from nodemailer's address parser; the newer nodemailer is a second
+layer and clears the audit. `src/auth-magic-link-mail.test.ts` sends a magic link through
 @auth/core's provider and the installed nodemailer to a local plain-SMTP listener (no TLS,
 no AUTH), and checks that the production `smtps://` URL parses to the host, port 465,
 `secure` and the decoded credentials. The implicit-TLS and AUTH leg to SES is not exercised
