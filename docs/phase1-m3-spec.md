@@ -208,8 +208,10 @@ inbox. The facts, read on 2026-12-23 with the `loom-readonly` profile:
 - From 2026-12-05 to 2026-12-23 S5 went OK to ALARM 21 times (the alarm's history,
   `describe-alarm-history`). Two were on 2026-12-10, during the box-type trial's two
   instance restarts, and lasted 5 and 4 minutes. The other 19 lasted exactly one
-  evaluation each (ALARM, then OK 60 s later), at times with no recorded deploy, mode
-  switch or restart.
+  evaluation each (ALARM, then OK 60 s later); none falls on a deploy, mode switch or
+  paid session timed in the M3 and M4 records or `docs/PLAN.md`, but those records hold
+  no times for 2026-12-05's applies and deploys, so the first of the 19
+  (2026-12-05T05:00Z) cannot be ruled out that way.
 - In every one of those ALARMs the evaluated value equals the evaluated minute's own Unix
   time (for example 1797995940.0 for the minute 2026-12-23T03:19:00Z). That is what
   `EPOCH(m) - m` gives when `m` has no value: AWS's metric math page
