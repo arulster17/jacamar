@@ -342,9 +342,9 @@ resource "aws_cloudwatch_metric_alarm" "s4" {
 }
 
 # S5: the retry job's last success (a Unix time) is older than 5 minutes: EPOCH(m) - m,
-# in 2 of 2 one-minute periods. Why 2 of 2: a minute in which the alarm gets no value of m
-# reads as far over 300 (19 one-minute false ALARMs, 2026-12-05 to 2026-12-23); the
-# measurements and the cost are in spec §5.3, "S5's 2 of 2".
+# in 2 of 2 one-minute periods. Why 2 of 2: a minute in which the alarm reads m as 0 (no
+# value, or a reported 0) reads as far over 300 (19 one-minute false ALARMs, 2026-12-05 to
+# 2026-12-23); the measurements and the cost are in spec §5.3, "S5's 2 of 2".
 resource "aws_cloudwatch_metric_alarm" "s5" {
   alarm_name          = "loom-platform-s5-retry-job-stopped"
   alarm_description   = "S5: the Stripe retry job has not completed a run for 5 minutes"

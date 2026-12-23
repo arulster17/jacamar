@@ -185,7 +185,7 @@ Prometheus scraping (§6.9), namespace `Loom/Platform`, only the series listed h
 | S2b | Clock skew | counter (below) | `loom_billing_stripe_webhooks_total{result="stale_timestamp"}` (HMAC valid, `t` outside the tolerance) >= 1 in 15 min (test-mode retries are few, so any genuine one matters). Junk POSTs count as `bad_signature`, which no alarm reads; a wrong secret shows up as S2a | not breaching |
 | S2c | Webhook 5xx | counter (below) | new counter `loom_billing_stripe_webhook_errors_total{status}` (503, 500) >= 1 in 1 h (one event gets only a few attempts over hours in test mode, and a 503 stores nothing, so one is enough; a Postgres outage also shows as S5, a stopped billing as H1) | not breaching |
 | S4 | Handler failures | counter (below) | new counter `loom_billing_stripe_handler_failures_total{path}` (`webhook`, `retry`, `pending_clawback`, each initialised at 0: an attempt on one event raised; counted on the event's first failure since its last clean attempt, i.e. the write that makes `error_count` 1, not on each minute's repeat, §8.3) increased | not breaching |
-| S5 | Retry job stopped | Maximum of `m` | `loom_billing_stripe_retry_last_success_seconds` (the Unix time of the last completed run) older than 5 min: metric math `EPOCH(m) - m` > 300 in 2 of 2 consecutive 60-s periods (1 of 1 until 2026-12-23; below, "S5's 2 of 2"), `m` its Maximum (§8.3, §6.13) | **breaching** |
+| S5 | Retry job stopped | Maximum of `m` | `loom_billing_stripe_retry_last_success_seconds` (the Unix time of the last completed run) older than 5 min: metric math `EPOCH(m) - m` > 300 in 2 of 2 consecutive 60-s periods (1 of 1 before this change; the live alarm changes at the `terraform apply` of it; below, "S5's 2 of 2"), `m` its Maximum (§8.3, §6.13) | **breaching** |
 | D1 | Disk | Maximum | CloudWatch agent `disk_used_percent` > 80% on `/` or `/var/lib/loom` | not breaching |
 | R1 | RDS | Minimum (storage), Maximum (CPU) | `FreeStorageSpace` < 2 GB; `CPUUtilization` > 80% for 15 min | not breaching |
 
@@ -202,42 +202,50 @@ its metric math, and an alarm on a counter ("counter (below)") uses the counter 
 A8 checks each alarm's statistic.
 
 **S5's 2 of 2** (2026-12-23). S5 alarms on 2 breaching 60-s periods out of 2
-(`evaluation_periods = 2`, `datapoints_to_alarm = 2`); until 2026-12-23 it alarmed on 1 of
-1. Who needs the number: the operator and the owner, who read the alarm mails in the ops
-inbox. The facts, read on 2026-12-23 with the `loom-readonly` profile:
+(`evaluation_periods = 2`, `datapoints_to_alarm = 2`); before this change it alarmed on 1
+of 1, and the live alarm stays 1 of 1 until the `terraform apply` of this change. Who
+needs the number: the operator and the owner, who read the alarm mails in the ops inbox.
+The facts, read on 2026-12-23 with the `loom-readonly` profile:
 - From 2026-12-05 to 2026-12-23 S5 went OK to ALARM 21 times (the alarm's history,
   `describe-alarm-history`). Two were on 2026-12-10, during the box-type trial's two
   instance restarts, and lasted 5 and 4 minutes. The other 19 lasted exactly one
-  evaluation each (ALARM, then OK 60 s later); none falls on a deploy, mode switch or
-  paid session timed in the M3 and M4 records or `docs/PLAN.md`, but those records hold
-  no times for 2026-12-05's applies and deploys, so the first of the 19
-  (2026-12-05T05:00Z) cannot be ruled out that way.
+  evaluation each (ALARM, then OK 60 s later). None of the 19 falls on a deploy, mode
+  switch or paid session timed in the M3 and M4 records or `docs/PLAN.md`; those records
+  hold no times for 2026-12-05's applies and deploys or for the two deploys of
+  2026-12-22, so the first of the 19 (evaluated minute 2026-12-05T04:59Z) and the last
+  (2026-12-23T03:19Z) cannot be ruled out from them.
 - In every one of those ALARMs the evaluated value equals the evaluated minute's own Unix
   time (for example 1797995940.0 for the minute 2026-12-23T03:19:00Z). That is what
-  `EPOCH(m) - m` gives when `m` has no value: AWS's metric math page
+  `EPOCH(m) - m` gives when `m` is 0 inside the expression: either `m` has no value
+  there, which AWS's metric math page
   (https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/using-metric-math.html)
-  says of the arithmetic functions "Missing values in a time series are treated as 0."
-  (That this is what happened inside the expression is a reading of that sentence with
-  EPOCH's "non-sparse" wording, not a documented example.) So a minute in which the alarm
-  gets no value of `m` reads as a value far over 300, and `treat_missing_data` does not
-  come into it.
+  reads as 0 ("Missing values in a time series are treated as 0.", said of the arithmetic
+  functions; that this is what happened inside the expression is a reading of that
+  sentence with EPOCH's "non-sparse" wording, not a documented example), or the gauge was
+  reported as 0. So a minute in which the alarm reads `m` as 0 reads as a value far over
+  300, and `treat_missing_data` does not come into it.
 - Six of the 19 were checked against the agent's log group `/loom/platform/prometheus`
   (the minutes 2026-12-16T06:01Z and 06:32Z, 2026-12-19T00:21Z and 00:33Z,
   2026-12-22T03:39Z, 2026-12-23T03:19Z): in each, the minute's log event is there, the
   gauge's value is about 10 s before the minute's start (a normal run), and the event
   reached CloudWatch Logs 0.907 to 4.505 s after its own timestamp and 25.0 to 63.2 s
-  before the alarm's query. The retry job had not stopped. The other 13 were not read
-  (for four of them the one-minute data had already expired).
-- Not measured: why the alarm got no value of `m` in those minutes (the step from the log
-  event to the metric datapoint the alarm reads is inside CloudWatch and not in the logs).
+  before the alarm's query. None of the 78 log events in the six windows (the evaluated
+  minute and six minutes either side) has the value 0, so for those six it was not a
+  reported 0. In each window billing's `process_start_time_seconds` in the log events is
+  one unchanged value, earlier than the window (2026-12-14T06:16:51Z for the two
+  2026-12-16 minutes, 2026-12-17T08:55:01Z for the two 2026-12-19 minutes,
+  2026-12-21T07:59:00Z for 2026-12-22T03:39Z, and 2026-12-22T17:47:47Z for
+  2026-12-23T03:19Z), so billing did not restart in those windows. The retry job had not
+  stopped. The other 13 were not read.
+- Not measured: why the alarm read `m` as 0 in those minutes (the step from the log event
+  to the metric datapoint the alarm reads is inside CloudWatch and not in the logs).
 
-Where 2 comes from: each of the 19 lasted one minute, so two breaching minutes in a row
-would have left out all 19; AWS's docs name "M out of N" as the setting for an alarm on
-data that can be missing for a minute. It is taken from this history, not copied from
-another alarm. What it costs: a real stop of the retry job, or billing being down, raises
-S5 one evaluation (about one minute) later than before. The owner's yes of 2026-12-23 was
-to write and review this change; merging it and the `terraform apply` each need the
-owner's own yes.
+Where 2 comes from: each of the 19 lasted one minute and no two of them are in
+consecutive minutes, so two breaching minutes in a row would have left out all 19; it is
+taken from this history, not copied from another alarm. What it costs: a real stop of the
+retry job, or billing being down, raises S5 one evaluation (about one minute) later than
+before. The owner's yes of 2026-12-23 was to write and review this change; its merge and
+the `terraform apply` each need the owner's own yes, and neither date is recorded here.
 
 Every Prometheus counter an alarm reads is initialised to 0 for each label value at
 process start, so the series exists before its first increment. Whether the agent sends
@@ -912,8 +920,9 @@ order, runs m3-0, m3-b and m3-d in the `acceptance` service, and removes the pro
 
 - **S5's gauge** `loom_billing_stripe_retry_last_success_seconds` is the Unix time in
   seconds of the last completed run (that run's `now`); alarm S5 is the metric math
-  `EPOCH(m) - m` > 300 in 2 of 2 consecutive 60-s periods (1 of 1 until 2026-12-23), `m` the
-  gauge's Maximum (§5.3, "S5's 2 of 2").
+  `EPOCH(m) - m` > 300 in 2 of 2 consecutive 60-s periods (1 of 1 before this change; the
+  live alarm changes at the `terraform apply` of it), `m` the gauge's Maximum (§5.3, "S5's
+  2 of 2").
 - **`resolve`'s audit row**: `actor_user_id` the admin's `users.id`, `action`
   `stripe_event.resolve`, `target_type` `stripe_event`, `target_id` the event id, `details`
   holding `reason` (other keys allowed).
