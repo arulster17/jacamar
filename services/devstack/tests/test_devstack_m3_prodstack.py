@@ -42,6 +42,7 @@ Where §6.12's "nothing else" cannot hold, this file's choices (the narrowest it
 from __future__ import annotations
 
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -50,6 +51,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import tarfile
 import traceback
 import urllib.parse
 from collections.abc import Iterator
@@ -78,6 +80,7 @@ from devstack_m3_kit import (
     site,
 )
 
+from loom_devstack import deploy as loom_deploy
 from loom_devstack.acceptance import visible
 from loom_platform.testing_ports import block_port
 
@@ -132,6 +135,12 @@ class Stack:
     apply_proc: Any = None
     base: Path | None = None  # the /dev/shm scratch root, set as soon as it exists
     notes: list[str] = field(default_factory=list)
+    # The prune check: the stale image planted before the apply (its reference and id), and
+    # the extra tags that keep the runner's own images in the release repositories.
+    stale_ref: str | None = None
+    stale_id: str | None = None
+    guard_tags: list[str] = field(default_factory=list)
+    guarded: list[str] = field(default_factory=list)
 
     def need(self) -> Box:
         if self.error is not None:
@@ -460,6 +469,8 @@ def set_up(st: Stack) -> None:
     st.override.write_text(override_text(st, pg))
     images = {svc: tag(svc) for svc in BUILDS} | third_party_images(doc)
     box.publish(st.sha, images)
+    guard_runner_images(st, images)
+    plant_stale_image(st)
 
     init = box.deploy("secrets", "init", timeout=300, **deploy_env(st))
     assert init.returncode == 0, f"secrets init: exit {init.returncode}\n{init.stderr[-3000:]}"
@@ -490,6 +501,42 @@ def set_up(st: Stack) -> None:
     ).stdout  # fmt: skip
     with open(st.ca_bundle, "w") as f:  # in place: the bind mount keeps the inode
         f.write(certifi_pem.rstrip("\n") + "\n" + root_pem.decode())
+
+
+def guard_runner_images(st: Stack, images: dict[str, str]) -> None:
+    """The apply prunes images in the repositories the manifest names (§6.6 step 6). An
+    image the runner already had in one of them (a redis, prometheus or grafana image
+    cached on the host) gets one extra tag outside them, `<PROJECT>-keep/img<n>:keep`, so
+    the prune leaves it alone; the tear-down removes the tag (the image stays)."""
+    repos = {loom_deploy.split_ref(v)[0] for v in images.values()}
+    ids = sorted(set(sh("docker", "image", "ls", "-q", "--no-trunc", timeout=60).stdout.split()))
+    if not ids:
+        return
+    docs = json.loads(sh("docker", "image", "inspect", *ids, timeout=120).stdout)
+    for n, doc in enumerate(docs):
+        refs = [r for r in (doc.get("RepoTags") or []) + (doc.get("RepoDigests") or [])
+                if "<none>" not in r]  # fmt: skip
+        if any(loom_deploy.split_ref(r)[0] in repos for r in refs):
+            guard = f"{PROJECT}-keep/img{n}:keep"
+            sh("docker", "image", "tag", str(doc["Id"]), guard, timeout=60)
+            st.guard_tags.append(guard)
+            st.guarded.append(str(doc["Id"]))
+
+
+def plant_stale_image(st: Stack) -> None:
+    """One image the prune must remove: imported from a one-file tar under a tag of the
+    gateway's local repository (no other reference, no container), as an older release's
+    image would be."""
+    assert st.base is not None
+    tar = st.base / "stale.tar"
+    with tarfile.open(tar, "w") as t:
+        info = tarfile.TarInfo("stale.txt")
+        data = b"an older release's image\n"
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+    st.stale_ref = f"{PROJECT}-test/gateway:stale-{secrets.token_hex(4)}"
+    sh("docker", "image", "import", str(tar), st.stale_ref, timeout=120)
+    st.stale_id = sh("docker", "image", "inspect", "-f", "{{.Id}}", st.stale_ref).stdout.strip()
 
 
 def tear_down(st: Stack) -> None:
@@ -539,6 +586,9 @@ def tear_down(st: Stack) -> None:
             ("network", ["docker", "network", "ls", "-q", "--filter", label]),
         ):
             step(sweep, kind, ls)
+        # The prune check's tags: untag only (each guarded image keeps its own references).
+        for ref in [*st.guard_tags, *([st.stale_ref] if st.stale_ref else [])]:
+            step(sh, "docker", "image", "rm", ref, check=False, timeout=120)
     if base is not None:
         step(rmtree, base)
         if docker and step(base.exists):  # files a root container wrote
@@ -630,6 +680,34 @@ def test_a15_the_deploy_log_shows_the_p4_order(stack: Stack) -> None:
     assert not logins, f"docker login without an ECR image: {logins}"
     ecr = [c for c in box.calls("aws") if aws_op(c) == ["ecr", "get-login-password"]]
     assert not ecr, f"ECR login password fetched without an ECR image: {ecr}"
+
+
+def test_the_apply_pruned_the_stale_image_and_kept_the_release(stack: Stack) -> None:
+    """§6.6 step 6 against the real daemon: the image planted in the gateway's repository
+    before the apply is gone; every image of the release and every image the runner had
+    in a release repository (guarded) is still there; `prune`/`ok` was logged. No
+    `image rm -f` and no docker `prune` subcommand ran."""
+    box = stack.need()
+    assert stack.stale_id and stack.stale_ref, "no stale image was planted"
+    gone = sh("docker", "image", "inspect", stack.stale_id, check=False, timeout=60)
+    assert gone.returncode != 0, f"the stale image {stack.stale_ref} is still there"
+    for key, value in box.releases[stack.sha]["images"].items():
+        name, at, image_digest = value.partition("@")  # pulled by digest: no tag kept
+        head, sep, last = name.rpartition("/")
+        ref = f"{head}{sep}{last.split(':')[0]}@{image_digest}" if at else value
+        kept = sh("docker", "image", "inspect", ref, check=False, timeout=60)
+        assert kept.returncode == 0, f"the release's {key} image {ref} was removed"
+    for image_id in stack.guarded:
+        kept = sh("docker", "image", "inspect", image_id, check=False, timeout=60)
+        assert kept.returncode == 0, f"the runner's image {image_id[:19]} was removed"
+    recs = [json.loads(x) for x in (box.var_lib / "deploy.log").read_text().splitlines() if x]
+    prunes = [(r["status"], r.get("detail", "")) for r in recs if r["step"] == "prune"]
+    assert [p[0] for p in prunes] == ["start", "ok"], prunes
+    assert prunes[-1][1].startswith("removed "), prunes
+    for argv in box.calls("docker"):
+        if argv[:2] == ["image", "rm"]:
+            assert "-f" not in argv and "--force" not in argv, argv
+        assert "prune" not in argv, f"a docker prune subcommand ran: {argv}"
 
 
 ROUTED_404 = [

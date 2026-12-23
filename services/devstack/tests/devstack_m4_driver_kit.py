@@ -31,8 +31,9 @@ from loom_devstack.m4_session import (
     Timing,
 )
 
-# The new work's 8B guard is built for January 2027 (`m4_session.TRACK_GUARD_MONTH`): C0 and the
-# probe refuse in any other UTC month, so the fake clock starts inside it.
+# The fake clock's start. Since the owner's decision of 2026-12-22 (spec §9 item 35) C0 and the
+# probe no longer refuse by calendar month; a start well inside its month passes the month-end
+# rule (`m4_acceptance.guard_month_problems`). Tests of other months set their own clock.
 T0 = dt.datetime(2027, 1, 7, 12, 0, tzinfo=dt.UTC)
 PRICE_8B = 1_160_000  # $1.16/h, the 8B's ratio price (spec §6)
 PRICE_70B = 9_240_000  # $9.24/h, the 70B's ratio price (spec §6; $8.42 before 2026-12-11)
@@ -204,7 +205,6 @@ def hypothetical_70b_track(monkeypatch: Any) -> None:
     monkeypatch.setitem(m4_session.TRACK_CAP_USD, "70b", Decimal("52.50"))
     monkeypatch.setitem(m4_session.TRACK_CAP_REASON, "70b", "test only: M4's old cap")
     monkeypatch.setitem(m4_session.TRACK_GUARD_USD, "70b", Decimal("29.50"))
-    monkeypatch.setitem(m4_session.TRACK_GUARD_MONTH, "70b", (T0.year, T0.month))
 
 
 @dataclass

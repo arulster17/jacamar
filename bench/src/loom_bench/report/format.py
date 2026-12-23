@@ -212,7 +212,7 @@ def estimate_column_names(prefix: str) -> list[str]:
     return [prefix, f"{prefix}_lo", f"{prefix}_hi", f"{prefix}_ci_method"]
 
 
-# Jinja filters and globals every HTML page (reports and the site) uses.
+# Jinja filters and globals every HTML report page uses.
 FILTERS: dict[str, Any] = {
     "usd": usd,
     "usd_ci": usd_ci,

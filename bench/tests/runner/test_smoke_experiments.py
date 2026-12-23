@@ -1,20 +1,19 @@
 """Smoke experiments (`smoke: true`) run the real code paths at minimal scale: their eval
 jobs carry the limited suite, and they are left out of default reports because their
-cells share config hashes with the real experiment's. The site publishes only the
-experiments pinned in site/config.yaml, so a smoke never gets there by default either."""
+cells share config hashes with the real experiment's. A newer smoke beside a real
+experiment does not stop the default report, and adds none of its runs to it."""
 
 import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from loom_bench import cli
 from loom_bench.cli import app
 from loom_bench.experiment import is_smoke, smoke_spec_names
 from loom_bench.jobs import EvalJob, EvalJobResult
 from loom_bench.providers.base import Host
 from loom_bench.providers.mock import MockProvider
 from loom_bench.runner import run_experiment
-from loom_bench.site.snapshot import _experiments, load_snapshot
-from loom_bench.store.db import session_scope
 
 from .conftest import mock_experiment
 
@@ -56,7 +55,7 @@ async def test_a_smoke_eval_job_carries_the_limited_suite(ctx):
     assert all((t.planned_items() or 0) <= 2 for t in job.suite.tasks)
 
 
-async def test_smoke_experiments_stay_out_of_default_reports_and_the_site(ctx, tmp_path):
+async def test_smoke_experiments_stay_out_of_default_reports(ctx, tmp_path):
     ctx.provider = MockProvider(hourly_micros=1_000_000)
     smoke = await run_experiment(_smoke(), ctx)
     run = CliRunner().invoke(app, ["report", "--db", ctx.db_url, "--out", str(tmp_path)])
@@ -68,18 +67,13 @@ async def test_smoke_experiments_stay_out_of_default_reports_and_the_site(ctx, t
     assert picked.exit_code == 0, picked.output  # still reportable when asked for by id
 
     real = await run_experiment(mock_experiment(name="real-unit"), ctx)
-    # The site publishes only experiments pinned by id, so the newer smoke never sneaks in.
-    pins = tmp_path / "site.yaml"
-    pins.write_text(f"publish:\n  experiments: ['{real.experiment_id}']\n")
-    site = CliRunner().invoke(
-        app,
-        ["site", "export", "--config", str(pins), "--out", str(tmp_path / "snap"),
-         "--db", ctx.db_url],
-    )  # fmt: skip
-    assert site.exit_code == 0, site.output
-    with session_scope(ctx.db_url) as s:
-        assert [e.id for e in _experiments(s, [real.experiment_id])] == [real.experiment_id]
-    assert load_snapshot(tmp_path / "snap").manifest.experiment_ids == [str(real.experiment_id)]
+    assert real.status.value == "completed" and real.run_ids, real.reason
+    # With a real experiment and a smoke sharing its config hashes, the default report
+    # runs and holds the real experiment's runs only.
+    both = CliRunner().invoke(app, ["report", "--db", ctx.db_url, "--out", str(tmp_path)])
+    assert both.exit_code == 0, both.output
+    results, _ = cli._analyze(ctx.db_url, None)
+    assert {i for r in results for i in r.run_ids} == {str(i) for i in real.run_ids}
 
 
 def test_a_smoke_is_flagged_or_named_after_a_shipped_smoke_spec(tmp_path):

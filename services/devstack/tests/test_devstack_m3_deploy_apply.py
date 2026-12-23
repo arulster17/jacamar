@@ -77,7 +77,7 @@ ALWAYS = [s for s in ORDER if s != "redis"]
 ENV_SERVICES = ("caddy", "web", "gateway", "billing", "poolmgr", "migrate", "acceptance")
 SECRET_SERVICES = ("gateway", "billing", "web", "poolmgr", "redis", "grafana", "acceptance")
 REDIS_CLIENTS = ("gateway", "billing", "poolmgr", "web", "acceptance")
-STEPS = ("apply", "manifest", "render", "pull", "migrate", "update", "record")
+STEPS = ("apply", "manifest", "render", "pull", "migrate", "update", "record", "prune")
 STATUSES = ("start", "ok", "failed", "refused")
 STAND_IN = {"compose.prod.yml": b"services: {}\n", "Caddyfile": b"# stand-in\n"}
 

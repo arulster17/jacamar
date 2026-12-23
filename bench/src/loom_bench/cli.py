@@ -86,10 +86,6 @@ app.add_typer(db_app, name="db")
 app.add_typer(job_app, name="job")
 quality_app = typer.Typer(help="Quality suites and the regression gate.", no_args_is_help=True)
 app.add_typer(quality_app, name="quality")
-site_app = typer.Typer(help="Public results site (docs/site.md).", no_args_is_help=True)
-app.add_typer(site_app, name="site")
-waitlist_app = typer.Typer(help="Waitlist demand signal (docs/waitlist.md).", no_args_is_help=True)
-app.add_typer(waitlist_app, name="waitlist")
 
 console = Console()
 err = Console(stderr=True)
@@ -275,7 +271,7 @@ def _analyze_experiments(
     prices: PriceBook,
 ) -> list[ConfigResult]:
     """ConfigResults with quality for these experiments: the one analysis behind
-    `bench report`, the results site and the summary printed after `bench run`."""
+    `bench report` and the summary printed after `bench run`."""
     from loom_bench.quality.signoff import load_signoffs
     from loom_bench.report import analyze_runs, default_price_resolver, with_quality
     from loom_bench.store import repo
@@ -954,133 +950,6 @@ def quality_gate(
     console.print(f"baseline {base_hash[:12]} -> candidate {cand_hash[:12]}")
     console.print(decision.summary())
     raise typer.Exit(EXIT_GATE_BLOCKED if decision.blocked else EXIT_OK)
-
-
-SiteConfigOpt = Annotated[
-    Path | None, typer.Option("--config", help="Site config YAML (default site/config.yaml).")
-]
-
-
-@site_app.command("export")
-def site_export(
-    experiment: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--experiment",
-            "-e",
-            help="Experiment id or unique prefix, repeatable (default: the experiments "
-            "pinned in the site config under publish.experiments).",
-        ),
-    ] = None,
-    out: Annotated[Path | None, typer.Option("--out", help="Snapshot directory.")] = None,
-    slo: Annotated[
-        Path | None, typer.Option(help="SLO YAML, if the runs do not record one.")
-    ] = None,
-    config: SiteConfigOpt = None,
-    db: DbOpt = None,
-) -> None:
-    """Write the results snapshot the site shows (default site/data).
-
-    Without -e it exports exactly the experiments pinned in site/config.yaml
-    (publish.experiments); there is no "newest of each name" default. With -e the
-    snapshot is for a preview unless the same experiments are pinned: the deploy
-    workflow's `bench site build --require-pinned` refuses anything else.
-    """
-    from loom_bench.site import export_snapshot, load_site_config
-    from loom_bench.site.config import DEFAULT_SITE_CONFIG, DEFAULT_SNAPSHOT_DIR
-    from loom_bench.slo import Slo
-    from loom_bench.store.db import session_scope
-    from loom_bench.store.models import BenchExperiment
-
-    out = out or DEFAULT_SNAPSHOT_DIR
-    config = config or DEFAULT_SITE_CONFIG
-    with _invalid_input(f"invalid SLO file {slo}"):
-        target = Slo.from_yaml(slo.read_text(encoding="utf-8")) if slo else None
-    with _invalid_input(f"invalid site config {config}"):
-        pinned = load_site_config(config).publish.experiments
-    chosen: Sequence[str | uuid.UUID] = experiment or pinned
-    with session_scope(_db(db)) as s, _invalid_input("cannot export the snapshot"):
-        manifest = export_snapshot(s, out, chosen, slo=target)
-        table = Table(
-            title="Experiments chosen with -e" if experiment else f"Experiments pinned in {config}"
-        )
-        for col in ("experiment", "name", "status", "created"):
-            table.add_column(col)
-        for exp_id in manifest.experiment_ids:
-            row = s.get(BenchExperiment, uuid.UUID(exp_id))
-            assert row is not None
-            table.add_row(exp_id, row.name, row.status, f"{row.created_at:%Y-%m-%d %H:%M}")
-    if manifest.experiment_ids:
-        console.print(table)
-    configs = sum(m.configs for m in manifest.models)
-    console.print(
-        f"wrote {out}: {len(manifest.experiment_ids)} experiments, {configs} configs, "
-        f"{manifest.run_count} runs"
-    )
-    if not chosen:
-        console.print(
-            f"[yellow]no experiments pinned in {config} (publish.experiments): "
-            "the snapshot has no results"
-        )
-    elif experiment and set(manifest.experiment_ids) != {str(i) for i in pinned}:
-        console.print(
-            f"[yellow]these are not the experiments pinned in {config} (publish.experiments): "
-            "use this snapshot for a local preview, or pin them before committing it; "
-            "the deploy build refuses it until then"
-        )
-
-
-@site_app.command("build")
-def site_build(
-    data: Annotated[Path | None, typer.Option(help="Snapshot directory.")] = None,
-    config: SiteConfigOpt = None,
-    out: Annotated[Path | None, typer.Option("--out", help="Build directory.")] = None,
-    require_pinned: Annotated[
-        bool,
-        typer.Option(
-            "--require-pinned",
-            help="Refuse a snapshot that does not hold exactly the experiments pinned in "
-            "the site config (the deploy workflow sets this).",
-        ),
-    ] = False,
-) -> None:
-    """Render the static site from a snapshot (default site/data -> site/_build)."""
-    from loom_bench.site import build_site, load_site_config, load_snapshot
-    from loom_bench.site.config import (
-        DEFAULT_BUILD_DIR,
-        DEFAULT_SITE_CONFIG,
-        DEFAULT_SNAPSHOT_DIR,
-    )
-    from loom_bench.site.snapshot import check_pinned
-
-    out = out or DEFAULT_BUILD_DIR
-    data = data or DEFAULT_SNAPSHOT_DIR
-    with _invalid_input("cannot build the site"):
-        cfg = load_site_config(config or DEFAULT_SITE_CONFIG)
-        if require_pinned:
-            check_pinned(load_snapshot(data).manifest, cfg.publish.experiments)
-        pages = build_site(data, out, cfg)
-    console.print(f"wrote {len(pages)} pages to {out}")
-
-
-@waitlist_app.command("count")
-def waitlist_count_cmd(
-    db: DbOpt = None,
-    record: Annotated[
-        bool, typer.Option(help="Also add the count to the table in docs/waitlist.md.")
-    ] = True,
-    docs: Annotated[Path | None, typer.Option(help="Waitlist doc to record into.")] = None,
-    source: Annotated[str, typer.Option(help="Source column text.")] = "waitlist_signups table",
-) -> None:
-    """Count signups in `waitlist_signups` and record it as a demand signal."""
-    from loom_bench.site import record_count, waitlist_count
-    from loom_bench.store.db import session_scope
-
-    with session_scope(_db(db)) as s:
-        count = waitlist_count(s)
-    console.print(f"{count} signups")
-    if record:
-        console.print(f"recorded in {record_count(docs, count, source)}")
 
 
 @app.command("draft-misses")

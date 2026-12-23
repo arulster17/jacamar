@@ -10,6 +10,10 @@ spec fixes (§6.12), not for a valid way of calling `aws` or `docker compose`.
   top-level `name:` in the first compose file, in docker compose's order of precedence;
   `up` and `run` options that take a value (`--wait-timeout`, `--cap-add`, ...) are not
   taken for service names;
+- the image store the prune reads: `compose pull` brings the release's images (Docker Hub
+  names short, a digest-pulled image without its tag), `compose up` points the service's
+  container at its image, `image rm` never with `-f` and refused for the last reference
+  of an image a container uses;
 - A15's tear-down runs every step (`compose down`, the label sweep, removing the scratch
   root) whatever an earlier one raised, then raises the first error.
 """
@@ -32,6 +36,7 @@ from devstack_m3_kit import (
     compose_calls,
     compose_target,
     deploy_root_base,
+    fake_image,
     parse_aws_argv,
     runs,
     site,
@@ -325,6 +330,66 @@ def test_valued_up_and_run_options_are_not_services(box: Box) -> None:
     assert [svc for _, svc in ups(tl)] == ["gateway"]
     assert [svc for _, svc, _ in runs(tl)] == ["migrate"]
     assert box.load_docker().get("started") == {"gateway": 1}
+
+
+def docker(box: Box, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(box.bin / "docker"), *args],
+        env=box.env(),
+        cwd=cwd or box.work,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_the_fake_docker_image_store(box: Box) -> None:
+    sha = "f1" * 20
+    doc = box.publish(sha)
+    rel = box.var_lib / "releases" / sha
+    rel.mkdir(parents=True)
+    run_tool(box, "docker", "compose", "-p", "loom", "pull", cwd=rel)
+    want = {fake_image(v)[0] for v in doc["images"].values()}
+    listed = run_tool(box, "docker", "image", "ls", "-q", "--no-trunc").split()
+    assert set(listed) == want and len(listed) == len(want)
+    images = json.loads(run_tool(box, "docker", "image", "inspect", *sorted(want)))
+    refs = sorted(r for im in images for r in im["RepoTags"] + im["RepoDigests"])
+    assert any(r.startswith("redis@sha256:") for r in refs), refs
+    assert not [r for r in refs if r.startswith("docker.io/")], refs
+    assert run_tool(box, "docker", "ps", "-a", "-q", "--no-trunc") == ""
+
+    run_tool(box, "docker", "compose", "-p", "loom", "up", "-d", "--no-deps", "gateway", cwd=rel)
+    assert run_tool(box, "docker", "ps", "-a", "-q", "--no-trunc").split() == ["cid-gateway"]
+    gw_id, _, gw_ref = fake_image(doc["images"]["gateway"])
+    (c,) = json.loads(run_tool(box, "docker", "container", "inspect", "cid-gateway"))
+    assert c["Image"] == gw_id and c["State"]["Running"] is True, c
+    refused = docker(box, "image", "rm", gw_ref)
+    assert refused.returncode != 0 and "must force" in refused.stderr, refused.stderr
+    assert docker(box, "image", "rm", "-f", gw_ref).returncode != 0
+    assert gw_id in box.image_ids()
+
+    web_id, _, web_ref = fake_image(doc["images"]["web"])
+    run_tool(box, "docker", "image", "rm", web_ref)
+    gone = docker(box, "image", "inspect", web_id)
+    assert gone.returncode != 0 and "No such image" in gone.stderr
+    assert web_id not in box.image_ids()
+    assert run_tool(box, "docker", "info", "-f", "{{.DockerRootDir}}").strip() == str(box.state)
+
+
+def test_the_fake_docker_stopped_containers_and_planted_images(box: Box) -> None:
+    two = box.plant_image(["x/y:1", "x/y:2"])
+    loose = box.plant_image([])
+    box.plant_container("old-driver", two, running=False)
+    assert run_tool(box, "docker", "ps", "-q").split() == []
+    assert run_tool(box, "docker", "ps", "-a", "-q", "--no-trunc").split() == ["old-driver"]
+    (c,) = json.loads(run_tool(box, "docker", "container", "inspect", "old-driver"))
+    assert c["State"]["Running"] is False and c["Name"] == "/old-driver"
+    run_tool(box, "docker", "image", "rm", "x/y:1")  # one reference of two: untagged only
+    assert two in box.image_ids()
+    assert docker(box, "image", "rm", "x/y:2").returncode != 0  # its last, in use
+    listed = run_tool(box, "docker", "image", "ls", "-q", "--no-trunc").split()
+    assert sorted(listed) == sorted([two, loose])
 
 
 # ---------------------------------------------------------------- A15's tear-down

@@ -28,14 +28,18 @@ Facts the steps rely on:
   dashboard, read at about 23:16 UTC, listed exactly those 3 attempts, each "All delivery
   attempts have failed" with no next retry, and no 4th attempt reached the gateway in the
   17 h 35 min from the last one to the endpoint's deletion. When Stripe gave up between
-  05:42:37 and that reading was not observed. Not measured: how long Stripe still lets an
-  event be resent (dashboard or `stripe events resend`; one resend a day is running),
-  whether a second failing delivery, timed the same way, also gets exactly 3 attempts and
-  Stripe's "All delivery attempts have failed", with no later attempt reaching the gateway
-  in the 24 h after its 3rd attempt, the attempt times at the first (`hooks.`) test
-  endpoint, and live mode's schedule. B7 stays partly until the first two, the B7 row's
-  "To close" items (1) and (2), are measured; the last two are recorded as not measured
-  and are not close items (`docs/phase1-m3-acceptance.md`, B7 row and "B7 in detail").
+  05:42:37 and that reading was not observed. Measured again in B7 on 2026-12-21/22
+  (sandbox), for a second failing delivery timed the same way: 3 attempts in all, at
+  09:00:01.927, 09:00:18.314 (+16.4 s) and 10:00:03.802 UTC (+59 min 45 s), each 401; the
+  dashboard, read at about 10:13 UTC, listed exactly those 3, each "All delivery attempts
+  have failed", and no later attempt reached the gateway in the 24 h 3 min after the 3rd
+  (our log; the dashboard was not read again then). Not measured: how long Stripe still
+  lets an event be resent (dashboard or `stripe events resend`; one resend a day is
+  running, 23 accepted by 2026-12-22, no refusal seen), the attempt times at the first
+  (`hooks.`) test endpoint, and live mode's schedule. B7 stays partly until the first,
+  the B7 row's "To close" item (1), is measured (its item (2), the second failing
+  delivery, is measured); the last two are recorded as not measured and are not close
+  items (`docs/phase1-m3-acceptance.md`, B7 row and "B7 in detail").
   Each retry and each resend is signed afresh.
 - A Checkout Session expires 1 hour after it is created: billing sends `expires_at` = now +
   3600 s and `adaptive_pricing.enabled` = false

@@ -272,33 +272,12 @@ def test_resource_ids_unique_per_provider(db_url):
             )
 
 
-def test_waitlist_is_idempotent_and_case_insensitive(db_url):
-    with session_scope(db_url) as s:
-        first, created = repo.add_waitlist_signup(s, "Ada@Example.com", source="site")
-        assert created
-        again, created = repo.add_waitlist_signup(s, "  ada@example.COM ", source="other")
-        assert not created and again.id == first.id
-    with session_scope(db_url) as s:
-        rows = s.scalars(select(WaitlistSignup)).all()
-        assert [(r.email, r.source) for r in rows] == [("Ada@Example.com", "site")]
-        with pytest.raises(ValueError):
-            repo.add_waitlist_signup(s, "not-an-email")
-
-
-def test_waitlist_concurrent_insert_returns_existing(db_url, monkeypatch):
-    with session_scope(db_url) as s:
-        winner, _ = repo.add_waitlist_signup(s, "ada@example.com")
-    lookups = iter([None])
-    real_find = repo._find_signup
-    monkeypatch.setattr(repo, "_find_signup", lambda s, e: next(lookups, real_find(s, e)))
-    with session_scope(db_url) as s:
-        got, created = repo.add_waitlist_signup(s, "ADA@example.com")
-        assert not created and got.id == winner.id
-
-
 def test_waitlist_unique_index_is_case_insensitive(db_url):
+    # The table is kept (nothing writes to it since the waitlist was removed); its
+    # case-insensitive unique index still holds.
     with session_scope(db_url) as s:
-        repo.add_waitlist_signup(s, "ada@example.com")
+        s.add(WaitlistSignup(email="ada@example.com", created_at=T0))
+        s.flush()
     with pytest.raises(IntegrityError), session_scope(db_url) as s:
         s.add(WaitlistSignup(email="ADA@example.com", created_at=T0))
         s.flush()

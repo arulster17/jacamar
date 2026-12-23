@@ -1,9 +1,10 @@
-"""The new work's money in `loom-m4-acceptance` (the owner's decisions of 2026-12-20; spec
-§3, §6, §9 item 32): the 8B track's $11 cap for the trial pod and the 8B sessions, the 8B
-serving file's $11.00 guard built for January 2027, the 70B track refused until the owner
-sets it, the new work's own money start point (`new-work-start.json`, never M4's), the
-recorded deposits in the money identity, and no January block of its own. Offline, a fake
-clock in January 2027 (`devstack_m4_driver_kit.T0`), integer micro-dollars.
+"""The new work's money in `loom-m4-acceptance` (the owner's decisions of 2026-12-20 and
+2026-12-22; spec §3, §6, §9 items 32 and 35): the 8B track's $11 cap for the trial pod and
+the 8B sessions, the 8B serving file's $50.00 guard in any month (no month check, no
+earlier-months ceiling), the 70B track refused until the owner sets it, the new work's own
+money start point (`new-work-start.json`, never M4's), and the recorded deposits in the
+money identity. Offline, a fake clock (`devstack_m4_driver_kit.T0`, January 2027, unless a
+test sets another month), integer micro-dollars.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from test_devstack_m4_driver_preflight import BALANCE, CONFIRM, EIP, box_ready, 
 
 from loom_bench.prices import load_prices
 from loom_bench.registry import load_registry
-from loom_devstack import deploy
+from loom_devstack import deploy, m4_session
 from loom_devstack import m4_acceptance as m4
 from loom_devstack import m4_c18 as c18m
 from loom_devstack import m4_probe as probe
@@ -40,7 +41,6 @@ from loom_devstack.m4_session import (
     TIME_BOX_S,
     TRACK_70B_NOT_SET,
     TRACK_CAP_USD,
-    TRACK_GUARD_MONTH,
     TRACK_GUARD_USD,
     Deposit,
     M4Start,
@@ -57,6 +57,10 @@ D = Decimal
 # The serving balance at M4's late re-read (2026-12-16), the figure the form shown to the owner
 # used (the option's description, the operator's wording).
 M4_LAST_BALANCE = D("29.2778498836")
+# M4's serving spend in December 2026 as the pool manager counts it (its "spend this month"
+# line), a figure read on 2026-12-22, not a constant of the code: the manager's guard counts
+# every priced `serving_pods` row of the UTC month, so December's guard already holds it.
+M4_DECEMBER_COUNTED = D("20.84")
 
 
 def ended_row(pod: str, usd_per_h: int, created: dt.datetime, hours: float = 1.0) -> PodRow:
@@ -130,24 +134,24 @@ def test_the_trial_pod_spends_under_the_8b_track_cap() -> None:
 # ---------------------------------------------------------------------------- 2. the guard
 
 
-def test_the_8b_serving_file_holds_the_guard_equal_to_the_cap() -> None:
+def test_the_8b_serving_file_holds_the_owners_50_guard() -> None:
+    """The owner's decision of 2026-12-22 (spec §9 item 35): "$50, as I proposed", and no
+    month check. The guard no longer equals the $11 cap; the cap is unchanged."""
     doc = yaml.safe_load((REPO / "deploy" / "serving.m4-8b.yaml").read_text())
-    assert doc["spend"]["monthly_cap_usd"] == float(TRACK_GUARD_USD["8b"]) == 11.0
-    assert TRACK_GUARD_USD["8b"] == TRACK_CAP_USD["8b"]
-    assert TRACK_GUARD_MONTH == {"8b": (2027, 1)}
+    assert doc["spend"]["monthly_cap_usd"] == float(TRACK_GUARD_USD["8b"]) == 50.0
+    assert {"8b": D("50.00")} == TRACK_GUARD_USD
+    assert {"8b": D("11")} == TRACK_CAP_USD
+    assert not hasattr(m4_session, "TRACK_GUARD_MONTH")  # no month pin left to read
     # The 70B file keeps M4's old value, which no C0 admits (the 70B track is not set).
     doc70 = yaml.safe_load((REPO / "deploy" / "serving.m4-70b.yaml").read_text())
     assert doc70["spend"]["monthly_cap_usd"] == float(SERVING_GUARD_USD) == 29.5
 
 
-def test_the_guards_arithmetic_admits_the_wake_and_bounds_a_lost_manager(tmp_path: Path) -> None:
-    """The comment on `TRACK_GUARD_USD`, redone from the files: the wake after a passed C0
-    is admitted, and one lost-manager case stays inside the serving balance."""
-    guard = TRACK_GUARD_USD["8b"]
+def _reserves(tmp_path: Path) -> tuple[D, D, D]:
+    """(lease_ttl_s, the listed $/h the manager reserves at, the price ceiling), from the
+    committed 8B file and the price book, as the manager reads them (`build_deployments`)."""
     cfg = yaml.safe_load((REPO / "deploy" / "serving.m4-8b.yaml").read_text())
     lease = D(cfg["lifecycle"]["lease_ttl_s"])
-    ceiling = PRICE_CEILING_USD_PER_H["8b"]
-    # The listed price as the manager reads it for its reserve (`build_deployments`).
     path = tmp_path / "serving.yaml"
     path.write_text(
         (REPO / "deploy" / "serving.m4-8b.yaml").read_text().replace("__LOOM_ELASTIC_IP__", EIP)
@@ -155,27 +159,91 @@ def test_the_guards_arithmetic_admits_the_wake_and_bounds_a_lost_manager(tmp_pat
     registry = load_registry()
     dep = build_deployments(load_serving(path, registry=registry), registry, load_prices())
     listed = D(dep["qwen3-8b"].listed_price_per_hr_micros or 0) / 1_000_000
-    assert (listed, ceiling) == (D("1.09"), D("1.16"))
-    plan = D("4.127667")
-    worst_before_wake = TRACK_CAP_USD["8b"] - plan
-    assert worst_before_wake + ceiling * lease / 3600 <= guard  # 7.259 <= 11
+    ceiling = PRICE_CEILING_USD_PER_H["8b"]
+    assert (lease, listed, ceiling) == (D(1200), D("1.09"), D("1.16"))
+    return lease, listed, ceiling
+
+
+def test_the_drivers_cap_counts_from_the_start_not_the_month() -> None:
+    """(a) The driver's own arithmetic is unchanged by the $50 guard: a step is admitted
+    only while new-work-to-date + its plan <= $11, counted from the new work's start
+    (`new-work-start.json`), not from the 1st of the month. M4's December spend before the
+    start never counts; the new work's December spend still counts in January."""
+    start_at = dt.datetime(2026, 12, 22, 12, tzinfo=dt.UTC)
+    start = M4Start(started_at=start_at)
+    plan = m4.plan_verdict("8b", m4.run_order("8b"), [], start, T0, lease_ttl_s=1200)
+    edge = usd_micros(TRACK_CAP_USD["8b"]) - plan.estimate_micros  # 6.872333 may be spent
+    m4_pod = ended_row("m4pod", 20_840_000, dt.datetime(2026, 12, 15, tzinfo=dt.UTC))
+    for spent, ok in ((edge, True), (edge + 1, False)):
+        new_pod = ended_row("trial", spent, start_at + HOUR)  # December, after the start
+        v = m4.plan_verdict(
+            "8b", m4.run_order("8b"), [m4_pod, new_pod], start, T0, lease_ttl_s=1200
+        )
+        assert v.ok is ok, (spent, v.to_json())
+        assert v.cap_micros == usd_micros("11")
+
+
+def test_the_december_wake_is_admitted_under_the_guard(tmp_path: Path) -> None:
+    """(b) The manager admits the wake after a passed C0 in December 2026, where M4's spend
+    (`M4_DECEMBER_COUNTED`, $20.84, read on 2026-12-22) is already counted: the month-to-date
+    before the wake is at most 20.84 + (11 - the 8B plan), and the create's reserve (the
+    listed price x `lease_ttl_s`, at most the price ceiling's) fits under the guard. The old
+    $11 guard would refuse even the first December wake."""
+    guard = TRACK_GUARD_USD["8b"]
+    lease, listed, ceiling = _reserves(tmp_path)
+    v = m4.plan_verdict("8b", m4.run_order("8b"), [], M4Start(), T0, lease_ttl_s=1200)
+    plan = D(v.estimate_micros) / 1_000_000
+    worst_before_wake = M4_DECEMBER_COUNTED + TRACK_CAP_USD["8b"] - plan
+    assert worst_before_wake == D("27.712333")
+    for price in (listed, ceiling):
+        assert worst_before_wake + price * lease / 3600 <= guard  # 28.099 at most <= 50
+    at_ceiling = worst_before_wake + ceiling * lease / 3600
+    assert at_ceiling.quantize(D("0.001")) == D("28.099")
+    assert M4_DECEMBER_COUNTED + listed * lease / 3600 > D("11")  # $11 refuses the wake
+
+
+def test_a_lost_manager_at_guard_50_is_bounded_by_the_balance_not_the_guard(
+    tmp_path: Path,
+) -> None:
+    """(c) The documented worst case, not a bound the code keeps. Until 2026-12-22 a test
+    here asserted that one lost-manager case stays inside the serving balance under the
+    $11.00 guard. With the guard at $50.00 that is not true: the manager's own create
+    passes at a month-to-date of at most 50 - the listed reserve, and the reaper's tail
+    (`REAPER_TAIL_S` at the price ceiling) follows, so the month can end above the most the
+    serving account may hold at C0 (`SERVING_BALANCE_MAX_USD`, $50). In such a case the
+    prepaid balance, not the guard, is the ceiling: the owner's decision of 2026-12-22
+    (spec §9 item 35; "the prepaid balance stays the hard ceiling, as I accepted for a lost
+    manager on 2026-12-04"). That RunPod stops pods at a $0 balance is not measured. Do not
+    read the guard as keeping the worst case inside the balance. The operator's estimates
+    told to the owner (one orphaned pod $13.97; December's repeated creates $31.86) are
+    recomputed here from the constants."""
+    guard = TRACK_GUARD_USD["8b"]
+    lease, listed, ceiling = _reserves(tmp_path)
     tail = ceiling * D(REAPER_TAIL_S) / 3600
     assert tail == D("2.90")
     worst_month = guard - listed * lease / 3600 + tail
-    assert worst_month.quantize(D("0.000001")) == D("13.536667")
-    assert worst_month * D("1.005") <= M4_LAST_BALANCE  # 13.60 inside about $29.28
+    assert worst_month.quantize(D("0.000001")) == D("52.536667")
+    billed = worst_month * D("1.005")  # RunPod up to 0.5% above the count (C18's limit)
+    assert billed.quantize(D("0.01")) == D("52.80")
+    assert billed > SERVING_BALANCE_MAX_USD  # above any balance C0 admits
+    assert billed > M4_LAST_BALANCE + DEPOSITS_MAX_USD  # above $29.28 + the $20 deposit
+    # In December 2026 the guard still stops the manager's creates first: the new work's
+    # share of that month is then about $31.86, inside $49.28 but not inside $29.28.
+    december = (worst_month - M4_DECEMBER_COUNTED) * D("1.005")
+    assert december.quantize(D("0.01")) == D("31.86")
+    assert M4_LAST_BALANCE < december < M4_LAST_BALANCE + DEPOSITS_MAX_USD
+    # One orphaned pod after the driver's cap is used: the cap and one reaper tail.
+    one_pod = (TRACK_CAP_USD["8b"] + tail) * D("1.005")
+    assert one_pod.quantize(D("0.01")) == D("13.97")
 
 
 def test_c0_and_the_probe_check_the_guard_exactly() -> None:
     def check(cap: float, phase: str = "8b") -> list[str]:
-        return m4.check_serving(
-            serving("8b", monthly_cap_usd=cap), phase, elastic_ip=EIP, earlier_months_micros=0,
-            now=T0,
-        )  # fmt: skip
+        return m4.check_serving(serving("8b", monthly_cap_usd=cap), phase, elastic_ip=EIP)
 
-    assert check(11.0) == []
-    assert any("not the new work's 8b guard $11.00" in p for p in check(31.85))
-    assert any("not the new work's 8b guard $11.00" in p for p in check(29.5))
+    assert check(50.0) == []
+    for other in (11.0, 31.85, 29.5, 49.99, 50.01):
+        assert any("not the new work's 8b guard $50.00" in p for p in check(other)), other
     # The probe checks the 8B file the same way (its PROBE_SET is the 8B's).
     assert probe.PROBE_SET == "8b"
 
@@ -314,33 +382,56 @@ def test_the_probe_may_be_the_new_works_first_paid_start(
     assert report["money"]["new_work_to_date_usd"] == "0.0000"
 
 
-# ---------------------------------------------------------------------------- 5. January
+# ---------------------------------------------------------------------------- 5. any month
 
 
 @pytest.mark.parametrize(
-    ("when", "ok"),
+    "when",
     [
-        (dt.datetime(2026, 12, 20, 12, tzinfo=dt.UTC), False),  # not built for December
-        (dt.datetime(2027, 1, 1, 0, tzinfo=dt.UTC), True),
-        (dt.datetime(2027, 1, 31, 23, 59, tzinfo=dt.UTC), True),
-        (dt.datetime(2027, 2, 1, 0, tzinfo=dt.UTC), False),  # a code change sets February's
+        dt.datetime(2026, 12, 23, 12, tzinfo=dt.UTC),  # refused until 2026-12-22: not January
+        T0,  # January 2027
+        dt.datetime(2027, 2, 10, 12, tzinfo=dt.UTC),  # refused until 2026-12-22: a PR per month
     ],
 )
-def test_january_is_open_and_other_months_need_their_own_guard(when: dt.datetime, ok: bool) -> None:
-    got = m4.check_guard(11.0, "8b", earlier_months_micros=0, now=when)
-    assert (got == []) is ok, got
-    if not ok:
-        assert any("built for the UTC month 2027-01 only" in p for p in got)
+def test_c0_passes_in_any_month_with_the_50_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: dt.datetime
+) -> None:
+    """The owner's decision of 2026-12-22 (spec §9 item 35): no month check. A C0 well
+    inside December, January or February passes with the committed $50 file, and M4's
+    December spend on the box counts against neither the guard check nor the driver's
+    cap."""
+    ctx, k = make_ctx(tmp_path, phase="8b")
+    k.clock.start = when
+    box_ready(tmp_path, ctx, k, "8b", monkeypatch)
+    k.platform.rows.append(ended_row("m4pod", 20_840_000, dt.datetime(2026, 12, 15, tzinfo=dt.UTC)))
+    answer_manual(ctx, k.clock, "c0", CONFIRM, at=10)
+    res = m4.run_item(ctx, "c0", m4.c0)
+    assert res.status == "PASS", res.notes
+    assert res.numbers["new_work_to_date_usd"] == "0.0000"
+    assert res.numbers["new_work_started_at"] == when.isoformat()
 
 
-def test_january_c0_passes_without_m4s_december_spend(
+def test_new_work_spend_in_an_earlier_month_no_longer_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """M4's $20.84 of December no longer blocks January: the earlier-months check counts
-    the new work's spend only (none before January)."""
-    rows = [ended_row("m4pod", 20_840_000, dt.datetime(2026, 12, 15, tzinfo=dt.UTC))]
-    assert m4.earlier_months_micros(rows, M4Start(started_at=T0), T0) == 0
-    assert m4.earlier_months_micros(rows, M4Start(), T0) == 0
+    """The earlier-months ceiling is removed (the owner's answer of 2026-12-22, "Yes, remove
+    it (Recommended)"): a trial pod's spend in December no longer makes a January C0 refuse
+    the $50 file (until then: the file had to be at most the guard less that spend, and
+    exactly the guard, so no file passed). The driver's cap still counts it."""
+    base_at = dt.datetime(2026, 12, 22, 12, tzinfo=dt.UTC)
+    start = M4Start(started_at=base_at, balance_baseline_usd=D("29.5"), balance_baseline_at=base_at)
+    ctx, k = make_ctx(tmp_path, phase="8b", start=start)
+    box_ready(tmp_path, ctx, k, "8b", monkeypatch)
+    trial_at = base_at + HOUR
+    k.platform.rows.append(ended_row("trial", 1_160_000, trial_at, hours=0.5))
+    bill = FakeBilling(k, balance="28.92")
+    bill.records = [record("trial", trial_at, gpu="0.57", disk="0.01")]
+    answer_manual(ctx, k.clock, "c0", CONFIRM, at=10)
+    res = m4.run_item(ctx, "c0", m4.c0)
+    assert res.status == "PASS", res.notes
+    assert not any("earlier UTC months" in n for n in res.notes)
+    assert res.numbers["new_work_to_date_usd"] == "0.5800"
+    assert not hasattr(m4, "earlier_months_micros")
 
 
 # ---------------------------------------------------------------------------- 6. deposits

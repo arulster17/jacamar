@@ -527,8 +527,8 @@ def default_price_resolver(
     price_book: PriceBook, *, allow_unverified: bool = False
 ) -> PriceResolver:
     """Every price column for a run from `price_book` and its provenance
-    (`cost.replica_prices`): the one pricing used by reports, the site, the run
-    summary and `goodput.json`."""
+    (`cost.replica_prices`): the one pricing used by reports, the run summary and
+    `goodput.json`."""
 
     def resolve(prov: Mapping[str, Any]) -> ReplicaPrices:
         return replica_prices(prov, price_book, allow_unverified=allow_unverified)

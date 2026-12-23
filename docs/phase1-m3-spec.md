@@ -77,10 +77,10 @@ No accounts are created for the user. Each item says which step it blocks.
 
 | Item | What exactly | Blocks | Lead time |
 |---|---|---|---|
-| **Domain** (+ registrar or DNS access) | A registered domain; Route 53 as registrar or DNS host is simplest (Terraform then writes the records). Otherwise the user creates the records `terraform output` lists at their DNS host | Nothing in Stage A (the domain is a Terraform variable, §6.11). Stage B: DNS, TLS, the Stripe endpoint URL, the Google redirect URI, the SES identity. The user registers it before Stage B | Registration minutes to a day (TLD dependent); a transfer days; DNS propagation minutes to 48 h |
+| **Domain** (+ registrar or DNS access) | A registered domain; Route 53 as registrar or DNS host is simplest (Terraform then writes the records). Otherwise the user creates the records `terraform output` lists at their DNS host | Nothing in Stage A (the domain is a Terraform variable, §6.11). Stage B: DNS, TLS, the Stripe endpoint URL, the SES identity (and the Google redirect URI until Google sign-in was dropped on 2026-12-20). The user registers it before Stage B | Registration minutes to a day (TLD dependent); a transfer days; DNS propagation minutes to 48 h |
 | **AWS access** | The existing account, region `us-east-1`. (1) A **read-only** role or profile for `terraform plan` (AWS `ReadOnlyAccess`, minus `secretsmanager:GetSecretValue`). (2) For apply: the user runs `terraform apply` themselves, or grants a deployer role for that run. (3) An ops email for alarms (SNS subscription to confirm). (4) The monthly budget: $75 (§15 D12); $108 with the c8g.large box (§14, "Since 2026-12-10") | (1) the Stage A `terraform plan` item (A28). (2)-(4) Stage B | Minutes |
 | **SES production access** and domain verification | Verify the domain identity (Easy DKIM: 3 CNAMEs Terraform writes or lists), then request production access in the SES console (use case: transactional sign-in mail) | Sign-in mail to **unverified** addresses, i.e. real users. **Not** the M3 acceptance: in the SES sandbox the acceptance's own addresses are verified identities (§10) | DKIM: minutes to 72 h. Production access: AWS reviews it, typically about a day, can be longer; ask as soon as the domain exists |
-| **Google OAuth client** | A Google Cloud project, OAuth consent screen (External, "Testing", the acceptance tester listed as test user), a Web client with redirect URI `https://<domain>/api/auth/callback/google`; client id and secret go into Secrets Manager | Only the Google sign-in step of the acceptance (manual, B24). The web app runs without it (Google sign-in is off when unset) | Minutes |
+| **Google OAuth client** | A Google Cloud project, OAuth consent screen (External, "Testing", the acceptance tester listed as test user), a Web client with redirect URI `https://<domain>/api/auth/callback/google`; client id and secret go into Secrets Manager. Not needed since 2026-12-20: Google sign-in was dropped that day, and sign-in is by email link only | Only the Google sign-in step of the acceptance (manual, B24). The web app runs without it (Google sign-in is off when unset); since 2026-12-20 the web app reads no Google variable | Minutes |
 | **Product name** | The name users see (web app, sign-in mail sender, Checkout product, the Stripe sandbox's public business name); not decided yet | Nothing in Stage A (a Terraform variable, §6.11). Stage B: the first deploy | None |
 | **Stripe test keys + webhook secret** | A Stripe **sandbox** (test mode) used only by Loom's deployed box: no laptop, script or other stack on it (§15 D4). A **restricted** test key `rk_test_...` with Checkout Sessions write only. A webhook endpoint `https://hooks.<domain>/stripe/webhook` subscribed to the five event types of §8.2 at the sandbox's default API version; its signing secret `whsec_...`. Both go into Secrets Manager | Stage B deploy: billing refuses to start in `stripe` mode without both (contracts §2). The endpoint can be registered before the box exists (Stripe just fails deliveries until then) | Minutes |
 | **Stage B yes and cap** | §14 | All of Stage B | |
@@ -249,7 +249,7 @@ else may be added.
 
 | Identity | Grant | Required | Reason |
 |---|---|---|---|
-| instance role | `secretsmanager:PutSecretValue` on `loom/platform/*` | yes | `secrets init` stores the values Loom makes, and the runbook's Google merge puts `auth`, both on the box (§6.3); `ses-smtp-password` runs on the operator's laptop with the operator's credentials, not this role (§6.3) |
+| instance role | `secretsmanager:PutSecretValue` on `loom/platform/*` | yes | `secrets init` stores the values Loom makes, on the box (§6.3), and so did the runbook's Google merge into `auth` until Google sign-in was dropped on 2026-12-20; `ses-smtp-password` runs on the operator's laptop with the operator's credentials, not this role (§6.3) |
 | instance role | `secretsmanager:DescribeSecret` on `loom/platform/*` | yes | `secrets init` checks whether a secret has a value before writing (it never overwrites) |
 | instance role | `secretsmanager:ListSecretVersionIds` on `loom/platform/*` | optional | the same check by listing versions |
 | instance role | **Deny** `secretsmanager:*` on the `serving-runpod-key` secret | yes | the `loom/platform/*` grants would otherwise let the box read the serving RunPod key (in one account the identity policy alone suffices); only the serving reaper reads it |
@@ -321,10 +321,12 @@ a value. The user puts Stripe and Google values with the runbook's
 `printf %s ... | aws secretsmanager put-secret-value --secret-string file:///dev/stdin`
 pattern (as `aws-setup.md` step 8); Google's values are merged into `auth` in an
 interactive SSM session on the box, since only the instance role may read a secret
-(§5.2). SES SMTP, on the operator's laptop with the operator's credentials (the instance
-role has no `iam:` action): `aws iam create-access-key --user-name loom-ses-smtp` is piped
-straight into `python3 -S loom-deploy.py ses-smtp-password` (any Python 3.9 or later),
-which derives the SMTP password (AWS's documented HMAC derivation) and stores it; the
+(§5.2). (Google sign-in was dropped on 2026-12-20; sign-in is by email link only, and
+the user puts nothing into `auth` since.) SES SMTP, on the operator's laptop with the
+operator's credentials (the instance role has no `iam:` action):
+`aws iam create-access-key --user-name loom-ses-smtp` is piped straight into
+`python3 -S loom-deploy.py ses-smtp-password` (any Python 3.9 or later), which
+derives the SMTP password (AWS's documented HMAC derivation) and stores it; the
 access key secret is never printed, pasted or written to a file (user, 2026-11-19).
 
 At each deploy `loom-deploy` reads the secrets with the instance role and renders them to
@@ -372,8 +374,8 @@ web app the same URL with `NODE_EXTRA_CA_CERTS` pointing at the CA file.
 library** (a test enforces it), so it runs on the box with the host's Python 3.12
 (`python3.12 -S`; the host's `python3` is the older system Python, on which the module
 also runs) and calls the `aws` CLI and `docker compose`. Subcommands: `secrets init`,
-`ses-smtp-password`, `apply --release <sha>`, `status`, `rollback`, `acceptance` (paths,
-inputs, the deploy log, exit codes: §6.12). The operator runs `apply`, `rollback` and
+`ses-smtp-password`, `apply --release <sha>`, `status`, `rollback`, `prune [--dry-run]`,
+`acceptance` (paths, inputs, the deploy log, exit codes: §6.12). The operator runs `apply`, `rollback` and
 `acceptance` in an **interactive SSM session** on the box (`aws ssm start-session`, then
 `sudo`): they take minutes, `acceptance` waits for the operator (m3-g, m3-s), and Run
 Command shows no output until a command ends. Short subcommands (`status`, `secrets
@@ -390,7 +392,49 @@ init`) may go through Run Command (`aws ssm send-command`, polled; the runbook w
    (only if its image changed; a full apply also when the marker was already there as it
    started), `billing`, **`gateway`**, **`poolmgr`**, `web`, `caddy`, `prometheus`,
    `grafana`;
-5. record the release as current (`/var/lib/loom/release.json`), then remove the marker.
+5. record the release as current (`/var/lib/loom/release.json`), then remove the marker;
+6. prune the images of older releases (below). Only after a successful full apply (a
+   rollback included), never after an `--only` apply, and not with `apply --no-prune`.
+
+**The prune (step 6, and `loom-deploy prune [--dry-run]`).** Docker keeps every pulled
+image on the root disk, so each release adds its images there; the prune removes the ones
+no release in use needs.
+- Kept: the images of the releases `release.json` names, read again after step 5:
+  `release`, `previous`, and every release in `services` (after an `--only` apply some
+  services run another release, and compose pulled that whole release). The current
+  release's images come from its manifest; each other release's manifest is read from
+  `releases/<sha>.json` in the releases bucket. Also kept: every image a container uses,
+  running or stopped (a stopped one is printed with its name). A manifest value and a
+  local reference are compared in one form: a Docker Hub name in full
+  (`docker.io/library/redis`), the tag dropped when there is a digest (compared as
+  `repository@digest`), else `repository:tag` (`latest` when none).
+- Removed: an image that is not kept and whose every reference is in a repository a kept
+  manifest names (the Loom repositories and the pinned `redis`, `prom/prometheus` and
+  `grafana/grafana`), with `docker image rm <reference>` for each reference, never `-f`;
+  then `docker image inspect <id>` must say the image is gone. No `image prune`, `system
+  prune` or `builder prune`, and nothing on containers, volumes or networks. An image with
+  a reference elsewhere, or with none, is left alone and counted.
+- Nothing is removed when: an image of the current manifest matches no local image; a
+  container's image is not in the image list; a kept release's manifest cannot be read or
+  checked (a JSON object for that sha whose `images` is a map of non-empty strings);
+  or, just before the first removal, `release.json`'s `release`, `previous` or
+  `services` changed or the apply-in-progress marker appeared. The first removal Docker
+  refuses stops the rest.
+- A plan is printed before any removal: one `keep` line per kept release (images, in
+  use, absent), one line per stopped container in use, one `remove` line per image (short
+  id, size, reference with the digest cut short), one `left alone` line; then `REMOVED`
+  or `FAILED` per image and the image sizes removed (shared layers counted per image)
+  with the free bytes of Docker's root directory, which decides nothing. The ECR registry
+  host is printed and logged as `<ecr>`.
+- A prune failure never changes the apply's result: the apply has logged `apply`/`ok`,
+  exits 0 and leaves no marker; the failure is a `prune`/`failed` record and a `warning:
+  prune failed: <reason>` line on stderr.
+- `loom-deploy prune` is the same prune on the recorded release (`release.json`'s own
+  manifest); `--dry-run` prints the plan, removes nothing and logs nothing. It is refused
+  (exit 2, the reason on stderr, no record) while the apply-in-progress marker exists,
+  when no release is recorded, and while M4's driver container `<project>-m4-acceptance`
+  exists in any state but created, exited or dead (running, restarting, paused or
+  removing; the same rule as `loom-deploy acceptance --driver m4`).
 
 *(M4-1, `docs/m4-1-ca-rollover-spec.md`.)* Step 2 builds and checks everything in memory
 before it writes a file: the pod CA bundle (`pod-ca` plus `pod-ca-next`, rendered as the
@@ -549,8 +593,9 @@ renders the services' environment from it:
 - Stripe Checkout also shows the sandbox's public business name, which the user sets in the
   Stripe dashboard (§3).
 - Changing the name or the domain: edit `terraform.tfvars`, `terraform apply`, then
-  `loom-deploy apply` with the same release. A new domain also needs DNS, SES verification,
-  the Stripe endpoint URL and the Google redirect URI (runbook).
+  `loom-deploy apply` with the same release. A new domain also needs DNS, SES verification
+  and the Stripe endpoint URL (runbook); the Google redirect URI too, until Google sign-in
+  was dropped on 2026-12-20.
 - Not changed in M3: wire names in the contracts that API clients see, the key prefix
   `loom_sk_` (contracts §5), the `X-Loom-*` response headers (contracts §12) and the
   `LOOM_API_KEY` variable in the playground's code snippets. Renaming them
@@ -719,13 +764,17 @@ release but the current one.
 **Deploy log.** `<root>/var/lib/loom/deploy.log`, JSON Lines, appended (and printed), one
 record per step event: `{"ts": <UTC ISO 8601>, "release": <sha>, "step": ..., "status":
 ..., "service": <name> (update only), "only": [...] or null (apply start only), "detail":
-<text> (optional)}`. `step` is `apply`, `manifest`, `render`, `pull`, `migrate`, `update` or
-`record`; `status` is `start`, `ok` or `failed`, or `refused` (apply only). An `update` logs
+<text> (optional)}`. `step` is `apply`, `manifest`, `render`, `pull`, `migrate`, `update`,
+`record` or `prune`; `status` is `start`, `ok` or `failed`, or `refused` (apply only).
+`prune` logs `start`, then `ok` (its detail: the counts, the image sizes removed and the
+free bytes) or `failed` (the reason); after an apply its records follow `apply`/`ok` and
+carry the applied release, after `loom-deploy prune` the recorded one; a `prune --dry-run`
+and a refused `prune` log nothing. `status` prints the last `prune` record on one line. An `update` logs
 `start` before `up -d --no-deps <svc>` and `ok` once the service is healthy. A refused apply
 (P4, D10, the site parameter, not tmpfs, the apply-in-progress marker for `--only`) logs
 one `apply`/`refused` record whose `detail` gives the reason (naming the gateway for P4,
 the marker's path for the marker) and changes nothing. Writing and removing the marker log
-no record of their own (`step` keeps its seven values); a marker that cannot be written
+no record of their own (no `step` value of their own); a marker that cannot be written
 logs only `apply`/`failed`, one that cannot be removed `record`/`failed` then
 `apply`/`failed`. `rollback` logs as an
 apply of the previous release. No record holds a secret. m3-p's order check: from the
@@ -733,7 +782,8 @@ release's last `apply`/`start` record, `update`/`gateway`/`ok` comes before
 `update`/`poolmgr`/`start`.
 
 **Exit codes and entry points.** 0 done, 2 refused (the reason on stderr, nothing changed),
-1 any other failure. `loom_devstack.deploy` (console script `loom-deploy`; also `python -S
+1 any other failure. A failed prune after a successful apply leaves its exit code 0.
+`loom-deploy prune`: 0 when it succeeded (a dry run too), 1 when it failed, 2 refused. `loom_devstack.deploy` (console script `loom-deploy`; also `python -S
 -m loom_devstack.deploy`): `plan_steps(current, target, only)` (manifests as above; steps
 `("migrate",)` and `("up", <service>)`), `check_database_url(url) -> None`, and
 `Refused(Exception)`, raised by both. `ses-smtp-password` reads `aws iam create-access-key`'s
@@ -1444,7 +1494,6 @@ treat the race as transient anyway).
 ## 9. Web app
 
 Configured for production: `AUTH_URL=https://<domain>`, `AUTH_SECRET`,
-`AUTH_GOOGLE_ID`/`_SECRET`,
 `EMAIL_SERVER=smtps://<ses smtp user>:<password>@email-smtp.us-east-1.amazonaws.com:465`,
 `EMAIL_FROM` (`<name> <no-reply@<domain>>`), `LOOM_BRAND_NAME`, `DATABASE_URL` with
 `sslmode=verify-full` and the RDS CA, `LOOM_REDIS_URL` (`rediss://`) with
@@ -1452,7 +1501,13 @@ Configured for production: `AUTH_URL=https://<domain>`, `AUTH_SECRET`,
 `LOOM_PUBLIC_API_URL=https://api.<domain>/v1`, `LOOM_BILLING_URL=http://billing:8090`,
 `LOOM_INTERNAL_TOKEN`; the gateway's `LOOM_CORS_ORIGINS=https://<domain>`. The values that
 carry the domain or the name are rendered by `loom-deploy` from the site parameter (§6.11).
-The CSP already allows `https://checkout.stripe.com` and Google.
+The CSP already allows `https://checkout.stripe.com`. Google sign-in was dropped on
+2026-12-20, in commit 79e1ecc (PR #170, merged into `main` as eb977cf the same day). In a
+release that carries that commit, sign-in is by email link only, `AUTH_GOOGLE_ID`/`_SECRET`
+(on this list until then) are no longer set (the web app reads no Google variable,
+contracts §2), the CSP no longer allows Google's sign-in page, and `loom-deploy` renders no
+Google variable (contracts §13); an older release's `loom-deploy` renders
+`AUTH_GOOGLE_ID`/`_SECRET` when the `auth` secret holds both keys.
 
 One code change, not only configuration: the product name comes from `LOOM_BRAND_NAME`, read
 at request time, and no user-facing text names the product otherwise (§6.11's list; A35,
@@ -1516,7 +1571,8 @@ was manual and who did it.
 ## 12. Other doc changes
 
 `docs/runbook-platform.md` (new: Stage B from apply to teardown, deploy, P4, rollback,
-secrets, Stripe endpoint, SES, Google, alarms test), `docs/runbook-pod-ca.md` (new, P3), `docs/runbook-stripe.md` (new, §8.5, §8.6),
+secrets, Stripe endpoint, SES, alarms test; its Google step was removed when Google
+sign-in was dropped on 2026-12-20), `docs/runbook-pod-ca.md` (new, P3), `docs/runbook-stripe.md` (new, §8.5, §8.6),
 `infra/aws/platform/README.md`, `services/billing/README.md` (response contract, missed
 deliveries and resend, the health route, `resolve` and the reopen sweep, the Loom-only
 sandbox), `apps/web/README.md`

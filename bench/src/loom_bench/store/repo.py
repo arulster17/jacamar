@@ -15,8 +15,7 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from loom_bench.money import Micros
@@ -35,13 +34,10 @@ from loom_bench.store.models import (
     ExperimentStatus,
     GateDecision,
     TerminatedBy,
-    WaitlistSignup,
     utcnow,
 )
 
 JSONDoc = Mapping[str, Any] | BaseModel
-
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _doc(obj: JSONDoc) -> dict[str, Any]:
@@ -458,33 +454,3 @@ def list_expired_resources(session: Session, now: datetime) -> list[BenchResourc
         .order_by(BenchResource.ttl_at, BenchResource.id)
     )
     return list(session.scalars(stmt))
-
-
-def _find_signup(session: Session, email: str) -> WaitlistSignup | None:
-    stmt = select(WaitlistSignup).where(func.lower(WaitlistSignup.email) == email.lower())
-    return session.scalars(stmt).one_or_none()
-
-
-def add_waitlist_signup(
-    session: Session, email: str, *, source: str | None = None
-) -> tuple[WaitlistSignup, bool]:
-    """Add `email` unless it is already signed up (case-insensitive).
-
-    Returns the signup row and whether it was created by this call.
-    """
-    email = email.strip()
-    if not _EMAIL_RE.match(email):
-        raise ValueError(f"not an email address: {email!r}")
-    existing = _find_signup(session, email)
-    if existing is not None:
-        return existing, False
-    signup = WaitlistSignup(email=email, source=source, created_at=utcnow())
-    try:
-        with session.begin_nested():
-            session.add(signup)
-    except IntegrityError:
-        existing = _find_signup(session, email)
-        if existing is None:
-            raise
-        return existing, False
-    return signup, True

@@ -57,9 +57,10 @@ What it does, in order:
    is a diagnostic probe and names its cap). Then the serving balance, read and settled
    by the driver itself (`m4_c18.c0_balance`) against the new work's baseline plus its
    recorded deposits. A probe whose time box, `lease_ttl_s` and the reaper's tail could
-   run past the end of the guard's month is refused (`m4_acceptance.guard_month_problems`,
-   checked in the preflight and again before the wake; the operator's reading of the
-   owner's answer of 2026-12-21, which names C0).
+   run past the end of the current UTC month is refused
+   (`m4_acceptance.guard_month_problems`, checked in the preflight and again before the
+   wake; the operator's reading of the owner's answer of 2026-12-21, which names C0, kept
+   for the current month by the owner's answer of 2026-12-22, spec §9 item 35).
 2. C7's wake (`m4_acceptance.wake_and_wait`, with every stop rule of `SessionCtx`). The
    pod's stages are recorded, with the seconds of each.
 3. Both paths' C10 preflight (`m4_items_load.c10_preflight`), once.
@@ -110,12 +111,12 @@ Money. Three bounds, all checked before the first create:
   priced as `plan` prices a session: the 8B's price ceiling ($1.16/h) x max(time box +
   lease_ttl_s, the reaper's tail of 2.5 h). `ctx.require_budget` runs before every step,
   as in a session. The serving guard (`monthly_cap_usd`, exactly
-  `m4_session.TRACK_GUARD_USD`, $11.00, in the month it was built for, 2027-01: the
-  refusal in any other month is the operator's gate, with the owner's yes of 2026-12-21)
-  is the manager's, and the preflight checks it as C0 does. When the new work has no start yet,
-  the probe is its first paid start: its preflight records the start and the balance it
-  read as the new work's baseline (`START_FILE`), dated at the read, after every check
-  passed (the operator's reading, with the owner's yes of 2026-12-21, spec §9 item 33).
+  `m4_session.TRACK_GUARD_USD`, $50.00, in any month: the owner's decision of 2026-12-22,
+  spec §9 item 35) is the manager's, and the preflight checks it as C0 does. When the new
+  work has no start yet, the probe is its first paid start: its preflight records the
+  start and the balance it read as the new work's baseline (`START_FILE`), dated at the
+  read, after every check passed (the operator's reading, with the owner's yes of
+  2026-12-21, spec §9 item 33).
 - The probe's own cap (`--cap-usd`, default and highest $2.50: `PROBE_CAP_USD`). Who needs
   it: the owner, who approved the probe at that cap. Where it comes from: the owner's
   answer above ("cap $2.50, inside M4's $48"). It is never above the open cap. The plan
@@ -671,15 +672,14 @@ def probe_preflight(ctx: SessionCtx, plan: ProbePlan, report: dict[str, Any]) ->
             ctx.serving,
             PROBE_SET,
             elastic_ip=args.elastic_ip,
-            earlier_months_micros=drv.earlier_months_micros(rows, ctx.start, now),
-            now=now,
         )
     else:
         problems.append("the serving file could not be read from the poolmgr container")
-    # The guard's month must hold the whole probe, with its own time box: the operator's
-    # reading of the owner's answer of 2026-12-21, "Refuse near month end (Recommended)",
-    # which names C0 (stricter: the trial pod's creates count against the same guard);
-    # checked again right before the wake.
+    # The current UTC month must hold the whole probe, with its own time box: the
+    # operator's reading of the owner's answer of 2026-12-21, "Refuse near month end
+    # (Recommended)", which names C0 (stricter: the trial pod's creates count against the
+    # same guard), kept for the current month by the owner's answer of 2026-12-22, "Keep,
+    # for the current month (Recommended)"; checked again right before the wake.
     problems += drv.guard_month_problems(
         PROBE_PHASE, now, time_box_s=plan.time_box_s, lease_ttl_s=ctx.timing.lease_ttl_s
     )

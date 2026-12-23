@@ -377,6 +377,9 @@ above. An ambiguous prefix is refused with the ids it matches, and an unknown on
 `quality gate` (experiment ids or config hashes). Tests:
 `bench/tests/runner/test_cli_ids.py`.
 
+Note added 2026-12-22: `bench site export` was removed on 2026-12-22 (PR #190), and so
+were its checks in `test_cli_ids.py`; see the note under D8.
+
 ### A4. Hard budget abort
 
 > "a hard budget abort works"
@@ -508,6 +511,10 @@ its TTL. That has not been done on either provider.
 `site export|build`, `waitlist count`, `db upgrade` and `mock-server`
 ([benchmark-lab.md](benchmark-lab.md#commands)). Code: `bench/src/loom_bench/cli.py`.
 Error paths: `bench/tests/runner/test_cli_errors.py`.
+
+Note added 2026-12-22: `site export|build` and `waitlist count` were removed on 2026-12-22
+(PR #190), with their error-path tests, so `bench --help` on `main` no longer lists them;
+see the note under D8.
 
 ```bash
 uv run bench --help                 # lists the commands above
@@ -817,6 +824,28 @@ uv run bench report --db $REAL --out $ACC/70b-l40s \
 **Status: partly.** The site is built and tested, but not published. The waitlist has no
 backend, so it shows "Waitlist opens soon" and no form.
 
+Note added 2026-12-22 (after this record; no status on this page changed). The owner
+dropped the results site and the waitlist on 2026-12-20 ([PLAN.md](PLAN.md#decisions-so-far),
+"Site scope (2026-12-20)"). On 2026-12-22 PR #190 (merged as `671568c`) removed the site
+code (`bench/src/loom_bench/site/`), its tests (`bench/tests/site/`, and the site and
+waitlist tests in `bench/tests/runner/`), `.github/workflows/site.yml`, the
+`bench site export`, `bench site build` and `bench waitlist count` commands, and the
+waitlist count table in [waitlist.md](waitlist.md); [site.md](site.md) and
+[waitlist.md](waitlist.md) are now short pages saying so. So the code and tests named
+below, and the code the "Check it yourself" commands run, are not on `main` from
+`671568c` on. They are still at commit `05180dc`, the last `main` before that merge
+(`git ls-tree -d --name-only 05180dc bench/src/loom_bench/site bench/tests/site` lists
+both directories); the commands were not re-run there for this note. `site/data/` and
+`site/config.yaml` are kept (the owner, 2026-12-22: "Keep site/data and site/config.yaml for
+good; the Phase 0 record cites them."); nothing reads them. GitHub Pages was not enabled on
+the repository (its Pages API answered 404, read 2026-12-20 and 2026-12-22). The status
+above stands as recorded, for the code as it was; this note claims nothing new passed.
+Other places on this page that name the removed code are left as written: the snapshot
+paragraph at the top, Setup, A3 and D1 (these two with a short note), P1
+(`test_site_ranking.py`) and open item 7. Two PLAN.md items named below are no longer
+current: the publishing hold and open question 3 (the waitlist backend) were both closed
+as dropped on 2026-12-20 (PLAN.md, "Site scope (2026-12-20)").
+
 - Code: `bench/src/loom_bench/site/`. Pages: index, one per model, methodology, pricing,
   harness ([site.md](site.md)). Workflow `.github/workflows/site.yml` deploys only once
   GitHub Pages is enabled (Settings → Pages, plus `LOOM_PAGES_ENABLED=true`). That is not
@@ -871,6 +900,12 @@ Method: [cost-model.md](cost-model.md), [quality-gate.md](quality-gate.md),
 [runbook.md](runbook.md), [aws-setup.md](aws-setup.md), [security.md](security.md).
 Publishing: [site.md](site.md), [waitlist.md](waitlist.md). How-tos for adding a model,
 engine, GPU type, workload or eval task, and for pricing a model: [how-to/](how-to/).
+
+Note added 2026-12-22: [site.md](site.md) and [waitlist.md](waitlist.md) are now short
+pages saying the results site and the waitlist were removed (PR #190; see the note under
+D8). Their text as this record cited it is at commit `6f4806f`, before PR #170
+(2026-12-20) cut them to "dropped" pages; the last text before PR #190 is at `05180dc`.
+D9's status stands as recorded.
 
 ## §7.7 outputs
 

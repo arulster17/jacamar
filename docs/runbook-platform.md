@@ -2,7 +2,7 @@
 
 Operating the platform (gateway, billing, web, pool manager, Redis, Prometheus, Grafana
 behind Caddy) on one EC2 box with RDS: Stage B from `terraform apply` to teardown, the
-deploy, the P4 rule, rollback, secrets, the Stripe endpoint, SES, Google, the alarm test.
+deploy, the P4 rule, rollback, secrets, the Stripe endpoint, SES, the alarm test.
 The design is [phase1-m3-spec.md](phase1-m3-spec.md) (§4, §6, §10); the interfaces are
 [phase1-contracts.md](phase1-contracts.md) §2. The pod CA is
 [runbook-pod-ca.md](runbook-pod-ca.md), Stripe is [runbook-stripe.md](runbook-stripe.md).
@@ -32,6 +32,10 @@ box: Caddy 80/443 -> web, gateway, billing   | redis, prometheus, grafana, poolm
                      poolmgr state, prometheus TSDB
 RDS PostgreSQL 16 (TLS verify-full), Secrets Manager, SSM parameter /loom/platform/site
 ```
+
+Docker's images and containers are on the root disk (`/`; Docker's root directory is
+`/var/lib/docker` by default, not read on the box), not on the data volume: every release pulled adds its images there
+(section 5, "Old images and a full root disk").
 
 Only 80 and 443 are open. There is no SSH: the operator uses SSM. Grafana and Prometheus
 are on `127.0.0.1` and are reached with port forwarding (section 9).
@@ -73,7 +77,7 @@ the other alarms whose missing data is breaching and whose metric only the runni
 publishes (P3, G3, S5). That is expected: acknowledge those mails and check that each
 sends its OK mail after the first deploy. One still in ALARM then is a real fault.
 
-## 3. DNS, SES, Stripe, Google (B3, B7, B24)
+## 3. DNS, SES, Stripe (B3, B7, B24)
 
 - **DNS** (B3): if `route53_zone_id` was set Terraform wrote the records; otherwise create
   the ones `terraform output` lists at your DNS host: A records for the apex, `api` and
@@ -91,8 +95,10 @@ sends its OK mail after the first deploy. One still in ALARM then is a real faul
   sandbox's default API version; note its signing secret `whsec_...`. Details and the
   resend procedure: [runbook-stripe.md](runbook-stripe.md). The endpoint may be registered
   before the box exists (Stripe retries until it answers).
-- **Google** (optional; the web app runs without it): an OAuth client with redirect URI
-  `https://<domain>/api/auth/callback/google`.
+- **Google**: nothing to set up. Google sign-in was dropped on 2026-12-20; on a release
+  that carries PR #170, sign-in is by email link only, and the web app reads no Google
+  variable
+  ([phase1-contracts.md](phase1-contracts.md) §2).
 - The Stripe sandbox's public business name is set in the Stripe dashboard.
 
 ## 4. Secrets (B4)
@@ -120,9 +126,15 @@ aws ssm get-command-invocation --region $AWS_REGION --instance-id $INSTANCE --co
 1. `secrets init` generates `internal-token`, `app-db-password`, `auth` (`auth_secret`),
    `redis` (password, CA, server certificate with SAN `redis`), `pod-ca` (2 years),
    `poolmgr-client`, `grafana`. It prints which it generated and which already had a value
-   (never a value) and never overwrites one. **Run it before you put Google values into
-   `auth`**: a secret that already has a value is left whole, so an `auth` holding only the
-   Google keys would lack `auth_secret` and `apply` would stop naming it.
+   (never a value) and never overwrites one. Put nothing into `auth` by hand: `apply`
+   needs only the `auth_secret` that `secrets init` makes, and a secret that already has a
+   value is left whole, so an `auth` put by hand without `auth_secret` would make `apply`
+   stop naming it. (Google sign-in, whose keys were once merged into `auth` by hand in
+   step 2, was dropped on 2026-12-20. With the `loom-deploy.py` of a release that carries
+   commit 79e1ecc (PR #170, merged into `main` as eb977cf on 2026-12-20) or later, `apply`
+   renders no Google variable, and Google keys left in `auth` change nothing it renders;
+   an older release's `loom-deploy.py` renders `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`
+   when `auth` holds both keys.)
 2. Put the Stripe values from **your laptop** (or, on native Windows, the box as in the
    note below), not Run Command (your
    principal may `PutSecretValue`; the secrets' policies deny only `GetSecretValue` to
@@ -140,10 +152,12 @@ aws ssm get-command-invocation --region $AWS_REGION --instance-id $INSTANCE --co
    unset SK WH
    ```
 
-   Google: merge `google_id` and `google_secret` into the `auth` JSON **on the box**, in an
-   interactive session (the secret's policy denies reading it from your laptop; the
-   instance role may read and put it). The values are typed at the prompt, not put on a
-   command line:
+   **Operator on Windows.** The laptop puts here (Stripe above, `ses-smtp-password` below,
+   which also puts with `file:///dev/stdin`) need a POSIX shell: Git Bash has no `jq`, and
+   the Windows `aws.exe` cannot read `--secret-string file:///dev/stdin`. Run them from
+   WSL, or do the Stripe put on the box in an interactive session as root (the instance
+   role may put `loom/platform/*` secrets, spec §5.6), with both values typed at a hidden
+   prompt, never on a command line, and no `get-secret-value`:
 
    ```sh
    aws ssm start-session --region $AWS_REGION --target $INSTANCE
@@ -151,26 +165,22 @@ aws ssm get-command-invocation --region $AWS_REGION --instance-id $INSTANCE --co
    sudo -i
    python3.12 -S - <<'EOF'
    import getpass, json, subprocess
-   def aws(*a, **k):
-       return subprocess.run(["aws", "secretsmanager", *a, "--region", "us-east-1"],
-                             check=True, text=True, **k)
-   cur = json.loads(aws("get-secret-value", "--secret-id", "loom/platform/auth",
-                        "--query", "SecretString", "--output", "text",
-                        stdout=subprocess.PIPE).stdout)
-   cur["google_id"] = getpass.getpass("google_id: ")
-   cur["google_secret"] = getpass.getpass("google_secret: ")
-   aws("put-secret-value", "--secret-id", "loom/platform/auth",
-       "--secret-string", "file:///dev/stdin", input=json.dumps(cur))
+   doc = {"secret_key": getpass.getpass("secret_key: "),
+          "webhook_secret": getpass.getpass("webhook_secret: ")}
+   subprocess.run(["aws", "secretsmanager", "put-secret-value", "--region", "us-east-1",
+                   "--secret-id", "loom/platform/stripe",
+                   "--secret-string", "file:///dev/stdin"],
+                  check=True, text=True, input=json.dumps(doc))
    EOF
    ```
 
-   **Operator on Windows.** The laptop puts here (Stripe above, `ses-smtp-password` below,
-   which also puts with `file:///dev/stdin`) need a POSIX shell: Git Bash has no `jq`, and
-   the Windows `aws.exe` cannot read `--secret-string file:///dev/stdin`. Run them from
-   WSL, or do a put on the box in an interactive session as root with the Google block's
-   `getpass` pattern (for Stripe: `json.dumps` of the two keys read with `getpass`, no
-   `get-secret-value`). The `ses-smtp-password` pipe starts with `aws iam
-   create-access-key`, which the instance role cannot call, so it stays off the box: use WSL.
+   The `ses-smtp-password` pipe starts with `aws iam create-access-key`, which the instance
+   role cannot call, so it stays off the box: use WSL.
+
+   Until 2026-12-20 this step also merged `google_id` and `google_secret` into `auth` on
+   the box, in an interactive session (the step the B4 row of
+   [phase1-m3-acceptance.md](phase1-m3-acceptance.md) cites). Google sign-in was dropped
+   that day, so that part was removed; its text is in this file at `main` 05180dc.
 3. **SES SMTP**: two steps, because only your own (operator) credentials may call IAM; the
    instance role has no `iam:` action.
    a. Get `loom-deploy.py` onto your laptop (any Python 3.9 or later; it uses only the
@@ -328,7 +338,15 @@ production certificates (they are kept on the data volume, per CA).
    image changed, or the marker was already there), **billing**, **gateway**, **poolmgr**,
    web, caddy, prometheus, grafana; a service is healthy when `docker inspect` says
    `healthy` (or `running` with no healthcheck) within `LOOM_DEPLOY_HEALTH_TIMEOUT_S` (300);
-6. record the release in `/var/lib/loom/release.json`, then remove the marker.
+6. record the release in `/var/lib/loom/release.json`, then remove the marker;
+7. prune the images of older releases: keep the images of `release.json`'s `release`,
+   `previous` and every release its `services` names (read again after step 6), and every
+   image a container uses, running or stopped; remove the other images of the release
+   repositories (`docker image rm <reference>`, never `-f`). The plan is printed first.
+   Only after a successful full apply (a `rollback` too); an `--only` apply prints
+   `prune: skipped`, and `apply --no-prune` skips it. A failed prune is a `prune`/`failed`
+   record and a `warning: prune failed:` line on stderr; the apply still exits 0 and
+   leaves no marker. `loom_deploy status` shows the last prune on its `last prune:` line.
 
 Exit codes: 0 done, 2 refused (the reason on stderr, nothing changed: not on a tmpfs, the
 site parameter lacks a key, the P4 rule, `--only` while the marker is set, a pod CA problem
@@ -350,6 +368,27 @@ release's (or a later one's). Both helpers run the copy fetched for `$SHA`, and
 `loom_deploy_remote` fetches it again on every call, so keep `SHA` at the failed release,
 in the session and on your laptop, until the full apply succeeds. A copy from a release
 before this rule neither refuses `--only` nor removes the marker.
+
+**Old images and a full root disk.** Step 7 keeps the root disk from filling with old
+releases' images. What it does not cover:
+- An `--only` apply pulls the whole release (compose pulls every image) but does not
+  prune: a run of `--only` applies across releases grows the disk until the next full
+  apply or `loom-deploy prune`.
+- Images a stopped container still uses are kept (the plan names each such container),
+  for example a `loom-m4-acceptance` container left after its log follow was cut off.
+- A prune that fails on every apply shows only as its `prune`/`failed` records, the
+  warning, `status`'s `last prune:` line and, later, alarm D1 (`/` over 80%). Read the
+  `last prune:` line after each apply.
+
+If `/` is full (a pull fails with "no space left on device"), a prune on the box needs the
+owner's yes first, as any other box action. Then, in the session:
+`loom_deploy prune --dry-run` (prints the plan: what it keeps, removes and leaves alone,
+nothing removed, nothing logged), and, with the owner's yes to that plan, `loom_deploy
+prune`. It is refused while the apply-in-progress marker exists (run the full apply
+first, "After a failed apply"), when no release is recorded, and while container
+`loom-m4-acceptance` exists in any state but created, exited or dead (running,
+restarting, paused or removing). Never `docker image prune -a` or `docker system prune` by hand
+instead: they do not keep the previous release, which `rollback` needs.
 
 **CloudWatch agent.** Install its config on the box once, after the first apply (both files
 are in the extracted release bundle), then start it; do it before the B6 check, because
@@ -468,11 +507,20 @@ and each poison event (resolve it, or leave it for M1 only after checking M1's h
 applies it; otherwise stay on M3 and fix forward). Never make a hand adjustment for a
 resolved clawback: the reopen sweep would take it twice.
 
+What the prune (section 5, step 7) keeps around a rollback: a rollback from C to B is a
+full apply of B, after which `release` is B and `previous` is C, so both releases' images
+stay and rolling forward to C again needs no pull. "The one before" is `release.json`'s
+`previous`: after a rollback to B and then a new release D, `previous` is B, so the
+images of C (the release rolled back from) are removed. An older release's images are
+pulled from ECR again when it is applied; ECR keeps the last 20 images of each repository
+(`infra/aws/platform/ecr.tf`), so a release whose images ECR has expired cannot be
+applied again.
+
 **Changing the name or the domain.** Edit `terraform.tfvars` (`brand_name`, `domain`),
 `terraform apply` (it rewrites the SSM parameter `/loom/platform/site`), then
 `loom_deploy apply --release $SHA` (session helper, section 5) with the same release: it re-renders every service's
 settings and updates every service but Redis. A new domain also needs DNS, the SES
-identity, the Stripe endpoint URL and the Google redirect URI (section 3).
+identity and the Stripe endpoint URL (section 3).
 
 ## 7. After a reboot or an EC2 auto-recovery
 
