@@ -462,7 +462,7 @@ run "s_stripe" {
     error_message = "S5 reads Loom/Platform loom_billing_stripe_retry_last_success_seconds, missing data breaching."
   }
 
-  # S5's shape (§5.3, §6.13): metric math `EPOCH(m) - m` > 300 over one 60-s period, `m`
+  # S5's shape (§5.3, §6.13): metric math `EPOCH(m) - m` > 300 in 2 of 2 60-s periods, `m`
   # the gauge's Maximum. The gauge's query may have any id; the expression names it
   # (spaces ignored) and is the query whose data the alarm returns.
   assert {
@@ -485,15 +485,17 @@ run "s_stripe" {
     error_message = "S5 is metric math: a query reading the gauge's Maximum (Loom/Platform, period 60) with some id m, and the returned expression EPOCH(m) - m; got ${jsonencode(aws_cloudwatch_metric_alarm.s5.metric_query)}."
   }
 
+  # S5 alarms on 2 breaching periods out of 2 (§5.3, "S5's 2 of 2"): exactly 2 and 2, so
+  # 1 of 1, 1 of 2 and 3 of 3 all fail.
   assert {
     condition = (
       aws_cloudwatch_metric_alarm.s5.comparison_operator == "GreaterThanThreshold"
       && aws_cloudwatch_metric_alarm.s5.threshold == 300
-      && aws_cloudwatch_metric_alarm.s5.evaluation_periods == 1
-      && coalesce(aws_cloudwatch_metric_alarm.s5.datapoints_to_alarm, aws_cloudwatch_metric_alarm.s5.evaluation_periods) == 1
+      && aws_cloudwatch_metric_alarm.s5.evaluation_periods == 2
+      && coalesce(aws_cloudwatch_metric_alarm.s5.datapoints_to_alarm, aws_cloudwatch_metric_alarm.s5.evaluation_periods) == 2
       && (aws_cloudwatch_metric_alarm.s5.metric_name == null || aws_cloudwatch_metric_alarm.s5.metric_name == "")
     )
-    error_message = "S5: EPOCH(m) - m > 300 over one period (GreaterThanThreshold, threshold 300, evaluation_periods 1), metric math only (no metric_name)."
+    error_message = "S5: EPOCH(m) - m > 300 in 2 of 2 periods (GreaterThanThreshold, threshold 300, evaluation_periods 2, datapoints_to_alarm 2), metric math only (no metric_name); got evaluation_periods ${aws_cloudwatch_metric_alarm.s5.evaluation_periods}, datapoints_to_alarm ${coalesce(aws_cloudwatch_metric_alarm.s5.datapoints_to_alarm, aws_cloudwatch_metric_alarm.s5.evaluation_periods)}."
   }
 }
 
