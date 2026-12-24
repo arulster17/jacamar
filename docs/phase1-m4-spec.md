@@ -4233,7 +4233,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | one or two at 1.25 | $3.5400 |
     | two at 0.362317 | $5.3154 |
 
-    A session that ran C10's load costs more than that, at the last one's 8.278. A session
+    A session that ran C10's whole load costs more than that, at the last one's 8.278. A session
     whose C10 failed early (at a preflight, before any load) can cost less: M4's attempt 2
     without its C10 item cost about $2.91 (ESTIMATE, from that session's budget lines: 8.278 −
     (20.2425 − 14.8739)). The cap then still admits a second full start. What stops it then is
