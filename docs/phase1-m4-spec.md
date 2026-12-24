@@ -3908,9 +3908,12 @@ answer recorded in 19 (2026-12-10: the probe pod).
     `GpuReader` tries a failed probe again instead of ending. The sampler is a pod script of
     the pool manager (`services/poolmgr`), which is product code under B4 (CLAUDE.md, "M4
     process rules", Scan key and trial pod): a release with it needs the release scan and,
-    where the spec asks for one, a trial pod. It waits for the owner's own decision.
+    where the spec asks for one, a trial pod. It is in a separate pull request, #204
+    ("poolmgr: the pod sampler tries nvidia-smi again after a failed probe (audit F30,
+    product half)"), opened 2026-12-24 and not merged when this was written. Its merge, release scan and trial pod
+    are the owner's own decisions.
 
-    **The consequence until then.** One failed probe at pod start makes every B window of that
+    **The consequence on a release without that retry.** One failed probe at pod start makes every B window of that
     pod "not covered". C10 then ends NOT RUN, unless a miss stands or the attempt is invalid
     for another reason, so a paid session's money is spent without a C10 verdict.
 
