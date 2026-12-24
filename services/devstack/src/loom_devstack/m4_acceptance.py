@@ -1159,9 +1159,11 @@ def check_request_sets(requests_dir: Path, phase: str, release: str | None) -> l
     """P13 (§4 C0, "the request sets match their sha256"): `m4_requests.verify` checks
     every file `manifest.json` names against its sha256 and each set against `sets.json`;
     the phase's set must be there (the rehearsal sends the 8B's, `m4_items_load
-    .REHEARSAL_SET`), and the sets must be built from the release itself (`sets.json`'s
-    `source_commit`: the `images` workflow passes `--source-commit $GITHUB_SHA`). With no
-    release (a local rehearsal on the dev stack) the commit is not compared."""
+    .REHEARSAL_SET`), with its traces for C10's shared windows if the phase has them
+    (`m4_requests.SHARED_TARGETS`: the 8B; `verify` checks their content), and the sets must
+    be built from the release itself (`sets.json`'s `source_commit`: the `images` workflow
+    passes `--source-commit $GITHUB_SHA`). With no release (a local rehearsal on the dev
+    stack) the commit is not compared."""
     set_phase = m4_items_load.REHEARSAL_SET if phase == "rehearse" else phase
     try:
         doc = m4_requests.verify(requests_dir)
@@ -1170,6 +1172,8 @@ def check_request_sets(requests_dir: Path, phase: str, release: str | None) -> l
     out = []
     if set_phase not in doc["sets"]:
         out.append(f"no {m4_requests.set_file(set_phase)} request set (P13)")
+    if set_phase in m4_requests.SHARED_TARGETS and set_phase not in doc.get("shared", {}):
+        out.append(f"no {m4_requests.shared_file(set_phase)} request set (P13)")
     commit = doc.get("source_commit")
     if release and commit != release:
         out.append(

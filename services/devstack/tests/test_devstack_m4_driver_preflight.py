@@ -27,6 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from devstack_m4_c18_kit import FakeBilling
 from devstack_m4_driver_kit import T0, Kit, answer_manual, hypothetical_70b_track, make_ctx
+from devstack_m4_shared_kit import add_shared_set
 
 from loom_devstack import m4_acceptance as m4
 from loom_devstack import m4_c18 as c18m
@@ -241,7 +242,8 @@ def write_lab_set(
 ) -> None:
     """A `loom-m4-requests/1` set for `phase` as C10 reads it (`m4_requests.load_set`): the
     Lab row's rate, §5's window and 3 repetitions unless overridden (two requests a
-    repetition: C0 reads the layout, not the load), built from `source_commit`."""
+    repetition: C0 reads the layout, not the load), built from `source_commit`; the 8B's
+    traces for the shared windows with it, as `loom-m4-requests build` writes them."""
     d.mkdir(parents=True, exist_ok=True)
     duration, warmup, drain = window or load.LAB_WINDOW[phase]
     lines, meta = [], []
@@ -286,6 +288,8 @@ def write_lab_set(
     (d / "sets.json").write_bytes(doc)
     manifest = {name: info["sha256"], "sets.json": hashlib.sha256(doc).hexdigest()}
     (d / "manifest.json").write_text(json.dumps(manifest))
+    if phase in m4_requests.SHARED_TARGETS:
+        add_shared_set(d, phase)
 
 
 @pytest.mark.parametrize("phase", ["8b", "70b"])

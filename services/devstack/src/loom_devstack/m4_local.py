@@ -20,8 +20,9 @@ log, `docker stats`. What differs, and only with `--local`:
   `LOOM_POOLMGR_MOCK_BACKEND`; C0 accepts either, never provider runpod;
 - the request set is the prepared one if `--requests-dir` holds one; else a stand-in 8B set
   is built there with `m4_requests.build` from the repository (the Lab's experiment, seed,
-  rate and window) on a generated ShareGPT-format file with the bench's `SimpleTokenizer`
-  (as the request-set tests do): the box's set needs the 673 MB dataset and the Hub;
+  rate and window, and its traces for the shared windows) on a generated ShareGPT-format
+  file with the bench's `SimpleTokenizer` (as the request-set tests do): the box's set needs
+  the 673 MB dataset and the Hub;
 - other orgs' live keys (M1's and M2's tenants on a shared dev stack) are noted, not
   refused, and mock pods left live by an earlier run are stopped first (they cost
   nothing; the rehearsal's C7 needs a cold model);
@@ -48,7 +49,11 @@ from typing import Any
 from loom_devstack import m4_lab, m4_requests
 
 DEFAULT_ACCEPTANCE_DIR = "results/m4-acceptance"  # gitignored; .dev/ may be root-owned (devcerts)
-STANDIN_CONVERSATIONS = 800  # the 8B needs about 600 a repetition (2.213 req/s x 255 s)
+# Who needs it: the stand-in build. Why: a trace takes a conversation per request and never
+# repeats one (`loom_bench/workloads/generate.py` raises "only N usable conversations"). Where
+# from: the longest trace, the shared windows' seed 26932932, has 1061 requests (465 s at
+# 2.213 req/s), and every generated conversation is usable: 1060 fail, 1061 build.
+STANDIN_CONVERSATIONS = 1061
 
 
 def apply_defaults(args: Any) -> None:
@@ -96,11 +101,20 @@ def standin_sharegpt(n: int = STANDIN_CONVERSATIONS) -> bytes:
 
 def ensure_request_set(requests_dir: Path, repo: Path) -> dict[str, Any]:
     """The rehearsal's set: the prepared one when `requests_dir` has a manifest, else a
-    stand-in 8B set built there (`m4_requests.build`, see the module text). Returns what
-    the report records."""
+    stand-in 8B set built there (`m4_requests.build`, see the module text), its shared
+    traces included. Returns what the report records.
+
+    A directory whose shared set is missing or wrong (one built before the shared windows)
+    is left as it is, never rebuilt or added to, and raises: C0 then refuses the start."""
     from loom_bench.jobs import TokenizerSpec
 
     if (requests_dir / m4_requests.MANIFEST).is_file():
+        try:
+            m4_requests.load_shared_set(requests_dir, "8b")
+        except m4_requests.RequestSetError as e:
+            raise m4_requests.RequestSetError(
+                f"{e}; {requests_dir} is left as it is: remove it to have a stand-in built"
+            ) from None
         return {"standin": False, "dir": str(requests_dir)}
     with tempfile.TemporaryDirectory(prefix="m4-standin-") as tmp:
         dataset = Path(tmp) / "sharegpt-standin.json"
@@ -113,7 +127,7 @@ def ensure_request_set(requests_dir: Path, repo: Path) -> dict[str, Any]:
             dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),
             tokenizer=TokenizerSpec(kind="simple"),
         )
-    info = doc["sets"]["8b"]
+    info, shared = doc["sets"]["8b"], doc["shared"]["8b"]
     return {
         "standin": True,
         "dir": str(requests_dir),
@@ -121,6 +135,7 @@ def ensure_request_set(requests_dir: Path, repo: Path) -> dict[str, Any]:
         "sha256": info["sha256"],
         "requests": info["requests"],
         "rate_req_s": info["rate_req_s"],
+        "shared": {k: shared[k] for k in ("file", "sha256", "requests")},
     }
 
 

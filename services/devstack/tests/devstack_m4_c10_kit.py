@@ -27,6 +27,7 @@ from typing import Any
 import numpy as np
 import pytest
 from devstack_m4_driver_kit import T0, Kit, make_ctx
+from devstack_m4_shared_kit import add_shared_set
 
 from loom_bench.client.openai_stream import PreparedRequest
 from loom_bench.loadgen.arrivals import poisson
@@ -37,6 +38,7 @@ from loom_devstack import m4_c10_bare as bare_client
 from loom_devstack import m4_c10_direct as client
 from loom_devstack import m4_items_load as load
 from loom_devstack.acceptance import AcceptanceError, ItemResult
+from loom_devstack.m4_requests import SHARED_TARGETS
 from loom_devstack.m4_session import (
     INCONCLUSIVE,
     MODEL_OF,
@@ -85,7 +87,8 @@ def prompt(rep: int, i: int) -> str:
 def write_set(
     d: Path, phase: str = "8b", *, rate: float = RATE_8B, reps: int = 3, duration: float = 10.0
 ) -> None:
-    """A `loom-m4-requests/1` set: `duration` s windows, 2 s warmup, Poisson arrivals."""
+    """A `loom-m4-requests/1` set: `duration` s windows, 2 s warmup, Poisson arrivals; the
+    8B's with a small shared set, which C0 asks for."""
     d.mkdir(parents=True, exist_ok=True)
     lines, meta = [], []
     for rep in range(reps):
@@ -132,6 +135,8 @@ def write_set(
     (d / "sets.json").write_bytes(doc)
     manifest = {name: info["sha256"], "sets.json": hashlib.sha256(doc).hexdigest()}
     (d / "manifest.json").write_text(json.dumps(manifest))
+    if phase in SHARED_TARGETS:
+        add_shared_set(d, phase)
 
 
 def records(
