@@ -38,15 +38,25 @@ from loom_poolmgr.provider import Deployment, Endpoints, PodInfo, pod_name
 
 class MemoryRedis:
     """The Redis calls the manager's tick makes. `failing` names commands that raise a
-    ConnectionError ("*": all of them)."""
+    ConnectionError ("*": all of them); one in `failing_once` raises on its next call only.
+    A list command in `answer_lost` is carried out once, and then raises: the
+    connection dropped before the answer."""
 
     def __init__(self) -> None:
         self.data: dict[str, Any] = {}
         self.failing: set[str] = set()
+        self.failing_once: set[str] = set()
+        self.answer_lost: set[str] = set()
 
     def _check(self, command: str) -> None:
-        if command in self.failing or "*" in self.failing:
+        if command in self.failing or "*" in self.failing or command in self.failing_once:
+            self.failing_once.discard(command)
             raise RedisConnectionError(f"injected: {command} failed")
+
+    def _answer(self, command: str) -> None:
+        if command in self.answer_lost:
+            self.answer_lost.discard(command)
+            raise RedisConnectionError(f"injected: the answer to {command} was lost")
 
     def _list(self, key: str) -> list[bytes]:
         items: list[bytes] = self.data.setdefault(key, [])
@@ -65,21 +75,25 @@ class MemoryRedis:
     async def lpop(self, key: str) -> bytes | None:
         self._check("lpop")
         items = self._list(key)
-        return items.pop(0) if items else None
+        item = items.pop(0) if items else None
+        self._answer("lpop")
+        return item
 
     async def lindex(self, key: str, index: int) -> bytes | None:
         self._check("lindex")
         items = self._list(key)
+        self._answer("lindex")
         return items[index] if index < len(items) else None
 
     async def lrem(self, key: str, count: int, value: bytes) -> int:
         self._check("lrem")
         assert count == 1, count
         items = self._list(key)
-        if value not in items:
-            return 0
-        items.remove(value)
-        return 1
+        removed = int(value in items)
+        if removed:
+            items.remove(value)
+        self._answer("lrem")
+        return removed
 
     async def exists(self, key: str) -> int:
         self._check("exists")
@@ -174,8 +188,9 @@ class LeaseExec:
 
 
 class MemoryManager(PoolManager):
-    """`_db_call` on rows in memory. `updates_fail`: that many row UPDATEs raise;
-    `broken_pod`: every UPDATE of that pod's row raises."""
+    """`_db_call` on rows in memory. `updates_fail`: Postgres refuses that many row UPDATEs
+    (the manager keeps those in memory); `broken_pod`: every UPDATE of that pod's row raises
+    an error that is not Postgres's."""
 
     updates_fail = 0
     broken_pod: str | None = None

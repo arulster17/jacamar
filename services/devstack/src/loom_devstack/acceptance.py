@@ -479,8 +479,8 @@ def poolmgr(stack: Stack, *args: str) -> str:
 
 # The manager's admin queue (contracts §10, `loom:poolmgr:admin`): these CLI commands push
 # onto it and exit; the manager applies each at the start of its next tick, then removes it
-# (one that fails stays queued for the tick after). `warm` is not queued (it sets the wake
-# key itself).
+# (one that fails, or whose rows Postgres refuses, stays queued for the tick after). `warm`
+# is not queued (it sets the wake key itself).
 ADMIN_QUEUE = "loom:poolmgr:admin"  # loom_poolmgr.manager.ADMIN_QUEUE
 QUEUED_COMMANDS = frozenset({"drain", "stop", "reset", "rekey", "local-capacity"})
 # Completed ticks: the count of the manager's tick histogram, observed when a tick ends,
@@ -544,8 +544,9 @@ def poolmgr_applied(stack: Stack, r: redis.Redis, *args: str, deadline: float | 
     already passed the read.
 
     A command that fails (a Redis error in a `stop`, say) stays queued and is retried each
-    tick, so one that keeps failing is still queued at `deadline`. Not caught: what the
-    manager only logs, such as a `reset` it could not record in Redis.
+    tick, so one that keeps failing is still queued at `deadline`; so is a `stop` or `drain`
+    whose rows Postgres keeps refusing. Not caught: what the manager only logs, such as a
+    `reset` it could not record in Redis.
 
     Raises AcceptanceError when the command is still queued, or no tick has ended, by
     `deadline` (monotonic; default `ADMIN_APPLY_TIMEOUT_S` from now): never a pass."""

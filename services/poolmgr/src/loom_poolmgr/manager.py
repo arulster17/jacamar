@@ -109,7 +109,8 @@ onto the Redis list `admin_queue` (default `ADMIN_QUEUE`; `{"op": "drain", "pod_
 "rekey"}` / `{"op": "rekey", "model": ...}`: re-issue every ready pod's server
 certificate now, the path the renewal near expiry takes. Each tick applies them all first,
 in order; one that fails stays queued, with those behind it for the same model, and is
-retried next tick.
+retried next tick. A `stop` or `drain` whose row writes Postgres refuses takes effect at
+once, but stays queued until they are written, so a restart meanwhile does not lose it.
 `warm` is `request_wake`, as the gateway's.
 
 **Gateway client certificate** (M3, docs/phase1-m3-spec.md §7). With `gateway_cert_dir`
@@ -593,6 +594,9 @@ class PoolManager:
         self._blind_since: dict[str, float] = {}
         # An admin command applied but not yet removed from the queue (Redis failed).
         self._admin_applied: Any = None
+        # Queued commands applied in memory whose rows Postgres has not stored yet, each with
+        # the pods it ended.
+        self._admin_unsaved: dict[Any, list[_Pod]] = {}
         self._db: AsyncConnectionPool | None = None
         self._lock_conn: psycopg.AsyncConnection[Any] | None = None
         self._in_tick = False
@@ -792,28 +796,40 @@ class PoolManager:
 
     async def _admin_commands(self, now: float) -> None:
         """Apply the queued commands in order. Each stays queued until it has been applied:
-        one that fails (a row write, a Redis call) is tried again on the next tick, before
-        those behind it for the same model; the other models' commands and the rest of this
-        tick go on. Trying one again is harmless: a pod already draining, failed or gone is
-        left as it is."""
+        one that fails (a Redis call, say) is tried again on the next tick, before those
+        behind it for the same model; the other models' commands and the rest of this tick
+        go on. Trying one again is harmless: a pod already draining, failed or gone is left
+        as it is. A `stop` or `drain` whose row writes Postgres refused is applied from
+        memory (`_update` with `defer`) and not run again, but stays queued until its rows
+        are written: a manager that restarts before then finds the pods `ready` in their
+        rows, and the command still there."""
         if self._admin_applied is not None:
             await self._admin_done(self._admin_applied)
         kept = 0  # commands left in the queue, all before the next one read
         failed: set[str | None] = set()
+        unsaved: dict[Any, list[_Pod]] = {}
         while True:
             raw: Any = await self.redis.lindex(self.admin_queue, kept)
             if raw is None:
+                self._admin_unsaved = unsaved  # drops one that left the queue otherwise
                 return
             model = self._admin_model(raw)
             if model in failed:
                 kept += 1
                 continue
             try:
-                await self._admin_command(raw, now)
+                pods = self._admin_unsaved.pop(raw, None)
+                if pods is None:
+                    pods = await self._admin_command(raw, now)
             except Exception as e:
                 log.error(
                     "admin command %r not applied (kept, retried next tick): %s", raw, _describe(e)
                 )
+                failed.add(model)
+                kept += 1
+                continue
+            if any("state" in p.unsaved for p in pods):
+                self._admin_unsaved[raw] = unsaved[raw] = pods
                 failed.add(model)
                 kept += 1
                 continue
@@ -840,14 +856,15 @@ class PoolManager:
             return None
         return None if model is None else str(model)
 
-    async def _admin_command(self, raw: Any, now: float) -> None:
-        """Apply one command; a malformed or unknown one is logged and ignored."""
+    async def _admin_command(self, raw: Any, now: float) -> list[_Pod]:
+        """Apply one command; a malformed or unknown one is logged and ignored. Returns the
+        pods a `stop` or `drain` was for."""
         try:
             cmd = json.loads(raw)
             op = cmd["op"]
         except (ValueError, KeyError, TypeError):
             log.error("ignoring a malformed admin command")
-            return
+            return []
         if op == "reset":
             model = str(cmd.get("model"))
             hold = self._holds.pop(model, None)
@@ -863,9 +880,11 @@ class PoolManager:
             log.warning("admin stop of %s: draining its pods", model)
             await self.redis.delete(wake_key(model))
             self._last_demand.pop(model, None)
-            for pod in self._model_pods(model):
+            pods = self._model_pods(model)
+            for pod in pods:
                 await self._admin_remove(pod, now)
             await self._publish(model, now)
+            return pods
         elif op == "drain":
             pod_id = str(cmd.get("pod_id"))
             found = [p for p in self._pods.values() if p.pod_id == pod_id]
@@ -875,6 +894,7 @@ class PoolManager:
                 log.warning("admin drain of pod %s (%s)", pod_id, pod.model)
                 await self._admin_remove(pod, now)
                 await self._publish(pod.model, now)
+            return found
         elif op == "rekey":
             model_arg = cmd.get("model")
             targets = [
@@ -901,6 +921,7 @@ class PoolManager:
                 log.warning("local backend: capacity %s (admin, dev)", capacity)
         else:
             log.error("ignoring unknown admin command %r", op)
+        return []
 
     async def _admin_remove(self, pod: _Pod, now: float) -> None:
         if pod.state == "ready":

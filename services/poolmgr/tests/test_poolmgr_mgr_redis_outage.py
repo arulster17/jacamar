@@ -65,6 +65,7 @@ async def test_a_healthy_pod_keeps_its_lease(env: MemoryServing) -> None:
 async def test_an_idle_pod_is_not_drained_until_redis_answers(
     env: MemoryServing, failing: str
 ) -> None:
+    """A guard: F7's fix must not drain on unknown demand (a tick that raised never did)."""
     pod = env.ready_pod(MODEL)
     await env.step(advance=IDLE_S - 5)
     env.redis.failing = {failing}
@@ -97,6 +98,24 @@ async def test_a_long_outage_does_not_keep_an_idle_pod_billing(
     assert len(env.ssh.leases) == renewed
 
 
+async def test_an_idle_pod_ends_with_postgres_refusing_writes_too(env: MemoryServing) -> None:
+    """The drain, its end and the terminate go on from memory; no lease is renewed after the
+    terminate, and the row is written once Postgres takes writes again."""
+    pod = env.ready_pod(MODEL)
+    env.redis.failing = {"*"}
+    env.manager.updates_fail = 1_000
+    await ticks(env, IDLE_S // 5 + 2)
+    assert env.provider.pods == {}, "never terminated"
+    renewed = len(env.ssh.leases)
+    await ticks(env, 10, advance=60)
+    assert len(env.ssh.leases) == renewed
+
+    env.manager.updates_fail = 0
+    await env.step(advance=5)
+    assert pod.state == "terminated" and pod.row.terminated_by == "manager"
+    assert not env.manager._pods
+
+
 async def test_a_pod_in_use_is_kept_through_a_long_outage(env: MemoryServing) -> None:
     """Requests on the pod's own `/metrics` are demand without Redis: idle time runs from
     the last tick that saw one."""
@@ -112,7 +131,8 @@ async def test_a_pod_in_use_is_kept_through_a_long_outage(env: MemoryServing) ->
 
 
 async def test_short_outages_do_not_add_up(env: MemoryServing) -> None:
-    """A good read ends an outage: the next one is counted from its own first tick."""
+    """A good read ends an outage: the next one is counted from its own first tick. A guard
+    on F7's fix."""
     pod = env.ready_pod(MODEL)
     env.redis.failing = {"*"}
     await ticks(env, IDLE_S // 5 - 1)

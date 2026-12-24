@@ -1,15 +1,26 @@
-"""An admin command stays queued until it has been applied: one failed database write or
-Redis call does not lose a `stop` or a `drain` (audit finding F3). In memory: no Postgres,
-no Redis."""
+"""An admin command stays queued until it has been applied and its rows are written: a failed
+Redis call, a manager that dies, or a restart with a row not yet written does not lose a
+`stop` or a `drain` (audit finding F3). In memory: no Postgres, no Redis.
+
+A row UPDATE that Postgres refuses does not stop a command by itself (the manager drains
+from memory: test_poolmgr_mgr_db_readonly.py). `broken_pod` stands for an error that is not
+Postgres's, such as a row that is missing."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from pathlib import Path
+from typing import Any
 
 import pytest
+from poolmgr_fakes import bring_up, serving_config, tick, unique_model_id
+from poolmgr_faults import metrics_fail
 from poolmgr_memory_kit import MemoryServing
+from poolmgr_offline import Offline, offline_fixture  # noqa: F401
 
+from loom_platform.pool import wake_key
+from loom_poolmgr import store
 from loom_poolmgr.manager import ADMIN_QUEUE
 
 MODEL = "qwen3-8b"
@@ -21,24 +32,24 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MemoryServing:
     return MemoryServing(tmp_path, monkeypatch, [MODEL])
 
 
-@pytest.mark.parametrize(
+either = pytest.mark.parametrize(
     "command", [STOP, {"op": "drain", "pod_id": "pod1"}], ids=["stop", "drain"]
 )
-async def test_a_failed_row_update_does_not_lose_the_command(
+
+
+@either
+async def test_a_lost_answer_from_the_queue_does_not_lose_the_command(
     env: MemoryServing, command: dict[str, str]
 ) -> None:
-    """The model has traffic and the command's one row UPDATE fails: the next tick applies
-    the command, and the pod is drained and terminated."""
+    """The connection drops after Redis has carried out the manager's call on the queue and
+    before its answer: whichever call that is, the pod is drained and terminated."""
     pod = env.ready_pod(MODEL)
     env.running = 1
     await env.admin(command)
-    env.manager.updates_fail = 1
-    with contextlib.suppress(Exception):  # `run()` logs a failed tick and goes on
-        await env.step(advance=5)
-    assert env.manager.updates_fail == 0, "the UPDATE was never tried"
-    assert pod.state == "ready"
-
-    await env.step(advance=5)
+    env.redis.answer_lost = {"lpop", "lindex", "lrem"}
+    for _ in range(3):
+        with contextlib.suppress(Exception):  # `run()` logs a failed tick and goes on
+            await env.step(advance=5)
     assert pod.state == "draining", f"the command was lost: {pod.state}, routable={pod.routable}"
     assert env.pool_state(MODEL) == "cold"
     assert env.queued() == []
@@ -48,16 +59,124 @@ async def test_a_failed_row_update_does_not_lose_the_command(
     assert env.provider.terminates == ["pod1"]
 
 
+@either
+async def test_a_manager_that_dies_while_applying_leaves_the_command_queued(
+    env: MemoryServing, monkeypatch: pytest.MonkeyPatch, command: dict[str, str]
+) -> None:
+    """Its process ends during the row UPDATE: the next manager finds the command."""
+    env.ready_pod(MODEL)
+    env.running = 1
+    await env.admin(command)
+    sent = asyncio.Event()
+
+    async def never_answers(fn: Any, *_: Any, **__: Any) -> Any:
+        assert fn is store.update
+        sent.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(env.manager, "_db_call", never_answers)
+    dying = asyncio.ensure_future(env.manager.reconcile_once())
+    await asyncio.wait_for(sent.wait(), 30)
+    dying.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await dying
+    assert len(env.queued()) == 1
+
+
+@pytest.mark.parametrize("op", ["stop", "drain"])
+async def test_a_restart_before_the_row_is_written_does_not_lose_the_command(
+    offline: Offline, op: str
+) -> None:
+    """Postgres goes away as the command is applied, so the manager drains from memory, then
+    stops for its lost lock (`ManagerLocked`). The row still says `ready`: the next manager
+    adopts the pod, and drains it."""
+    env, db, model = offline.env, offline.db, unique_model_id()
+    manager = await offline.start(serving_config([model]))
+    pod = await bring_up(env, manager, model)
+    assert pod.engine is not None
+    metrics_fail(pod.engine)  # requests in flight unknown: the drain waits
+    command = {"op": op, "model": model} if op == "stop" else {"op": op, "pod_id": pod.pod_id}
+    await env.admin(command)
+    db.refuse_writes = True
+    await tick(manager, env.clock)
+    assert db.refused > 0 and db.row(pod.pod_id).state == "ready"
+    assert not (await env.pool(model)).routable  # drained from memory at once
+    await manager.stop()
+
+    db.refuse_writes = False
+    restarted = await offline.start(manager.config)
+    for _ in range(2):
+        await tick(restarted, env.clock, advance=1)
+    assert db.row(pod.pod_id).state == "draining", "the command was lost"
+    assert not (await env.pool(model)).routable
+    assert await env.redis.lindex(env.admin_queue, 0) is None
+
+
+@either
+async def test_a_command_waiting_for_its_row_is_not_applied_again(
+    env: MemoryServing, command: dict[str, str]
+) -> None:
+    """A wake asked for after the `stop` is kept, the drain keeps its start, and the command
+    leaves the queue once the row is written."""
+    pod = env.ready_pod(MODEL)
+    env.running = 1
+    await env.admin(command)
+    env.manager.updates_fail = 1_000
+    await env.step(advance=5)
+    started = pod.drain_started
+    assert pod.state == "draining" and started == env.clock()
+    env.redis.data[wake_key(MODEL)] = b"1"
+    await env.step(advance=5)
+    assert len(env.queued()) == 1, "removed before its row was written"
+    env.manager.updates_fail = 0
+    await env.step(advance=5)  # writes the row
+    await env.step(advance=5)
+    assert env.queued() == [] and not pod.unsaved
+    assert wake_key(MODEL) in env.redis.data
+    assert pod.state == "draining" and pod.drain_started == started
+
+    # Sent again, it is a new command.
+    env.manager._pods.clear()
+    again = env.ready_pod(MODEL)
+    await env.admin(command)
+    await env.step(advance=5)
+    assert again.state == "draining" and env.queued() == []
+
+
+async def test_a_retried_stop_leaves_the_pods_it_already_drained(env: MemoryServing) -> None:
+    """Two pods: the first is drained from memory (its UPDATE refused), the second fails. The
+    retry drains the second; the first goes on with its own drain and ends once."""
+    first, second = env.ready_pod(MODEL), env.ready_pod(MODEL, "pod2")
+    env.running = 1
+    await env.admin(STOP)
+    env.manager.updates_fail = 1
+    env.manager.broken_pod = "pod2"
+    with contextlib.suppress(Exception):
+        await env.step(advance=5)
+    started = first.drain_started
+    assert first.state == "draining" and second.state == "ready"
+    env.manager.broken_pod = None
+    await env.step(advance=5)
+    assert second.state == "draining", "the command was lost"
+    assert first.drain_started == started
+    env.running = 0
+    for _ in range(2):
+        await env.step(advance=5)
+    assert first.row.terminated_by == second.row.terminated_by == "admin"
+    assert sorted(env.provider.terminates) == ["pod1", "pod2"]
+    assert env.queued() == []
+
+
 async def test_the_rest_of_the_tick_runs_while_a_command_cannot_be_applied(
     env: MemoryServing,
 ) -> None:
-    """A command retried on every tick must not stop the ticks' other work: with every
-    UPDATE failing for a while, the listing still runs and a failed pod is terminated."""
+    """A command retried on every tick must not stop the ticks' other work: the listing
+    still runs and a failed pod is terminated."""
     env.ready_pod(MODEL)
     env.running = 1
     failed = env.ready_pod(MODEL, "pod2", state="failed")
     await env.admin(STOP)
-    env.manager.updates_fail = 1
+    env.redis.failing = {"delete"}
     await env.step(advance=5)
     assert env.provider.listings == 1
     assert failed.state == "terminated"
@@ -83,7 +202,7 @@ async def test_commands_behind_a_failed_one_keep_their_order(env: MemoryServing)
     env.manager._holds[MODEL] = "crash_loop"
     await env.admin(STOP)
     await env.admin({"op": "reset", "model": MODEL})
-    env.manager.updates_fail = 1
+    env.redis.failing_once = {"delete"}
     await env.step(advance=5)
     assert env.manager._holds == {MODEL: "crash_loop"}, "the reset ran before the stop"
     await env.step(advance=5)
@@ -139,6 +258,7 @@ async def test_a_failed_removal_behind_a_kept_command_is_finished_first(
 
 
 async def test_malformed_and_unknown_commands_are_dropped(env: MemoryServing) -> None:
+    """A guard (it held before F3's fix too): such a command must not be kept."""
     for raw in ("not json", "[1]", "{}", '"stop"', '{"op": "nope"}', '{"op": ["stop"]}'):
         await env.redis.rpush(ADMIN_QUEUE, raw)
     pod = env.ready_pod(MODEL)
@@ -152,7 +272,8 @@ async def test_an_applied_command_is_not_applied_again_when_its_removal_fails(
     env: MemoryServing,
 ) -> None:
     """Redis answers reads but refuses the removal, on two ticks: the `reset` ran once, so
-    a hold set after it stays. Then the removal works and a new `reset` is applied."""
+    a hold set after it stays. Then the removal works and a new `reset` is applied. A guard
+    on F3's fix: a queue that is popped has no removal to fail."""
     reset = {"op": "reset", "model": MODEL}
     env.manager._holds[MODEL] = "crash_loop"
     await env.admin(reset)
