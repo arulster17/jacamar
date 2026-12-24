@@ -1,0 +1,130 @@
+# Is a candidate pod proxy slower than the released one? (measurement only;
+# scripts/a1_podproxy_load/SIDEBYSIDE.md). Branch-only: it runs on a push to
+# a1-stamped-proxy-check that changes the harness, is never part of `ci`, never required and
+# never merged. What runs is plan.json's `mode`: "sidebyside_smoke" or "sidebyside"; the
+# two proxies are plan.json's `released_sha` and `candidate_sha`.
+name: a1-stamped-proxy-check
+on:
+  push:
+    branches: [a1-stamped-proxy-check]
+    paths:
+      - "scripts/a1_podproxy_load/**"
+      - "!scripts/a1_podproxy_load/*.md"
+      - ".github/workflows/a1-stamped-proxy-check.yml"
+
+permissions:
+  contents: read
+
+# A newer push waits: it never cancels a measurement that is running.
+concurrency:
+  group: a1-stamped-proxy-check
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.read.outputs.mode }}
+      replicas: ${{ steps.read.outputs.replicas }}
+      released: ${{ steps.read.outputs.released }}
+      candidate: ${{ steps.read.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        shell: bash
+        run: |
+          jq -e -r '
+            if .mode != "sidebyside" and .mode != "sidebyside_smoke" then error("mode") else . end
+            | if (.released_sha + .candidate_sha | test("^[0-9a-f]{80}$")) then . else error("sha") end
+            | "mode=\(.mode)", "replicas=\(.[.mode].replicas | tojson)",
+              "released=\(.released_sha)", "candidate=\(.candidate_sha)"' \
+            scripts/a1_podproxy_load/plan.json | tee -a "$GITHUB_OUTPUT"
+
+  pairs:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: ${{ fromJSON(needs.plan.outputs.replicas) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.released }}
+          path: trees/released
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.candidate }}
+          path: trees/candidate
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: The runner
+        run: |
+          nproc; uname -srm; lscpu
+          cat /sys/devices/system/cpu/cpu*/topology/thread_siblings_list
+          cat /proc/loadavg
+          /usr/bin/python3 -V
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+      - run: uv sync --frozen
+      # Each tree's bundle, built by that tree's own builder and checked against that tree's
+      # config/serving-artifacts.lock (as in images.yml), then installed as
+      # serve_bootstrap.sh does on a pod.
+      - name: Both proxy bundles, each in a venv of /usr/bin/python3
+        shell: bash
+        env:
+          RELEASED: ${{ needs.plan.outputs.released }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+        run: |
+          for which in released candidate; do
+            want="$RELEASED"; [ "$which" = released ] || want="$CANDIDATE"
+            cd "$GITHUB_WORKSPACE/trees/$which"
+            test "$(git rev-parse HEAD)" = "$want"
+            PYTHONPATH=services/podproxy/src /usr/bin/python3 scripts/prefetch_podproxy_wheels.py
+            PYTHONPATH=services/podproxy/src /usr/bin/python3 -m loom_podproxy.bundle \
+              --check --out "$RUNNER_TEMP/bundle-$which"
+            mkdir "$RUNNER_TEMP/wheels-$which"
+            tar -xf "$(find "$RUNNER_TEMP/bundle-$which" -name '*.tar*' | head -n 1)" \
+              -C "$RUNNER_TEMP/wheels-$which"
+            wheel="$(find "$RUNNER_TEMP/wheels-$which" -name 'loom_podproxy-*.whl' | head -n 1)"
+            /usr/bin/python3 -m venv --without-pip "$RUNNER_TEMP/venv-$which"
+            /usr/bin/python3 -m pip --python "$RUNNER_TEMP/venv-$which/bin/python" install \
+              --no-index --find-links "$(dirname "$wheel")" loom-podproxy
+          done
+      - name: Load
+        run: |
+          uv run --no-sync python scripts/a1_podproxy_load/a1_sidebyside.py run \
+            --released-python "$RUNNER_TEMP/venv-released/bin/python" \
+            --released-tree trees/released \
+            --candidate-python "$RUNNER_TEMP/venv-candidate/bin/python" \
+            --candidate-tree trees/candidate \
+            --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --replica "${{ matrix.replica }}"
+      - name: Job summary
+        if: always()
+        run: cat "$RUNNER_TEMP/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ needs.plan.outputs.mode }}-${{ matrix.replica }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
+
+  report:
+    needs: [plan, pairs]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --frozen
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ needs.plan.outputs.mode }}-*-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/jobs
+      - shell: bash
+        run: |
+          find "$RUNNER_TEMP/jobs" -name summary.json -print0 | sort -z > "$RUNNER_TEMP/files"
+          xargs -0 uv run --no-sync python scripts/a1_podproxy_load/a1_sidebyside.py report \
+            < "$RUNNER_TEMP/files" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,48 @@
+{
+  "mode": "sidebyside_smoke",
+  "released_sha": "ebe10ad94c34b9704ac6b48d66533389a703baff",
+  "candidate_sha": "d12e1fa31b61357ad2ecb4c3212fc50d91d601d0",
+  "stub_gap_us": {"burst": 0, "spread": 160},
+  "shapes": {
+    "70b": {
+      "file": "shape_70b.json",
+      "endpoint": "completions",
+      "chunk_bytes": 334,
+      "step_ms": [27.06, 26.35, 27.37],
+      "body_fixed": 5094,
+      "body_per_token": 0
+    },
+    "8b": {
+      "file": "shape_8b.json",
+      "endpoint": "chat",
+      "chunk_bytes": 327,
+      "step_ms": [35.6, 36.0, 37.0],
+      "body_fixed": 400,
+      "body_per_token": 4.5
+    }
+  },
+  "sidebyside_smoke": {
+    "replicas": [1],
+    "order": "RCCR",
+    "windows": {"70b": {"duration": 40, "warmup": 20, "drain": 60}}
+  },
+  "sidebyside": {
+    "replicas": [1, 2, 3],
+    "order": "RCCRRCCR",
+    "windows": {"70b": {"duration": 180, "warmup": 30, "drain": 90}}
+  },
+  "pod": {
+    "70b": {"hop_mean_ms": [16.5, 20.4], "hop_p95_ms": 24.82, "us_per_chunk": [141, 226]},
+    "8b": {"hop_mean_ms": [5.4, 7.0], "hop_p95_ms": 11.64, "us_per_chunk": [141, 226]}
+  },
+  "limits": {
+    "errors_max": 0,
+    "steal_pct_max": 0.5,
+    "stub_step_late_p99_ms_max": 1.0,
+    "stub_last_write_late_p99_ms_max": {"burst": 2.5, "spread": 0.5},
+    "client_loop_lag_p99_ms_max": {"default": 4.0, "70b-burst-bare": 7.5},
+    "segment_below_ms_max": -1.0,
+    "wait_pct_max": {"proxy": 1.0, "stub": 1.0, "client": 1.0},
+    "load": {"tokens_per_s_part": 0.03, "open_mean_part": 0.05, "open_max_abs": 4}
+  }
+}
