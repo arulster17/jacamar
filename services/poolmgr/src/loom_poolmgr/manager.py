@@ -44,7 +44,10 @@ request within `idle_stop_s` (0: never idle): one in flight on a pod's `/metrics
 settled one, seen as a change in `loom:pool:<model>:last_request` (the gateway stamps it in
 `settle.lua`; the usage stream cannot carry this, billing trims each event as soon as it
 stores it). Idle time runs from the last demand a tick observed. Desired replicas:
-`max(min_replicas, 1 if demand else 0)`, capped at `max_replicas`.
+`max(min_replicas, 1 if demand else 0)`, capped at `max_replicas`. While Redis cannot be
+read, demand is unknown and nothing is drained for idleness, but for at most `idle_stop_s`:
+after that long with no request in flight on `/metrics` either, an idle pod is drained, so
+an outage does not keep it billing.
 
 **Holds.** `crash_loop` (more than `max_replacements_per_hour` pods failed or lost in the
 last hour), `spend_cap` and `price_too_high` keep a model `unavailable` and ignore its
@@ -104,7 +107,10 @@ onto the Redis list `admin_queue` (default `ADMIN_QUEUE`; `{"op": "drain", "pod_
 `{"op": "local_capacity", "capacity": "on"|"off"}`, which only `provider: local` obeys:
 `off` makes every create fail for capacity, the acceptance's switch), and (M3) `{"op":
 "rekey"}` / `{"op": "rekey", "model": ...}`: re-issue every ready pod's server
-certificate now, the path the renewal near expiry takes; each tick pops them all first.
+certificate now, the path the renewal near expiry takes. Each tick applies them all first,
+in order; one that fails stays queued, with those behind it for the same model, and is
+retried next tick. A `stop` or `drain` whose row writes Postgres refuses takes effect at
+once, but stays queued until they are written, so a restart meanwhile does not lose it.
 `warm` is `request_wake`, as the gateway's.
 
 **Gateway client certificate** (M3, docs/phase1-m3-spec.md §7). With `gateway_cert_dir`
@@ -582,8 +588,16 @@ class PoolManager:
         self._reset_at: dict[str, float] = {}
         # Per model, the `last_request` stamp last seen (None: no key).
         self._last_request: dict[str, Any] = {}
-        # False on a tick whose stamp read failed: demand is unknown, so nothing idles.
+        # False on a tick whose stamp read failed: demand is unknown (`_blind_since`).
         self._requests_known = True
+        # Per model, the first tick of those in a row whose stamp or wake-key read failed.
+        self._blind_since: dict[str, float] = {}
+        # An admin command applied, or an unreadable entry being dropped, but not yet removed
+        # from the queue (Redis failed).
+        self._admin_applied: Any = None
+        # Queued commands applied in memory whose rows Postgres has not stored yet, each with
+        # the pods it ended.
+        self._admin_unsaved: dict[Any, list[_Pod]] = {}
         self._db: AsyncConnectionPool | None = None
         self._lock_conn: psycopg.AsyncConnection[Any] | None = None
         self._in_tick = False
@@ -750,7 +764,13 @@ class PoolManager:
         try:
             now = self.clock()
             self.metrics.ca_expiry.set(self._ca_left(now))
-            await self._admin_commands(now)
+            try:
+                await self._admin_commands(now)
+            except RedisError as e:
+                # The rest of the tick keeps pods leased and ends those that must end.
+                log.warning("reading the admin commands failed: %s", _describe(e))
+            except Exception:  # a bug: the queue keeps its commands, so it may last
+                log.exception("the admin commands failed")
             if now >= self._gateway_cert_next:
                 try:
                     self._gateway_cert(now, at_start=False)
@@ -778,69 +798,140 @@ class PoolManager:
             self.metrics.reconcile.observe(time.perf_counter() - t0)
 
     async def _admin_commands(self, now: float) -> None:
+        """Apply the queued commands in order. Each stays queued until it has been applied:
+        one that fails (a Redis call, say) is tried again on the next tick, before those
+        behind it for the same model; the other models' commands and the rest of this tick
+        go on. Trying one again is harmless: a pod already draining, failed or gone is left
+        as it is. A `stop` or `drain` whose row writes Postgres refused is applied from
+        memory (`_update` with `defer`) and not run again, but stays queued until its rows
+        are written: a manager that restarts before then finds the pods `ready` in their
+        rows, and the command still there. It has taken effect, so it holds back none of
+        those behind it but an equal one, which could not be told from it. An entry that
+        cannot be read as a command is dropped: it would fail the same way on every tick."""
+        if self._admin_applied is not None:
+            await self._admin_done(self._admin_applied)
+        kept = 0  # commands left in the queue, all before the next one read
+        failed: set[str | None] = set()
+        unsaved: dict[Any, list[_Pod]] = {}
         while True:
-            raw: Any = await self.redis.lpop(self.admin_queue)
+            raw: Any = await self.redis.lindex(self.admin_queue, kept)
             if raw is None:
+                self._admin_unsaved = unsaved  # drops one that left the queue otherwise
                 return
-            try:
-                cmd = json.loads(raw)
-                op = cmd["op"]
-            except (ValueError, KeyError, TypeError):
-                log.error("ignoring a malformed admin command")
+            read = self._admin_read(raw)
+            if read is None:
+                await self._admin_done(raw)
                 continue
-            if op == "reset":
-                model = str(cmd.get("model"))
-                hold = self._holds.pop(model, None)
-                self._failures.pop(model, None)
-                self._reset_at[model] = now
-                try:
-                    await self.redis.set(RESET_KEY.format(model=model), repr(now), ex=RESET_TTL_S)
-                except Exception as e:
-                    log.error("recording the reset of %s failed: %s", model, _describe(e))
-                log.warning("admin reset of %s (hold was %s)", model, hold)
-            elif op == "stop":
-                model = str(cmd.get("model"))
-                log.warning("admin stop of %s: draining its pods", model)
-                await self.redis.delete(wake_key(model))
-                self._last_demand.pop(model, None)
-                for pod in self._model_pods(model):
-                    await self._admin_remove(pod, now)
-                await self._publish(model, now)
-            elif op == "drain":
-                pod_id = str(cmd.get("pod_id"))
-                found = [p for p in self._pods.values() if p.pod_id == pod_id]
-                if not found:
-                    log.warning("admin drain of %s: no such live pod", pod_id)
-                for pod in found:
-                    log.warning("admin drain of pod %s (%s)", pod_id, pod.model)
-                    await self._admin_remove(pod, now)
-                    await self._publish(pod.model, now)
-            elif op == "rekey":
-                model_arg = cmd.get("model")
-                targets = [
-                    p
-                    for p in self._pods.values()
-                    if p.state == "ready" and (model_arg is None or p.model == str(model_arg))
-                ]
-                log.warning(
-                    "admin rekey of %s: %d ready pod(s)", model_arg or "every model", len(targets)
+            cmd, model = read
+            if model in failed or raw in unsaved:
+                kept += 1
+                continue
+            try:
+                pods = self._admin_unsaved.pop(raw, None)
+                if pods is None:
+                    pods = await self._admin_command(cmd, now)
+            except Exception as e:
+                log.error(
+                    "admin command %r not applied (kept, retried next tick): %s", raw, _describe(e)
                 )
-                for pod in targets:
-                    prev = pod.maint_task
-                    pod.maint_task = self._spawn(
-                        self._rekey_now(pod, prev), f"admin rekey of {pod.pod_id}"
-                    )
-            elif op == "local_capacity":
-                capacity = cmd.get("capacity")
-                if self.config.provider != "local" or not isinstance(self.provider, LocalServing):
-                    log.error("ignoring local_capacity: provider %s", self.config.provider)
-                elif capacity not in ("on", "off"):
-                    log.error("ignoring local_capacity %r", capacity)
-                else:
-                    self.provider.no_capacity = capacity == "off"
-                    log.warning("local backend: capacity %s (admin, dev)", capacity)
+                failed.add(model)
+                kept += 1
+                continue
+            if any("state" in p.unsaved for p in pods):
+                self._admin_unsaved[raw] = unsaved[raw] = pods
+                kept += 1
+                continue
+            await self._admin_done(raw)
+
+    async def _admin_done(self, raw: Any) -> None:
+        """Remove an applied command or an unreadable entry; if that fails, the next tick only
+        removes it. LREM, not LPOP: sent twice (the client retries a lost answer), it never takes a
+        different command. An equal one kept earlier in the queue cannot be hit: this one would
+        have been kept behind it."""
+        self._admin_applied = raw
+        await self.redis.lrem(self.admin_queue, 1, raw)
+        self._admin_applied = None
+
+    def _admin_read(self, raw: Any) -> tuple[dict[str, Any], str | None] | None:
+        """A queued command and the model it is for (a `drain`: its pod's; None: no one
+        model). None, and logged, for an entry that is not a command, whatever error reading
+        it raises (JSON nested too deep is a RecursionError)."""
+        try:
+            cmd = json.loads(raw)
+            op = cmd["op"]
+            if not isinstance(op, str):
+                raise TypeError(f"op is a {type(op).__name__}")
+            if op == "drain":
+                pod_id = str(cmd.get("pod_id"))
+                model = next((p.model for p in self._pods.values() if p.pod_id == pod_id), None)
             else:
-                log.error("ignoring unknown admin command %r", op)
+                model = None if cmd.get("model") is None else str(cmd["model"])
+        except Exception as e:
+            log.error("dropping a malformed admin command: %s", _describe(e))
+            return None
+        return cmd, model
+
+    async def _admin_command(self, cmd: dict[str, Any], now: float) -> list[_Pod]:
+        """Apply one command; an unknown one is logged and ignored. Returns the pods a
+        `stop` or `drain` was for."""
+        op = cmd["op"]
+        if op == "reset":
+            model = str(cmd.get("model"))
+            hold = self._holds.pop(model, None)
+            self._failures.pop(model, None)
+            self._reset_at[model] = now
+            try:
+                await self.redis.set(RESET_KEY.format(model=model), repr(now), ex=RESET_TTL_S)
+            except Exception as e:
+                log.error("recording the reset of %s failed: %s", model, _describe(e))
+            log.warning("admin reset of %s (hold was %s)", model, hold)
+        elif op == "stop":
+            model = str(cmd.get("model"))
+            log.warning("admin stop of %s: draining its pods", model)
+            await self.redis.delete(wake_key(model))
+            self._last_demand.pop(model, None)
+            pods = self._model_pods(model)
+            for pod in pods:
+                await self._admin_remove(pod, now)
+            await self._publish(model, now)
+            return pods
+        elif op == "drain":
+            pod_id = str(cmd.get("pod_id"))
+            found = [p for p in self._pods.values() if p.pod_id == pod_id]
+            if not found:
+                log.warning("admin drain of %s: no such live pod", pod_id)
+            for pod in found:
+                log.warning("admin drain of pod %s (%s)", pod_id, pod.model)
+                await self._admin_remove(pod, now)
+                await self._publish(pod.model, now)
+            return found
+        elif op == "rekey":
+            model_arg = cmd.get("model")
+            targets = [
+                p
+                for p in self._pods.values()
+                if p.state == "ready" and (model_arg is None or p.model == str(model_arg))
+            ]
+            log.warning(
+                "admin rekey of %s: %d ready pod(s)", model_arg or "every model", len(targets)
+            )
+            for pod in targets:
+                prev = pod.maint_task
+                pod.maint_task = self._spawn(
+                    self._rekey_now(pod, prev), f"admin rekey of {pod.pod_id}"
+                )
+        elif op == "local_capacity":
+            capacity = cmd.get("capacity")
+            if self.config.provider != "local" or not isinstance(self.provider, LocalServing):
+                log.error("ignoring local_capacity: provider %s", self.config.provider)
+            elif capacity not in ("on", "off"):
+                log.error("ignoring local_capacity %r", capacity)
+            else:
+                self.provider.no_capacity = capacity == "off"
+                log.warning("local backend: capacity %s (admin, dev)", capacity)
+        else:
+            log.error("ignoring unknown admin command %r", op)
+        return []
 
     async def _admin_remove(self, pod: _Pod, now: float) -> None:
         if pod.state == "ready":
@@ -1164,8 +1255,8 @@ class PoolManager:
 
     async def _observe_requests(self, now: float) -> None:
         """A model whose `last_request` stamp changed since the last tick settled a request
-        in between: demand now. A failed read only delays this (the stamp stays), and
-        that tick drains nothing for idleness."""
+        in between: demand now. A failed read only delays this (the stamp stays);
+        `_reconcile_model` holds idle drains back meanwhile."""
         try:
             stamps = await self._read_last_requests()
         except RedisError as e:
@@ -1181,7 +1272,20 @@ class PoolManager:
     async def _reconcile_model(self, model: str, now: float, budget: _Budget) -> None:
         served = self.config.models[model]
         pods = self._model_pods(model)
-        wake = bool(await self.redis.exists(wake_key(model)))
+        wake = False
+        wake_known = True
+        try:
+            wake = bool(await self.redis.exists(wake_key(model)))
+        except RedisError as e:
+            log.warning("reading the wake key of %s failed: %s", model, _describe(e))
+            wake_known = False
+        # Demand unknown: no idle drain, until it has been unknown for `idle_stop_s` (a pod
+        # nobody uses must not bill for as long as Redis is down).
+        if wake_known and self._requests_known:
+            self._blind_since.pop(model, None)
+            may_idle = True
+        else:
+            may_idle = now - self._blind_since.setdefault(model, now) >= served.idle_stop_s
         if wake:
             self._last_demand[model] = now
         ready = sorted(
@@ -1197,14 +1301,12 @@ class PoolManager:
         active = len(ready) + len(inflight)
         if desired > active:
             dep = self.deployments.get(model)
-            if dep is None:
+            if dep is None or not wake_known:
                 return
             for _ in range(desired - active):
                 if not await self._try_create(dep, now, budget):
                     break
-        elif (
-            not demand and served.idle_stop_s > 0 and len(ready) > desired and self._requests_known
-        ):
+        elif not demand and served.idle_stop_s > 0 and len(ready) > desired and may_idle:
             for pod in ready[desired:]:
                 log.info("pod %s (%s) idle for %.0f s: draining", pod.pod_id, model, idle_for)
                 await self._start_drain(pod, now, by="manager")

@@ -60,6 +60,18 @@ class OfflineRedis:
         items = self.data.get(key)
         return items.pop(0) if items else None
 
+    async def lindex(self, key: str, index: int) -> Any:
+        items = self.data.get(key, [])
+        return items[index] if index < len(items) else None
+
+    async def lrem(self, key: str, count: int, value: Any) -> int:
+        assert count == 1, count
+        items = self.data.get(key, [])
+        if value not in items:
+            return 0
+        items.remove(value)
+        return 1
+
     async def hgetall(self, key: str) -> dict[str, Any]:
         return dict(self.data.get(key, {}))
 

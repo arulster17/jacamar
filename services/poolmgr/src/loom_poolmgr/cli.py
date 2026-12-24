@@ -4,7 +4,8 @@ The admin commands act on the running manager's Postgres and Redis
 (docs/phase1-m2-spec.md §11).
 
     loom-poolmgr run                   # the service
-    loom-poolmgr status                # pools, pods, month-to-date spend against the cap
+    loom-poolmgr status                # pools, pods, month-to-date spend against the cap,
+                                       # admin commands still queued
     loom-poolmgr warm <model>          # request_wake (pre-warm)
     loom-poolmgr drain <pod id>        # drain and terminate one pod
     loom-poolmgr stop <model>          # drain and terminate a model's pods (stays cold)
@@ -25,6 +26,7 @@ import asyncio
 import contextlib
 import datetime as dt
 import hashlib
+import json
 import logging
 import signal
 import ssl
@@ -32,12 +34,14 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import psycopg
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import NameOID
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from loom_bench.prices import load_prices
 from loom_bench.providers.runpod_api import RunpodApi
@@ -54,6 +58,7 @@ from loom_poolmgr.bootstrap import ProxyBundle, start_command
 from loom_poolmgr.leases import LeaseRecords, MemoryLeaseRecords, S3LeaseRecords
 from loom_poolmgr.local import LocalServing
 from loom_poolmgr.manager import (
+    ADMIN_QUEUE,
     CaExpiring,
     ManagerLocked,
     PoolManager,
@@ -74,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="loom-poolmgr", description=doc.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
     sub.add_parser("run", help="run the pool manager (single writer: one per database)")
-    sub.add_parser("status", help="per model: pool state, reason, pods; spend against the cap")
+    sub.add_parser("status", help="pools, pods, spend against the cap, queued commands")
     warm = sub.add_parser("warm", help="ask the manager to start a model (request_wake)")
     warm.add_argument("model")
     drain = sub.add_parser("drain", help="drain and terminate one pod")
@@ -379,6 +384,29 @@ def _bundle_line(settings: PoolmgrSettings) -> str | None:
     return f"trust bundle: {count}{rollover}: {'; '.join(parts)}"
 
 
+def _queued_command(raw: bytes) -> str:
+    """One admin queue entry as one line of ASCII, whatever it holds."""
+    try:
+        return json.dumps(json.loads(raw))
+    except (ValueError, RecursionError):
+        return f"unreadable entry: {raw!r}"
+
+
+async def _queue_lines(redis: Redis) -> list[str]:
+    """`status`'s lines about the admin queue: the commands the manager has not taken off
+    it yet, oldest first. Read only. A failed read is one line, as for the trust bundle."""
+    try:
+        queued: Any = await redis.lrange(ADMIN_QUEUE, 0, -1)
+    except RedisError as e:
+        return [f"admin queue: not read ({type(e).__name__}: {e})"]
+    if not queued:
+        return ["admin queue: empty"]
+    return [
+        f"admin queue: {len(queued)} queued, oldest first:",
+        *(f"  {_queued_command(raw)}" for raw in queued),
+    ]
+
+
 async def _status(settings: PoolmgrSettings) -> int:
     config = load_serving(settings.poolmgr_serving_yaml, check_registry=False)
     now = dt.datetime.now(dt.UTC)
@@ -418,6 +446,8 @@ async def _status(settings: PoolmgrSettings) -> int:
             f"spend this month: ${month / 1e6:.2f} of the ${cap / 1e6:.2f} cap "
             f"({100 * month / cap:.0f}%)"
         )
+        for line in await _queue_lines(redis):
+            print(line)
     finally:
         await redis.aclose()
     return 0

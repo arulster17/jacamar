@@ -91,7 +91,7 @@ sends its OK mail after the first deploy. One still in ALARM then is a real faul
   domain identity), or kept.
 - **Stripe**: a sandbox used only by this box. Create a **restricted** key `rk_test_...`
   with *Checkout Sessions: write* only, and the webhook endpoint
-  `https://hooks.<domain>/stripe/webhook` with the five event types of spec §8.2 at the
+  `https://hooks.<domain>/stripe/webhook` with the six event types of spec §8.2 at the
   sandbox's default API version; note its signing secret `whsec_...`. Details and the
   resend procedure: [runbook-stripe.md](runbook-stripe.md). The endpoint may be registered
   before the box exists (Stripe retries until it answers).
@@ -242,6 +242,11 @@ count, the compose file's and the bundle's sha256), `<sha>/compose.prod.yml`,
 `<sha>/deploy.tar.gz` (the `deploy/` directory) and `<sha>/loom-deploy.py`. Compose uses
 digests only. The Caddy image is built from `deploy/caddy/` (`go.mod`/`go.sum` pin Caddy
 and the rate-limit module).
+
+**Before deploying any release that carries `charge.dispute.funds_withdrawn` (audit F5, PR
+#202):** subscribe the Stripe webhook endpoint to that type by hand in the Stripe dashboard
+([runbook-stripe.md](runbook-stripe.md), "Inquiries"). First check that editing the endpoint
+does not disturb B7's resend measurement, still running on it ([B7's row](phase1-m3-acceptance.md)).
 
 **Run loom-deploy: in an interactive session.** `apply`, `rollback` and `acceptance` take
 minutes, and `acceptance` stops for operator input (m3-g, m3-s). Run Command shows no

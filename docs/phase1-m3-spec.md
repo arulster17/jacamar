@@ -82,7 +82,7 @@ No accounts are created for the user. Each item says which step it blocks.
 | **SES production access** and domain verification | Verify the domain identity (Easy DKIM: 3 CNAMEs Terraform writes or lists), then request production access in the SES console (use case: transactional sign-in mail) | Sign-in mail to **unverified** addresses, i.e. real users. **Not** the M3 acceptance: in the SES sandbox the acceptance's own addresses are verified identities (§10) | DKIM: minutes to 72 h. Production access: AWS reviews it, typically about a day, can be longer; ask as soon as the domain exists |
 | **Google OAuth client** | A Google Cloud project, OAuth consent screen (External, "Testing", the acceptance tester listed as test user), a Web client with redirect URI `https://<domain>/api/auth/callback/google`; client id and secret go into Secrets Manager. Not needed since 2026-12-20: Google sign-in was dropped that day, and sign-in is by email link only | Only the Google sign-in step of the acceptance (manual, B24). The web app runs without it (Google sign-in is off when unset); since 2026-12-20 the web app reads no Google variable | Minutes |
 | **Product name** | The name users see (web app, sign-in mail sender, Checkout product, the Stripe sandbox's public business name); not decided yet | Nothing in Stage A (a Terraform variable, §6.11). Stage B: the first deploy | None |
-| **Stripe test keys + webhook secret** | A Stripe **sandbox** (test mode) used only by Loom's deployed box: no laptop, script or other stack on it (§15 D4). A **restricted** test key `rk_test_...` with Checkout Sessions write only. A webhook endpoint `https://hooks.<domain>/stripe/webhook` subscribed to the five event types of §8.2 at the sandbox's default API version; its signing secret `whsec_...`. Both go into Secrets Manager | Stage B deploy: billing refuses to start in `stripe` mode without both (contracts §2). The endpoint can be registered before the box exists (Stripe just fails deliveries until then) | Minutes |
+| **Stripe test keys + webhook secret** | A Stripe **sandbox** (test mode) used only by Loom's deployed box: no laptop, script or other stack on it (§15 D4). A **restricted** test key `rk_test_...` with Checkout Sessions write only. A webhook endpoint `https://hooks.<domain>/stripe/webhook` subscribed to the six event types of §8.2 at the sandbox's default API version; its signing secret `whsec_...`. Both go into Secrets Manager | Stage B deploy: billing refuses to start in `stripe` mode without both (contracts §2). The endpoint can be registered before the box exists (Stripe just fails deliveries until then) | Minutes |
 | **Stage B yes and cap** | §14 | All of Stage B | |
 
 Not needed for M3: the RunPod serving account and key (M4), live Stripe keys.
@@ -1025,7 +1025,8 @@ insert `stripe_events (id)` `ON CONFLICT DO NOTHING`, lock the row `FOR UPDATE`,
 (stored, logged, retried every minute by `retry_unapplied`). Credits are `purchase`
 transactions keyed `stripe:<event id>`, at most one per Checkout Session (an advisory lock
 on the session id plus a look-up); clawbacks (`charge.refunded` cumulative-safe,
-`charge.dispute.created` once per dispute) are `refund` transactions keyed
+`charge.dispute.created` and `charge.dispute.funds_withdrawn` once per dispute, nothing for
+an inquiry) are `refund` transactions keyed
 `stripe:<event id>`, capped at the purchase through `stripe_payments` (row-locked); a
 clawback that arrives before its purchase is applied in the purchase's transaction
 (contracts §3, §7). Test mode only: a live key or a `livemode: true` event is refused.
@@ -1061,7 +1062,8 @@ subscribed to exactly:
 | `checkout.session.async_payment_succeeded` | credit (delayed payment methods) |
 | `checkout.session.async_payment_failed` | stored, `ignored` (nothing was credited) |
 | `charge.refunded` | claw back the new part of the cumulative `amount_refunded` |
-| `charge.dispute.created` | claw back the disputed `amount`, once per dispute |
+| `charge.dispute.created` | claw back the disputed `amount`, once per dispute; an inquiry (dispute `status` `warning_*`: Stripe has withdrawn nothing) -> `ignored` |
+| `charge.dispute.funds_withdrawn` | claw back the disputed `amount`, once per dispute (shared with `charge.dispute.created`: whichever comes first); an inquiry that escalates to a chargeback is taken back here |
 
 Any other type that arrives is stored and marked `ignored`. Snapshot events only (Stripe's
 "thin" events are not supported).
@@ -1237,7 +1239,7 @@ must be in the same region, so `healthcheck.tf` fails the plan unless
 
 **Runbook** (`docs/runbook-stripe.md`, "Missed deliveries"), after any of these alarms and
 once the cause is fixed: (1) in the Stripe dashboard (the endpoint's event deliveries), list
-the events of the five subscribed types whose deliveries did not get a 2xx from one hour
+the events of the six subscribed types whose deliveries did not get a 2xx from one hour
 before the alarm until now; (2) resend each to the endpoint (the dashboard's resend, or
 `stripe events resend <event id> --webhook-endpoint <we_...>` with the operator's own key,
 never billing's); (3) check that each answered 200 and that `loom-billing stripe-event list
@@ -1254,7 +1256,7 @@ by the next minute.
 **Stale events and the alarm.** `retry_unapplied` marks an event stale (set-based, §8.3,
 step 3) when it has been unapplied for `LOOM_STRIPE_STALE_AFTER_S` (900 s) since
 `received_at` and `stale_reported_at` is NULL. It sets `stale_reported_at` once and
-increments `loom_billing_stripe_unapplied_stale_total{type}` once; `type` is one of the five
+increments `loom_billing_stripe_unapplied_stale_total{type}` once; `type` is one of the six
 subscribed types or `other`, every value initialised at 0 at start. Alarm S1a fires for each
 new stuck event, so one old stuck event never hides a new one. The gauge
 `loom_billing_stripe_unapplied_stale_events` is **the number of unapplied events with
@@ -1267,7 +1269,8 @@ reopens has `stale_reported_at` cleared, so it counts once more if it stays unap
 resolve <event id> --admin-email <email> --reason <text>`. In one transaction, under the
 webhook's `lock_timeout` and `statement_timeout`, `resolve`: checks the admin
 (`users.role = 'admin'`); locks the event row `FOR UPDATE`; refuses an unknown or already
-processed event; for a clawback (`charge.refunded`, `charge.dispute.created`), reads its
+processed event; for a clawback (`charge.refunded`, `charge.dispute.created`,
+`charge.dispute.funds_withdrawn`), reads its
 PaymentIntent from the payload and refuses when it is not a non-empty string (a payload
 shape the handler does not read, fixed forward like a poison event) or has a
 `stripe_payments` row (only a release that fixes the handler applies such a clawback); otherwise sets
@@ -1283,7 +1286,7 @@ clawback whose payment now exists: `UPDATE stripe_events SET processed_at = NULL
 'unapplied', stale_reported_at = NULL, last_error = 'reopened: payment credited after
 resolve' WHERE id IN (SELECT e.id FROM stripe_events e JOIN stripe_payments p ON
 p.payment_intent = e.payload -> 'data' -> 'object' ->> 'payment_intent' WHERE e.result =
-'resolved_by_admin' AND e.type = ANY(<the two clawback types>) ORDER BY e.received_at, e.id
+'resolved_by_admin' AND e.type = ANY(<the three clawback types>) ORDER BY e.received_at, e.id
 FOR UPDATE OF e SKIP LOCKED) RETURNING id` (each id logged at warning). A reopened clawback
 is an ordinary unapplied event: step 2 applies it, or it keeps `last_error`, goes stale
 again (S1a) and waits for a fix. Credit events are never reopened. No lock order is

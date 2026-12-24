@@ -109,7 +109,7 @@ MAX_BYTES = 32 * 1024 * 1024
 EVERY_S = 1.0
 SCRAPE_TIMEOUT_S = 5.0
 SMI_PROBE_TIMEOUT_S = 30.0
-SMI_RESTART_S = 5.0
+SMI_RESTART_S = 5.0  # the wait before nvidia-smi is tried again, after any failure of it
 WATCH_EVERY_S = 5.0
 WATCH_LIST = 20
 WATCH_MAX_ENTRIES = 50_000  # a walk past this many entries stops and says so
@@ -441,9 +441,10 @@ class Complaints:
 class GpuReader(threading.Thread):
     """One long-running `nvidia-smi --query-gpu=... -lms 1000` (line-buffered by
     `stdbuf -oL` where there is one); the lines since the last `take()`. The field sets
-    are tried in order once at start (`SMI_FIELD_SETS`); a loop that dies is started
-    again after `SMI_RESTART_S`. A hung nvidia-smi holds only this thread. First, once,
-    the start line's GPU facts (`facts`, `facts_err`; `facts_ready` is set when known).
+    are tried in order (`SMI_FIELD_SETS`); a failed probe, a loop that cannot start and a
+    loop that dies are each tried again after `SMI_RESTART_S`. A hung nvidia-smi holds only
+    this thread. First, once, the start line's GPU facts (`facts`, `facts_err`;
+    `facts_ready` is set when known).
     `pause()` terminates the running nvidia-smi (the loop or a query) and starts none
     until `resume()`; a probe or the facts cut by a pause are asked again on resume."""
 
@@ -551,7 +552,8 @@ class GpuReader(threading.Thread):
                 if not self.running.is_set():
                     continue  # paused during the probe: probed again on resume
                 if fields is None:
-                    return
+                    self.stopping.wait(SMI_RESTART_S)
+                    continue  # probed again
                 r = self._query(("index", "persistence_mode"))
                 if r is not None and r.returncode == 0:
                     self.persistence = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
@@ -562,6 +564,7 @@ class GpuReader(threading.Thread):
             stdbuf = "/usr/bin/stdbuf"
             if os.path.exists(stdbuf):
                 argv = [stdbuf, "-oL", *argv]
+            proc: subprocess.Popen[str] | None = None
             with self.proc_lock:
                 if not self.running.is_set() or self.stopping.is_set():
                     continue
@@ -575,8 +578,11 @@ class GpuReader(threading.Thread):
                     )
                 except OSError as e:
                     self.complain("nvidia-smi loop", e)
-                    return
-                self.proc = proc
+                else:
+                    self.proc = proc
+            if proc is None:
+                self.stopping.wait(SMI_RESTART_S)
+                continue  # started again
             assert proc.stdout is not None
             for line in proc.stdout:
                 row = parse_smi_line(line, fields)
