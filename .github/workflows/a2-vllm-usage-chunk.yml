@@ -1,5 +1,7 @@
 # Check A2 (free, diagnosis only): CPU cost of one streamed chunk in vLLM v0.30.0, by usage
-# form. Runs on a push to its own branch only. See scripts/a2_vllm_usage_chunk/README.md.
+# form, and the same code behind a loaded server. Runs on a push to its own branch only. The
+# head commit's message picks the jobs: [micro] adds the chunk timing (done, run 51516076051),
+# [smoke] makes the loaded server run one short pass. See scripts/a2_vllm_usage_chunk/README.md.
 name: a2-vllm-usage-chunk
 on:
   push:
@@ -13,6 +15,7 @@ env:
 
 jobs:
   time-chunk:
+    if: contains(github.event.head_commit.message, '[micro]')
     name: time-chunk (${{ matrix.replica }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -60,5 +63,62 @@ jobs:
         with:
           name: a2-${{ matrix.replica }}
           path: ${{ runner.temp }}/run/a2.json
+          retention-days: 30
+          if-no-files-found: error
+
+  http-load:
+    name: http-load (${{ matrix.replica }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3] # three jobs, each on its own runner, each with its own traffic
+    env:
+      PASSES: ${{ contains(github.event.head_commit.message, '[smoke]') && '1' || '5' }}
+      WINDOW_S: ${{ contains(github.event.head_commit.message, '[smoke]') && '6' || '30' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: vLLM source at the pinned commit, outside the repo checkout
+        run: |
+          src="$RUNNER_TEMP/vllm-src"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/vllm-project/vllm.git "$VLLM_COMMIT"
+          git -C "$src" checkout -q --detach FETCH_HEAD
+          got="$(git -C "$src" rev-parse HEAD)"
+          echo "vllm HEAD: $got"
+          test "$got" = "$VLLM_COMMIT"
+          test -z "$(git -C "$src" status --porcelain)"
+      - name: Python 3.12 and the server's packages (no torch)
+        run: |
+          uv venv -q -p /usr/bin/python3.12 "$RUNNER_TEMP/venv"
+          uv pip install -p "$RUNNER_TEMP/venv/bin/python" --only-binary :all: \
+            --exclude-newer 2026-09-21T22:45:00Z pydantic==2.13.5 pydantic-core==2.46.5 \
+            fastapi==0.136.3 starlette==1.6.0 uvicorn==0.53.0 uvloop==0.22.1 httptools==0.8.0
+      - name: The machine
+        run: |
+          lscpu
+          lscpu -e
+          uname -srm
+          uptime
+          "$RUNNER_TEMP/venv/bin/python" -VV
+          uv pip list -p "$RUNNER_TEMP/venv/bin/python"
+      - name: Loaded server
+        run: |
+          mkdir "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
+          "$RUNNER_TEMP/venv/bin/python" -I "$GITHUB_WORKSPACE/scripts/a2_vllm_usage_chunk/a2_http_load.py" \
+            --source "$RUNNER_TEMP/vllm-src" --passes "$PASSES" --window-s "$WINDOW_S" \
+            --seed "${{ matrix.replica }}" \
+            --out "$RUNNER_TEMP/run/a2-http.json.gz" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: a2-http-${{ matrix.replica }}
+          path: ${{ runner.temp }}/run/a2-http.json.gz
           retention-days: 30
           if-no-files-found: error
