@@ -1,5 +1,5 @@
 {
-  "mode": "smoke",
+  "mode": "counted",
   "stub_gap_us": {"burst": 0, "spread": 160},
   "shapes": {
     "70b": {
