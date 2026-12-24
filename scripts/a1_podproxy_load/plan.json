@@ -1,0 +1,41 @@
+{
+  "mode": "smoke",
+  "stub_gap_us": {"burst": 0, "spread": 160},
+  "shapes": {
+    "70b": {
+      "file": "shape_70b.json",
+      "endpoint": "completions",
+      "chunk_bytes": 334,
+      "step_ms": [27.06, 26.35, 27.37],
+      "body_fixed": 5094,
+      "body_per_token": 0
+    },
+    "8b": {
+      "file": "shape_8b.json",
+      "endpoint": "chat",
+      "chunk_bytes": 327,
+      "step_ms": [35.6, 36.0, 37.0],
+      "body_fixed": 400,
+      "body_per_token": 4.5
+    }
+  },
+  "smoke": {
+    "replicas": [1],
+    "reps": [0],
+    "idle_requests": 40,
+    "windows": {
+      "70b": {"duration": 50, "warmup": 30, "drain": 60},
+      "8b": {"duration": 50, "warmup": 30, "drain": 60}
+    }
+  },
+  "counted": {
+    "replicas": [1, 2, 3],
+    "reps": [0, 1],
+    "idle_requests": 100,
+    "windows": {
+      "70b": {"duration": 180, "warmup": 30, "drain": 90},
+      "8b": {"duration": 255, "warmup": 45, "drain": 60}
+    }
+  },
+  "limits": null
+}
