@@ -20,6 +20,7 @@ M = 10_000  # micros per cent
 PI = "pi_test_inquiry"
 DISPUTE = "dp_test_inquiry"
 PURCHASED = 10_000 * M  # $100
+PART = 4_000  # cents: a dispute below the purchase, so its cap cannot hide a second take
 
 
 class FakeConn:
@@ -107,23 +108,24 @@ async def test_a_partial_inquiry_settled_by_a_refund_is_taken_once():
 
 async def test_an_escalated_inquiry_is_taken_back_when_funds_are_withdrawn():
     """Every order of the inquiry's `created`, the withdrawal and a replay of each."""
-    opened = dispute("created", "warning_needs_response")
-    withdrawn = dispute("funds_withdrawn", "needs_response")
+    opened = dispute("created", "warning_needs_response", PART)
+    withdrawn = dispute("funds_withdrawn", "needs_response", PART)
     for order in set(itertools.permutations([0, 0, 1, 1])):
         conn = FakeConn()
         await run(conn, *([opened, withdrawn][i] for i in order))
-        assert conn.taken == [PURCHASED], order
+        assert conn.taken == [PART * M], order
 
 
 @pytest.mark.parametrize("withdrawn_first", [False, True])
 async def test_a_chargeback_is_taken_once_from_either_event(withdrawn_first):
-    events = [dispute("created", "needs_response"), dispute("funds_withdrawn", "needs_response")]
+    types = ("created", "funds_withdrawn")
+    events = [dispute(typ, "needs_response", PART) for typ in types]
     if withdrawn_first:
         events.reverse()
     conn = FakeConn()
     results = await run(conn, *events, *events)
     assert results == ["refunded", "already_refunded", "duplicate", "duplicate"]
-    assert conn.taken == [PURCHASED]
+    assert conn.taken == [PART * M]
 
 
 async def test_an_escalation_after_a_partial_refund_is_capped_at_the_purchase():

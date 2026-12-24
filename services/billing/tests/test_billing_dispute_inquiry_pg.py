@@ -28,6 +28,7 @@ pytestmark = pytest.mark.postgres
 m3s_template, scratch_url, scratch_pool = m3s_scratch_fixtures()
 
 M = 10_000  # micros per cent
+PURCHASED = 3000  # cents: above the 1000 disputed, so its cap cannot hide a second take
 
 
 def dispute(pi: str, dispute_id: str, typ: str, status: str) -> dict[str, Any]:
@@ -40,7 +41,7 @@ def dispute(pi: str, dispute_id: str, typ: str, status: str) -> dict[str, Any]:
 async def test_inquiry_takes_nothing_then_its_escalation_takes_once(pool):
     s = m3s_settings()
     org, pi, dp = await make_org(pool), rid("pi_test"), rid("dp_test")
-    await process_event(pool, checkout_event(org, 1000, payment_intent=pi), settings=s)
+    await process_event(pool, checkout_event(org, PURCHASED, payment_intent=pi), settings=s)
 
     opened = dispute(pi, dp, "created", "warning_needs_response")
     assert (await process_event(pool, opened, settings=s)).result == "ignored"
@@ -58,7 +59,7 @@ async def test_both_chargeback_events_at_once_take_once(pool):
     # The second delivery waits for the first one's row lock: a wide lock timeout.
     s = m3s_settings(stripe_lock_timeout_ms=20_000, stripe_statement_timeout_ms=20_000)
     org, pi, dp = await make_org(pool), rid("pi_test"), rid("dp_test")
-    await process_event(pool, checkout_event(org, 1000, payment_intent=pi), settings=s)
+    await process_event(pool, checkout_event(org, PURCHASED, payment_intent=pi), settings=s)
     outcomes = await asyncio.gather(
         process_event(pool, dispute(pi, dp, "created", "needs_response"), settings=s),
         process_event(pool, dispute(pi, dp, "funds_withdrawn", "needs_response"), settings=s),
@@ -74,7 +75,7 @@ async def test_events_before_the_purchase_are_applied_with_it(pool):
     withdrawn = dispute(pi, dp, "funds_withdrawn", "needs_response")
     assert (await process_event(pool, opened, settings=s)).result == "ignored"
     assert (await process_event(pool, withdrawn, settings=s)).result == "unapplied"
-    await process_event(pool, checkout_event(org, 1000, payment_intent=pi), settings=s)
+    await process_event(pool, checkout_event(org, PURCHASED, payment_intent=pi), settings=s)
     assert await refunds(pool, org) == [-1000 * M]
 
 
@@ -94,7 +95,7 @@ async def test_both_chargeback_events_before_the_purchase_take_once(scratch_pool
         rows = [await event_row(scratch_pool, ev["id"]) for ev in events]
         return clawed, await refunds(scratch_pool, org), rows
 
-    await process_event(scratch_pool, checkout_event(org, 1000, payment_intent=pi), settings=s)
+    await process_event(scratch_pool, checkout_event(org, PURCHASED, payment_intent=pi), settings=s)
     after = await state()
     clawed, taken, rows = after
     assert clawed == (1000 * M,) and taken == [-1000 * M]
