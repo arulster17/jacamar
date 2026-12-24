@@ -287,9 +287,9 @@ SHARED_RECORD_PATHS: dict[SendPath, str] = {GATEWAY: "shared-gateway", DIRECT: "
 # through all of C10.
 GATEWAY_IDLE_S = 65.0
 # What the plan counts for that wait. Who needs it: C0's plan and the re-run's budget check.
-# Where it comes from: an estimate, the wait less the time already planned (the window's
-# start lead and the overhead before it cover the rest). The owner's yes of 2026-12-24 to
-# the new time box and plan rests on it.
+# Where it comes from: the approved plan figure, the design's estimate, on the safe side: at
+# most 45 s is waited after the last gateway load request (`GATEWAY_IDLE_S` less the 20 s
+# start lead). The owner's yes of 2026-12-24 to the new time box and plan rests on it.
 SHARED_WAIT_PLANNED_S = 60.0
 # What the report says of the shared windows.
 SHARED_JUDGED = (
@@ -4127,8 +4127,10 @@ def write_records(ctx: SessionCtx, timeline: StatsTimeline) -> dict[str, Any]:
         "phase": label,
         "model": ctx.model,
         "release": getattr(ctx.report, "release", None),
-        # A shared window's: from its path's own loop start, t0_unix + the entry's t0_ms.
-        "times": "ms from each repetition's t0 (t0_unix)",
+        "times": (
+            "ms from each repetition's t0 (t0_unix); a shared window's entry: from its path's"
+            " own loop start, t0_unix + the entry's t0_ms"
+        ),
         # The bare arm's rows are a third path, `bare`, with the direct path's fields (its
         # request id the client's own, no gateway request id, min_rtt null: loopback); its
         # t0_unix is the pod's clock (`clock`). A shared window has two entries, paths

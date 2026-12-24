@@ -314,7 +314,7 @@ def test_every_term_of_a_judged_attempt_is_recorded_with_its_inputs() -> None:
 
 
 def test_an_inconclusive_miss_with_an_invalid_input_elsewhere_is_inconclusive() -> None:
-    """The gateway path's client fell behind ((c), (b) and c2 invalid): the inconclusive
+    """The gateway path's client fell behind ((c) and c2 invalid): the inconclusive
     miss of (a) decides; no re-run (the same as a miss today)."""
     a = judged(gw_invalid=True)
     assert a["rules"]["a"] == judge.INCONCLUSIVE and a["rules"]["c"] == "invalid"

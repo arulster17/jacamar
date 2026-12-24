@@ -10,6 +10,10 @@ watches a window (CPU, connections, loop lag), which are the kit's valid ones. T
 far over the 8B's, to have enough requests in short windows, so a fault that depends on the
 rate is not tried here (`test_devstack_m4_c10_shared_sees.py` has that one, as a model).
 
+It stands in for the first two of the design's three dev-stack tests, because a new Docker
+test needs an edit of the CI workflow and a delay inside the real gateway needs a change of
+the gateway (M4 spec §9 item 37, "The free tests of what the rule sees").
+
 It measures real milliseconds, so it is a `perf` test: alone, nothing else on the CPU, one
 measurement, no retries. It asserts only on which side of the judge's 10 ms each case falls;
 the 15 ms leaves 5 ms and more either way.

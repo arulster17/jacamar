@@ -14,6 +14,10 @@ the kit's (`devstack_m4_c10_kit`), and `Model` below says how long each request 
 engine time that depends on the request only, plus what the engine or the gateway adds. So
 these tests prove the judge's reading and the arithmetic of the half rate. They prove
 nothing of the real gateway: whether it has such a fault, or how one would behave.
+
+They stand in for the design's three dev-stack tests, because a new Docker test needs an edit
+of the CI workflow and a delay inside the real gateway needs a change of the gateway (M4 spec
+§9 item 37, "The free tests of what the rule sees").
 """
 
 from __future__ import annotations

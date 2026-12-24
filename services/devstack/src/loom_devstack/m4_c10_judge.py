@@ -230,13 +230,15 @@ REUSE_SLACK_FRACTION = 0.02
 # (the defect's signature is 1.0; a correct pool at the 70B's peaks is about 0.1).
 DIRECT_NEW_CONN_MAX = 0.25
 # Prefix-cache hits (share of prompt tokens served from cache): either path above 2%, or
-# the gateway's above the direct path's by more than 1 point, makes (b) not like-for-like.
+# the gateway's above the direct path's by more than 1 point, makes the two paths not
+# like-for-like: for (b) in a shared window (V7), for c2 in the separate pair.
 # M4's 8B session measured 0-0.5%.
 CACHE_FRACTION_MAX = 0.02
 CACHE_FRACTION_GAP = 0.01
-# The direct generator's event-loop lag (p99) above the gateway path's client's by more
-# than this: a late loop stamps the first token late, which would make D slower and (b)
-# easier.
+# The separate direct generator's event-loop lag (p99) above the gateway path's client's by
+# more than this: a late loop stamps the first token late, which would make D slower and c2
+# easier (and (b) until 2026-12-24). (b)'s own check (V10) has this number too
+# (`SHARED_LOOP_LAG_ASYM_MS`), for the shared client's lag over that direct generator's.
 LOOP_LAG_ASYM_MS = 1.0
 # The direct generator's own CPU (one process): 3 slices of 5 s in a row at >= 95% of a
 # core, as §5's container rule.
@@ -893,15 +895,17 @@ RULES = {
     " separate windows' gateway less direct TTFT p95 (this rule until 2026-12-24) is"
     f" recorded, and named in C10's result line when over {GATEWAY_BUDGET_MS:g} ms, never"
     f" judged (the owner's decision by name, {RULE_B_DECIDED_ON}, §9 item 37)",
-    "b_validity": "a shared window, V1 to V12; none can make a pass: each request once per"
-    " path in the pass the rule gave it, else (b) not run (V1); a count of each path's"
+    "b_validity": "a shared window, V1 to V12; none can make a pass: each measured request"
+    " once per path in the pass the rule gave it, and the warm-up as given, else (b) not run"
+    " (V1); a count of each path's"
     " measured requests, else (b) not run (V6); easier = a miss stands and a"
     f" would-be pass is invalid: the loops' starts over {SHARED_T0_GAP_MAX_MS:g} ms apart or"
     " not known (V2), the gateway's cached share over"
     f" {CACHE_FRACTION_MAX:g} or over {CACHE_FRACTION_GAP:g} above the direct path's (V7),"
     " the direct path's new connections over the gateway's +"
     f" max({REUSE_SLACK_MIN}, {REUSE_SLACK_FRACTION:.0%}) or over {DIRECT_NEW_CONN_MAX:g} per"
-    f" request (V8), gateway load less than {SHARED_GATEWAY_IDLE_MIN_S:g} s before it (V9),"
+    f" request (V8), gateway load less than {SHARED_GATEWAY_IDLE_MIN_S:g} s before it or"
+    " not known (V9),"
     f" the client's loop lag p99 over {SHARED_LOOP_LAG_ASYM_MS:g} ms above the same"
     " repetition's direct window's (V10); invalid = re-run once unless a miss on valid"
     f" inputs stands: the client saturated, its send lag p99 over {SEND_LAG_P99_MS:g} ms, its"
@@ -1538,8 +1542,10 @@ def judged(missed: Sequence[str], invalid: Sequence[str], easier: Sequence[str] 
 
 # The report's labels for rules whose check was not made (the user, 2026-12-08, "C10
 # rehearsal labels"): with no bare arm (the rehearsal: mock pods have no SSH), (a) and (c)
-# check only their error rates; in the rehearsal (b) is recorded, not gated, or not
-# recorded when a path has no TTFT. In a paid session, (a) and (c) not measured for a
+# check only their error rates; in the rehearsal (b) is recorded, not gated. A shared window
+# without a TTFT on a path makes (b) not run there too, so `judge_attempt` no longer reaches
+# `B_NOT_RECORDED` (the label until 2026-12-24); it stays for `rule_labels`' `b_recorded`,
+# which scripts/m4_c10_c2_stored_data.py passes. In a paid session, (a) and (c) not measured for a
 # bare-arm reason say so, never "pass". Labels only: the verdict is judged on the states
 # before they are relabelled.
 NO_BARE_ARM_REHEARSAL = "not measured: no bare arm (errors within 1%)"
@@ -1605,7 +1611,6 @@ def verdict(*, product: Sequence[str], rules: dict[str, str]) -> str:
 # What a check of a shared window does to (b) when it does not hold. None can make a pass.
 EASIER = "easier"  # a miss stands, a would-be pass is invalid (`judged`)
 INVALID = "invalid"  # (b) is unknown: invalid, unless a miss on valid inputs stands
-MISS = "miss"
 PRODUCT_EVENT = "product event"  # a miss whatever else was measured
 THE_DRIVERS = "the driver's: a client that does not hold it fails C10 before the judge"
 
