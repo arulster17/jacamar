@@ -350,7 +350,10 @@ race.
   written_at}`, both times ISO 8601 with a UTC offset as `datetime.isoformat()` writes
   them; the bucket is `LOOM_POOLMGR_LEASE_BUCKET`). A failed SSH renewal is
   retried each tick. The pod stays in routing: the watchdog decides, and the manager marks
-  the pod `failed` only when `lease_until` is within 2 renewal periods.
+  the pod `failed` only when `lease_until` is within 2 renewal periods. A draining pod is
+  renewed only until its drain is over (nothing in flight, or `drain_max_s`): if RunPod then
+  refuses the terminate, the watchdog and the reaper end the pod. A renewal Postgres
+  refuses to record counts as failed: no other renewal is made until it is recorded.
 - A dead control plane costs at most `lease_ttl_s` of GPU time per pod: $1.10 for the 8B
   and $8.02 for the 70B at the measured rates.
 
