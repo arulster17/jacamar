@@ -62,13 +62,13 @@ def is_adopting(pool: PoolState) -> bool:
 
 
 def test_the_adopting_retry_after_is_short() -> None:
-    """Under M4 C19's 240 s limit with room, and not 0 (a client must wait a moment)."""
+    """Under M4 C19's 120 s limit with room, and not 0 (a client must wait a moment)."""
     assert 1 <= ADOPTING_RETRY_AFTER_S <= 30
 
 
 def test_the_adoption_deadline_bounds_the_short_retry_after() -> None:
-    """Clients hear 15 s for at most one adoption deadline: well under C19's 240 s, and no
-    shorter than the hint itself or the probe's own timeout."""
+    """Clients hear 15 s for at most one adoption deadline: no longer than C19's 120 s, and
+    no shorter than the hint itself or the probe's own timeout."""
     assert manager_mod.PROBE_TIMEOUT_S < ADOPTION_DEADLINE_S <= 120
     assert ADOPTING_RETRY_AFTER_S < ADOPTION_DEADLINE_S
 

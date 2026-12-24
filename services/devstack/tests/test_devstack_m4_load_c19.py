@@ -9,7 +9,8 @@ A failed request passes only as a 503 `model_unavailable` sent and answered insi
 step's measured restart window (the new container's start to the last pool read before
 the pod showed up re-keyed, plus the gateway's 1 s pool cache): never before step 1, never
 after the last adoption, never a 429 or an exception, never outside the window, and
-never without a `Retry-After` of 1-240 integer seconds (user, 2026-12-06).
+never without a `Retry-After` of 1-120 integer seconds (user, 2026-12-06; the maximum was
+240 until the owner's decision of 2026-12-22, §9 item 34).
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ class Resp:
 
 class FakeHttp:
     """The public gateway: 503 `model_unavailable` with `Retry-After: retry_after` while
-    the pool is empty (a manager restart; the 8B's cold-start estimate, 240), else 200,
+    the pool is empty (a manager restart; 15, the product's `adopting` answer), else 200,
     unless `force` says otherwise for the next requests. Keeps the prompts it was sent.
     Each answer takes `latency` s of the box's clock (`latency_503`
     for a 503; the hooks run at the loop's next sleep), as a real request does."""
@@ -67,7 +68,7 @@ class FakeHttp:
         self.force: list[Any] = []  # a Resp or an exception, for each next request
         self.latency = 0.0
         self.latency_503 = 0.0
-        self.retry_after: str | None = "240"
+        self.retry_after: str | None = "15"
 
     def post(self, path: str, json: dict[str, Any]) -> Resp:
         assert path == "/chat/completions" and json["max_tokens"] == 4
@@ -706,8 +707,8 @@ def test_c19_reads_each_managers_log_again_before_the_next_prompt(tmp_path: Path
 # ---------------------------------------------------------------------------- Retry-After
 
 
-@pytest.mark.parametrize("value", ["1", "240", "60"])
-def test_c19_passes_a_retry_after_from_1_to_240(tmp_path: Path, value: str) -> None:
+@pytest.mark.parametrize("value", ["1", "120", "60"])
+def test_c19_passes_a_retry_after_from_1_to_120(tmp_path: Path, value: str) -> None:
     ctx, k = ready(tmp_path)
     box = Rollover(ctx, k)
     box.http.retry_after = value
@@ -723,10 +724,11 @@ def test_c19_passes_a_retry_after_from_1_to_240(tmp_path: Path, value: str) -> N
     ("value", "why"),
     [
         (None, "no Retry-After"),
-        ("0", "Retry-After '0' is outside 1-240 s"),
-        ("241", "Retry-After '241' is outside 1-240 s"),
-        ("450", "Retry-After '450' is outside 1-240 s"),  # the 70B's cold-start estimate
-        ("300", "Retry-After '300' is outside 1-240 s"),  # the `unavailable` default
+        ("0", "Retry-After '0' is outside 1-120 s"),
+        ("121", "Retry-After '121' is outside 1-120 s"),
+        ("240", "Retry-After '240' is outside 1-120 s"),  # the 8B's cold-start estimate
+        ("450", "Retry-After '450' is outside 1-120 s"),  # the 70B's cold-start estimate
+        ("300", "Retry-After '300' is outside 1-120 s"),  # the `unavailable` default
         ("2.5", "Retry-After '2.5' is not an integer of seconds"),
         ("-5", "Retry-After '-5' is not an integer of seconds"),
         ("", "Retry-After '' is not an integer of seconds"),
@@ -747,7 +749,7 @@ def test_c19_fails_a_bad_retry_after_inside_the_window(
     assert "outside a measured restart window" not in note  # only the header fails it
     for step in (1, 2, 3):
         assert f"step {step}: a 503 model_unavailable inside the restart window had" in note
-    assert why in note and "needs an integer 1-240 s" in note
+    assert why in note and "needs an integer 1-120 s" in note
 
 
 def test_c19_fails_a_bad_retry_after_in_one_step_only(tmp_path: Path) -> None:
@@ -787,8 +789,8 @@ def test_c19_records_no_retry_after_when_headers_are_unreadable(tmp_path: Path) 
 
 @pytest.mark.parametrize(
     ("value", "ok"),
-    [("1", True), ("240", True), ("0240", True), ("0", False), ("241", False),
-     (None, False), (" 5", False), ("5s", False), ("１", False), (5, False)],
+    [("1", True), ("120", True), ("0120", True), ("0", False), ("121", False),
+     ("240", False), (None, False), (" 5", False), ("5s", False), ("１", False), (5, False)],
 )  # fmt: skip
 def test_retry_after_problem(value: Any, ok: bool) -> None:
     assert (load.retry_after_problem(value) is None) is ok

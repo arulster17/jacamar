@@ -756,6 +756,27 @@ against those hashes. The gateway logs one `event loop lag` line every 10 s (`do
 of the gateway, with the request lines). A copy that failed is a note in the item, never
 its failure; it means that pod's evidence was not kept.
 
+**The pod proxy's phase stamps** (on a release with them; measurement only, no gate reads
+them). In the proxy log, each request's line ends with `id=` (the `X-Loom-Request-Id` the
+gateway or the driver's direct client sent: join on it, no longer on times) and the
+request's moments in ms after the proxy had its head: `read_ms` (body read), `sent_ms`
+(written to the engine), `head_ms` and `head_out_ms` (the engine's response head in, and
+out to the client), `chunk_ms` and `chunk_out_ms` (the first body chunk in and out), then
+`conn=new` or `reused` (the engine connection) and `connect_ms`; `-` is a moment that
+never came. A moment is when the proxy's code ran, not when the bytes reached the host:
+`head_ms` - `sent_ms` and `chunk_ms` - `head_out_ms` are the engine's time plus any wait
+for the proxy's busy event loop, `read_ms` holds any wait for the client's body too, and
+what passed before the proxy had the request head is in no field. Every 10 s one `proxy
+state:` line gives the process's CPU seconds so far (`cpu_s`), how late its event loop
+ran a 100 ms tick (`tick_late_max_ms`, `tick_late_mean_ms`), the open requests and the
+body chunks and bytes relayed since the last line. The tick is a sample, about 10 times a
+second: a hold of the loop that ends before the next tick is due is not seen, so a
+request can have waited longer than `tick_late_max_ms`, and a small value does not put a
+long `head_ms` - `sent_ms` on the engine. `cpu_s`'s growth over `chunks` is the proxy's
+CPU per chunk only in a window under streaming load: it is all of the process's CPU (TLS
+handshakes, request handling, logging, probes and the tick too). Each field's exact
+meaning: the docstring of `loom_podproxy.proxy`, "The log".
+
 **The gateway's garbage-collection lines** (`loom_gateway.loop_lag`; measurement only, no
 gate reads them). Each `event loop lag` line counts the window's collections per
 generation (`gc_collections`), their total and longest pause (`gc_ms`, `gc_max_ms`) and
