@@ -91,7 +91,7 @@ sends its OK mail after the first deploy. One still in ALARM then is a real faul
   domain identity), or kept.
 - **Stripe**: a sandbox used only by this box. Create a **restricted** key `rk_test_...`
   with *Checkout Sessions: write* only, and the webhook endpoint
-  `https://hooks.<domain>/stripe/webhook` with the five event types of spec §8.2 at the
+  `https://hooks.<domain>/stripe/webhook` with the six event types of spec §8.2 at the
   sandbox's default API version; note its signing secret `whsec_...`. Details and the
   resend procedure: [runbook-stripe.md](runbook-stripe.md). The endpoint may be registered
   before the box exists (Stripe retries until it answers).
