@@ -24,7 +24,8 @@ M3's rollover. The runbook, B20 and the plan's "Done" note say exactly this.
 **Decided 2026-12-06: A, with B scheduled.** The user's words: "A but add this to a later
 phase/milestone so it happens (B)". A is what M4 runs and C19 checks (M4 spec §4 C19: a
 failed request passes only as a 503 `model_unavailable` inside a measured manager-restart
-window, with a `Retry-After` of 1-240 s). B is a planned M5 item ([PLAN.md](PLAN.md),
+window, with a `Retry-After` of 1-240 s; at most 120 s since the change of 2026-12-24, M4
+spec §9 item 34). B is a planned M5 item ([PLAN.md](PLAN.md),
 Decisions, "C19 / M4-1 option (2026-12-06)"; [issue
 #80](https://github.com/arulster17/jacamar/issues/80)); once B ships, the rollover check
 allows no failed request.
@@ -390,7 +391,8 @@ Existing docstrings that cite runbook step numbers are updated with the runbook
   reason `adopting` and `Retry-After: 15` (8B and 70B alike), and each model is published
   `ready` as soon as its own pod is adopted. Before (release 9cf1e8d and earlier), the
   model said `cold` with its `cold_start_estimate_s`, `Retry-After: 240` for the 8B and
-  450 for the 70B, which fails M4 C19's 1-240 s check on the 70B. Adoption took 3.1-3.8 s
+  450 for the 70B, which fails M4 C19's 1-240 s check on the 70B (since the change of
+  2026-12-24 the check is 1-120 s, which the 8B's 240 fails too). Adoption took 3.1-3.8 s
   in the 8B's three C19 restarts on 9cf1e8d (2026-12-05); one adoption has 120 s in all,
   and a pod whose adoption fails or runs past that is failed; its model then says `cold`
   with the cold-start estimate, true then. The fix is on no release until an `images`
