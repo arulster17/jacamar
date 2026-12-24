@@ -43,7 +43,8 @@ time in this proxy went; no check reads them), always all of them and in this or
   connection (httpcore's trace event `http11.send_request_body.complete`); engine's response
   head received (`http11.receive_response_headers.complete`); response head written to the
   client; first body chunk received from the engine; that chunk written to the client.
-  "Written" means handed to the connection's transport, not received by the other end;
+  "Written" means handed to the connection's transport, not received by the other end, and
+  "received" is when this code ran, so a busy event loop's delay is inside it;
 - `conn`: whether the request went out on a connection opened for it or on an idle one;
   `connect_ms` is how long that new TCP connect took;
 - `-`: the moment never came (a refusal, an error before it, an empty body), the

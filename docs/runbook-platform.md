@@ -762,14 +762,15 @@ gateway or the driver's direct client sent: join on it, no longer on times) and 
 moments in ms after the proxy had its head: `read_ms` (body read), `sent_ms` (written to the
 engine), `head_ms` and `head_out_ms` (the engine's response head in, and out to the client),
 `chunk_ms` and `chunk_out_ms` (the first body chunk in and out), then `conn=new` or `reused`
-(the engine connection) and `connect_ms`; `-` is a moment that never came. So
-`head_ms` - `sent_ms` is the wait for the engine, and the rest up to `chunk_out_ms` is the
-proxy's own plus the engine's gap from head to first chunk (`chunk_ms` - `head_out_ms`). Every
-10 s one `proxy state:` line gives the process's CPU seconds so far (`cpu_s`), how late its
-event loop ran a 100 ms tick (`tick_late_max_ms`, `tick_late_mean_ms`), the open requests and
-the body chunks and bytes relayed since the last line: `cpu_s`'s growth over `chunks` is the
-proxy's CPU per chunk. Each field's exact meaning: the docstring of `loom_podproxy.proxy`, "The
-log".
+(the engine connection) and `connect_ms`; `-` is a moment that never came. A
+moment is when the proxy's code ran, not when the bytes reached the host: `head_ms` -
+`sent_ms` and `chunk_ms` - `head_out_ms` are the engine's time plus any wait for the proxy's
+busy event loop, `read_ms` holds any wait for the client's body too, and what passed before
+the proxy had the request head is in no field. Every 10 s one `proxy state:` line gives the process's
+CPU seconds so far (`cpu_s`), how late its event loop ran a 100 ms tick (`tick_late_max_ms`,
+`tick_late_mean_ms`), the open requests and the body chunks and bytes relayed since the last
+line: `cpu_s`'s growth over `chunks` is the proxy's CPU per chunk. Each field's exact meaning:
+the docstring of `loom_podproxy.proxy`, "The log".
 
 **The gateway's garbage-collection lines** (`loom_gateway.loop_lag`; measurement only, no
 gate reads them). Each `event loop lag` line counts the window's collections per
