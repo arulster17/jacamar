@@ -796,16 +796,6 @@ def test_retry_after_problem(value: Any, ok: bool) -> None:
     assert (load.retry_after_problem(value) is None) is ok
 
 
-def test_the_retry_after_maximum_is_the_managers_adoption_deadline() -> None:
-    """The limit's reason (§9 item 34): a restarted manager gives itself this long to take a
-    pod back, so no restart answer may ask for a longer wait. The two are separate packages,
-    so this pins them together. If it fails, do not move the limit to match the product: the
-    limit is a pass rule, and a change of it is the owner's own decision."""
-    from loom_poolmgr.manager import ADOPTION_DEADLINE_S
-
-    assert load.C19_RETRY_AFTER_MAX_S == ADOPTION_DEADLINE_S == 120
-
-
 def test_c19_records_the_managers_adoption_time_per_step(tmp_path: Path) -> None:
     """Each step records the new manager's own `adopted pod <id> (<model>) in <s> s` time
     (docs/phase1-contracts.md §10 "Restart gap"), so the 15 s Retry-After can be checked

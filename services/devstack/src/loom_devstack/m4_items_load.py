@@ -393,8 +393,8 @@ C19_LOG_EVERY_S = 2.0
 # `Retry-After: <integer seconds>`; missing, not an integer, 0 or over the maximum fails C19.
 C19_RETRY_AFTER_MIN_S = 1
 # Who needs it: a customer's program that waits as long as it is told. Why 120: a restarted
-# manager gives itself 120 s to take a pod back (loom_poolmgr.manager.ADOPTION_DEADLINE_S;
-# a test pins the two), so a longer wait is wrong. From: the owner's decision of 2026-12-22
+# manager gives itself 120 s to take a pod back (loom_poolmgr.manager.ADOPTION_DEADLINE_S),
+# so a longer wait is wrong. From: the owner's decision of 2026-12-22
 # (docs/phase1-m4-spec.md §9 item 34); 240 before.
 C19_RETRY_AFTER_MAX_S = 120
 # B20's trust-failure markers (phase1-m3-spec.md, B20): in the gateway's `upstream attempt

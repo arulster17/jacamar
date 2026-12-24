@@ -3422,7 +3422,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
       itself 120 s to take a pod back (`ADOPTION_DEADLINE_S`), so a longer "try again" is
       wrong by our own rule; on the 8B, 240 is the answer from before PR #84, which the old
       limit could not catch. It is stricter. That constant's comment named "half of the 240 s
-      ceiling" and changes in the same PR; a test pins the two numbers together.
+      ceiling" and changes in the same PR.
     - **Question A** (answer 6). "A test changes only to measure the right thing at least as
       strictly" binds a limit from when its reason is written, never for stored runs. For the
       rows above that is from this item on. (2026-12-24: the quoted sentence is replaced by
