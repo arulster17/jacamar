@@ -120,7 +120,7 @@ repetition with and one without. A part is a fixed 0.4-0.9% of one CPU (the prox
 request: the lag sampler), which weighs more per chunk on the 8B shape; the rest is either the
 per-turn stamp or the difference between two repetitions (NOT KNOWN which). So the CPU per chunk is
 quoted from the stamps-off repetitions, with the stamps-on figure beside it. Stamps-off runs exist
-in "burst" only; "spread" has about ten times the loop turns, so its per-turn cost is not controlled.
+in "burst" only; "spread" has 2 to 11 times the loop turns, so its per-turn cost is not controlled.
 
 ## 5. What it cannot say
 
