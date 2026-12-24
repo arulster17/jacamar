@@ -1024,7 +1024,7 @@ own inputs, in this order:
    reason; a figure a rule needs missing on either path (a new-connection count, a
    loop-lag p99, on paid runs the cached prompt share): B's test-client causes (§9 item 28 (1), and a B preflight failed for a test-client cause); a rule that cannot be checked is
    never passed.
-4. **Otherwise c2 without its per-request data, (b) not run (no shared set, or a shared window whose requests did not go as the assignment says, §9 item 37), or (a) and (c) not measured for a bare-arm reason (§9 item 28 (2), or a B preflight failed for another cause), makes the attempt not run** (§9 Q14, items 28 and 37): C10 is NOT RUN, never a pass, and not re-run (c2 and B's (2) add no invalid trigger).
+4. **Otherwise c2 without its per-request data, (b) not run (no shared set, or a shared window whose requests did not go as the assignment says, §9 item 37), or (a) and (c) not measured for a bare-arm reason (§9 item 28 (2), or a B preflight failed for another cause), makes the attempt not run** (§9 Q14, items 28 and 37): C10 is NOT RUN, never a pass, and not re-run (c2's missing per-request data and B's (2) add no invalid trigger; c2's own validity list can make it invalid, rules 2 and 3).
 5. Else pass.
 
 **The noise rule (§9 item 30: the user's decision B, item 1, of 2026-12-14T00:44:10.460Z; the formula the operator's proposal, made the rule by the user's yes of 2026-12-14T04:28:36.556Z; as built in `m4_c10_judge`).** The order of the verdict, as built (`verdict`): a product event: FAIL; else a rule missed on valid inputs that is not inconclusive: FAIL; else a rule whose every miss is an inconclusive term miss, with no flagged input: INCONCLUSIVE; else an invalid input: invalid (re-run once, as before); else a rule not run: NOT RUN; else PASS. An attempt-level invalid reason turns only a pass or a not run into invalid, never an inconclusive or a miss. Terms (`NOISE_TERMS`): (a)'s TTFT and TPOT, (c)'s TTFT and TPOT, (b)'s TTFT and c2's out-of-pod p95, on the 8B and the 70B; never an error limit, (r), tok/s, a product event, or anything NOT RUN or invalid. Each term's d_i, i = 1 to 3, is its left figure minus its right figure in repetition i, the rule's fixed additions left out: (a) TTFT D'_i − B_i (each direct repetition's rule-(a) figure, its `a_ttft` p95; when rule (a) read D as measured, D_i − B_i, which is then (a)'s figure and not a missing one: the builder's choice C1); (a) TPOT D_i − B_i; (c) G_i − B_i; (b) G_S,i − D_S,i, both from shared window i, D as measured (§9 item 37; until then G_i − D_i of the separate windows); c2 G2_i − D2_i. G_i and D_i are each repetition's own summary p95, unrounded, paired with the repetition records in the driver's order only when their counts agree; otherwise every figure of that path is missing (C3). B_i are B's per-repetition summary figures as read; when the miss stands on B with its failed or missing requests counted the way that most favours the platform (B incomplete, and that bound the larger, so the smaller miss), they are `bare_rep_bound`'s per-repetition bounds; the same choice is made for a term that did not miss, and recorded as the term's `b_figure` (C2). c2's G2_i and D2_i are each repetition's out-of-pod record's exact p95, which the judge stores rounded to 0.001 ms; they are the figures c2's combined figure is made from, so c2's d_i are 3-decimal figures, not unrounded ones (C4). Noise (`noise_ms`) = the sample standard deviation (n − 1) of d_1 to d_3 divided by √3, the standard error. It needs exactly 3 finite figures (`NOISE_REPETITIONS` 3, pinned by a test to C10's three slots); with a figure missing there is no noise figure and the miss stays a miss, a FAIL. The rehearsal's single pair has no noise figure, and its (b) and c2 are not gated, so nothing in the rehearsal is inconclusive (C8). A term's miss = its gate's recorded value (the judge's combined left figure, 3 decimals, as recorded) minus the unrounded bound the check compared it against (C5): for (a) and (c), B's combined figure (as read or bounded, as above) plus the rule's fixed additions; for (b) and c2, the bound the judge used. The miss is inconclusive (`term_inconclusive`) only when it is above 0, smaller than the noise and smaller than the term's own fixed allowance (`noise_cap`): (a) TTFT 20 ms (`BARE_TTFT_ALLOWANCE_MS`), (c) TTFT 30 ms (20 + the gateway's own 10 ms), TPOT of (a) and (c) 1.0 ms, (b) and c2 10 ms. The noise is computed from the unrounded per-repetition figures (c2's as above), the two are compared with no more rounding, and equal is not smaller. A rule is INCONCLUSIVE only when every miss text of that rule is an inconclusive term miss: an error-limit, tok/s or (r) miss, or another term's miss that is not inconclusive, keeps it a miss (C6), and so does any flagged input of the rule (C7). A term missed on invalid inputs stays invalid; a (b) or c2 miss whose only invalid inputs make it easier to pass counts as on valid inputs, as for any (b) miss, and stays a miss (a FAIL): it is never inconclusive (C7, since the review of PR #160). A term whose rule has any flagged input is never inconclusive: the stricter reading, the operator's (`noise_state`; for (b) and c2 an invalid input or one that only makes them easier, for (a) and (c) an invalid input of the path, B's test-client causes or B's other reasons but those that only say B is incomplete, which the approved "With B incomplete" covers, and for every rule an attempt-level invalid reason); such a miss stays what it was before the noise rule, a miss or invalid. The report keeps, in every attempt, `gates.noise` (`rule`, `approved_on` 2026-12-14T04:28:36.556Z, `repetitions`, and per term `d_ms`, `noise_ms`, `value`, `bound`, `miss_ms`, `cap_ms`, `under_noise_and_cap` (the term's miss under its noise and its cap), `rule_state` (its rule's final state), `flagged_inputs` (its rule's flagged inputs), `inconclusive` (true only when its rule ended INCONCLUSIVE), `b_figure`, or `no_noise` with its reason) and, for an INCONCLUSIVE rule, the attempt's `inconclusive` lines. An INCONCLUSIVE attempt ends the session's C10 (no re-run in the session, `MISS_RERUNS` 0); the item's status is INCONCLUSIVE (§7). Not applied backwards: the FAILs of 2026-12-09, 2026-12-10, 2026-12-12 and 2026-12-14 (f6ed82b) stand.
@@ -1685,10 +1685,10 @@ and (c) with no miss and no invalid input read "not measured: no bare arm (error
 absent. c2 (§9 Q14) is labelled as (b) in the rehearsal ("recorded, not gated"), and
 anywhere it could not be computed "not run: per-request data missing or not joined (never
 a pass)". This "not measured" is a rule's label, not C10's "not measured" outcome (§4).
-On the 70B, which has no shared set, (b) is "not run", never a pass (§9 item 37).
 Labels only: the verdict, the exit code and the gates are as before, and a paid
 session's labels are unchanged (`m4_c10_judge.rule_labels`; PLAN.md, Decisions, "C10
-rehearsal labels (2026-12-08)").
+rehearsal labels (2026-12-08)"). That was 2026-12-08. Since §9 item 37 (2026-12-24), on
+the 70B, which has no shared set, (b)'s label is "not run", never a pass.
 
 **No `verdict` command since 2026-12-21** (the owner's answer "Delete it (Recommended)",
 §9 item 33): the driver and `loom-deploy` no longer have it (`loom-deploy acceptance
@@ -3517,7 +3517,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
     the owner's own yes, the unmoved number, and the change fixed before the run.
 
 37. **Decided 2026-12-24, the owner: C10 rule (b) from shared windows.** The owner's
-    decision, typed at 2026-12-24T03:55:34.677Z, exact:
+    decision, 2026-12-24T03:55:34.677Z, exact:
 
     "My decision, by name: Rule (b) reads the gateway and the direct path from shared windows, on three new request traces, each sent twice with the paths swapped. This replaces, for (b), my words of 2026-12-12 that (b) stays as it is, and, for the order and the rehearsal's reading, my yes of 2026-12-13. The gateway carries about half its rate there, so it is not shown to be at least as strict. I decide it anyway, because the old form also measured what changed between two windows. The 10 ms does not move, and stored verdicts stay."
 
@@ -3651,10 +3651,12 @@ answer recorded in 19 (2026-12-10: the probe pod).
     - If that time is spent outside the pod round trip, c2 still catches it: at the full
       rate, at 10 ms.
     - If it hides inside the pod round trip, only (c) can catch it, and (c) had 2.069,
-      12.856 and 13.752 ms of room in the three stored sessions with a bare arm (the 12.856
-      is f6ed82b's at today's 20 ms allowance, for information; its FAIL stands). A fault
-      between 10 ms and that room fails no rule. Example: at the full rate the gateway sends
-      the request's head on time and its body 12 ms late.
+      12.856 and 13.752 ms of room in the three stored 8B sessions with a bare arm (the
+      12.856 is f6ed82b's at today's 20 ms allowance, for information; its FAIL stands). The
+      70B's one stored session with a bare arm (attempt 2 on ac675c6) had none: its (c)
+      missed, and that FAIL stands. A fault between 10 ms and that room fails no rule.
+      Example: at the full rate the gateway sends the request's head on time and its body
+      12 ms late.
     - The separate-window figure still shows such a fault, unjudged.
 
     What it sees that the old form did not: the gateway's cost while the engine, the network
