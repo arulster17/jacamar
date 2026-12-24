@@ -417,21 +417,29 @@ class Job:
                         self.one(names[arm], shape, stub_mode, arm, rep)
                     self.pair(condition, names["direct"], names["bare"])
                     if control:
-                        self.control(f"{condition}-direct-nostamps", names["direct"])
+                        self.control(
+                            f"{condition}-direct-nostamps", names["direct"], names["bare"]
+                        )
         failed = [name for name, r in self.doc["runs"].items() if "failed" in r]
         print((self.out / "summary.md").read_text())
         if failed:
             print(f"FAILED repetitions: {failed}")
         return 1 if failed else 0
 
-    def control(self, off: str, on: str) -> None:
-        a, b = self.doc["runs"][off], self.doc["runs"][on]
-        if "failed" in a or "failed" in b:
+    def control(self, off: str, on: str, bare: str) -> None:
+        a, b, c = (self.doc["runs"][n] for n in (off, on, bare))
+        if any("failed" in r for r in (a, b, c)):
             return
+        # What the stamps cost with no request at all: the proxy beside the bare arm (its
+        # lag sampler's 100 wake-ups a second). A cost per second, not per chunk.
+        fixed = c["proxy"]["cpu"]["cpu_pct"]
+        px, py = a["proxy"]["cpu"]["cpu_pct"], b["proxy"]["cpu"]["cpu_pct"]
         x, y = a["proxy"]["cpu_us_per_chunk"], b["proxy"]["cpu_us_per_chunk"]
         tx, ty = a["ttft_from_wire_ms"], b["ttft_from_wire_ms"]
         self.doc["stamps_control"].append(
-            f"{on}: off {x:.1f}, on {y:.1f} ({100 * (y / x - 1):+.1f}%); direct TTFT mean / p95 "
+            f"{on}: off {x:.1f}, on {y:.1f} ({100 * (y / x - 1):+.1f}%); CPU off "
+            f"{px:.2f}%, on {py:.2f}% ({py - px:+.2f} points; the idle proxy with stamps uses "
+            f"{fixed:.2f}); direct TTFT mean / p95 "
             f"off {tx['mean']:.2f} / {tx['p95']:.2f}, on {ty['mean']:.2f} / {ty['p95']:.2f} ms"
         )
         self.save()

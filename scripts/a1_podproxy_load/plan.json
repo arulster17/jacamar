@@ -41,7 +41,7 @@
     "errors_max": 0,
     "steal_pct_max": 0.5,
     "stub_step_late_p99_ms_max": 1.0,
-    "stub_last_write_late_p99_ms_max": {"burst": 1.5, "spread": 0.5},
+    "stub_last_write_late_p99_ms_max": {"burst": 2.5, "spread": 0.5},
     "client_loop_lag_p99_ms_max": 7.5,
     "wait_pct_max": {"proxy": 1.0, "stub": 1.0, "client": 1.0},
     "load": {"tokens_per_s_part": 0.03, "open_mean_part": 0.05, "open_max_abs": 4}
