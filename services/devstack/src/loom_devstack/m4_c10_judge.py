@@ -895,7 +895,8 @@ RULES = {
     " the"
     " separate windows' gateway less direct TTFT p95 (this rule until 2026-12-24) is"
     f" recorded, and named in C10's result line when over {GATEWAY_BUDGET_MS:g} ms, never"
-    f" judged (the owner's decision by name, {RULE_B_DECIDED_ON}, §9 item 37)",
+    f" judged (the owner's decision by name, {RULE_B_DECIDED_ON}, §9 item 37;"
+    " the 70B's windows: 2026-12-24, §9 item 41)",
     "b_validity": "a shared window, V1 to V12; none can make a pass: each measured request"
     " once per path in the pass the rule gave it, and the warm-up as given, else (b) not run"
     " (V1); a count of each path's"

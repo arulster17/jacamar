@@ -285,6 +285,9 @@ def test_c0_and_the_probe_check_the_guard_exactly() -> None:
 # figures the first cap, $33.50, was sized with, not constants of the code.
 SMOKE_LAST = "0.362317"
 STOP_LAST, STOP_MOST, REACHED_C10 = "2.35", "3.08", "8.278"
+# An ESTIMATE of a session whose C10 fails at a preflight, before any load: attempt 2 without
+# its C10 item, by the budget lines of its report (8.278 - (20.2425 - 14.8739) = 2.9094).
+C10_FAILED_EARLY = "2.91"
 
 
 MODEL_70B = m4.MODEL_OF["70b"]
@@ -358,11 +361,16 @@ CASES_70B: list[tuple[list[str], str, str]] = [
     ([SMOKE_LAST], STOP_MOST, "1.347683"),
     (["1.25"], STOP_LAST, "1.19"),
     (["1.25"], STOP_MOST, "0.46"),
-    # (iii) after a session that reached C10 no further full plan fits, at what the last one
-    # cost; with the shared windows a session costs more.
+    # (iii) after a session that reached C10, at what the last one cost, no further full plan
+    # fits. After one whose C10 failed early, before any load, one still does: the cap does not
+    # stop it (`test_the_70b_spend_above_which_a_further_full_start_is_refused`).
     ([SMOKE_LAST], REACHED_C10, "-3.850317"),
     (["1.25"], REACHED_C10, "-4.738"),
     ([SMOKE_LAST, SMOKE_LAST], REACHED_C10, "-2.962634"),
+    ([SMOKE_LAST], C10_FAILED_EARLY, "1.517683"),
+    (["1.25"], C10_FAILED_EARLY, "0.63"),
+    (["1.25", "1.25"], C10_FAILED_EARLY, "0.63"),
+    ([SMOKE_LAST, SMOKE_LAST], C10_FAILED_EARLY, "2.405366"),
     # Two counted smoke runs (none held out any more): the same.
     (["1.25", "1.25"], "0", "3.54"),
     ([SMOKE_LAST, SMOKE_LAST], STOP_MOST, "2.235366"),
@@ -383,6 +391,26 @@ def test_what_the_70b_cap_admits(smokes: list[str], spent_70b: str, room: str) -
     v, left = plan_70b(*smokes, spent_70b=spent_70b)
     assert left == D(room)
     assert v.smoke_runs_left == MAX_SMOKE_RUNS - len(smokes)
+
+
+@pytest.mark.parametrize(
+    ("smokes", "most"),
+    [
+        ([SMOKE_LAST], "4.427683"),
+        (["1.25"], "3.54"),
+        (["1.25", "1.25"], "3.54"),
+        ([SMOKE_LAST, SMOKE_LAST], "5.315366"),
+    ],
+)
+def test_the_70b_spend_above_which_a_further_full_start_is_refused(
+    smokes: list[str], most: str
+) -> None:
+    """By smoke cost, whatever the 70B's pods did: at `most` a full start is admitted, a
+    micro-dollar over it is refused. A session whose C10 failed early costs less than each."""
+    at, _ = plan_70b(*smokes, spent_70b=most)
+    over, _ = plan_70b(*smokes, spent_70b=str(D(most) + D("0.000001")))
+    assert at.ok and not over.ok
+    assert D(C10_FAILED_EARLY) < D(most) < D(REACHED_C10)
 
 
 # ---------------------------------------------------------------------------- each track apart
