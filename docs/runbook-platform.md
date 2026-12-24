@@ -674,7 +674,8 @@ outside mode m4-P and `teardown-money` outside the m4 modes; an m4 mode with
 no `elastic_ip` in the site parameter; a driver container still running; `--p4-release`
 (m3's). The prepared request sets C10 sends (P13) are in `/var/lib/loom/acceptance/requests/`
 (`chat-sharegpt-8b.jsonl`, `chat-sharegpt-8b-shared.jsonl` for C10's shared windows (spec §9
-item 37), `fixed-1k-1k-70b.jsonl`, `sets.json` with their provenance, and
+item 37), `fixed-1k-1k-70b.jsonl`, `fixed-1k-1k-70b-shared.jsonl` (the same for the 70B, item 41),
+`sets.json` with their provenance, and
 `manifest.json`, a flat `{file name: sha256}` of the others): every full apply places the
 release's (built by the `images` workflow with `loom-m4-requests build`, each file checked
 against the sha256 the release manifest's `acceptance_requests` records) and removes them
