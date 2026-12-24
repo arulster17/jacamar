@@ -199,6 +199,32 @@ def test_the_rehearsal_runs_one_after_its_pair_on_the_first_trace(
     assert attempt["forms"]["like_for_like"]["pairs"][1]["b_invalid"] == [why]
 
 
+def test_the_rehearsals_memory_figures_cover_the_shared_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The box's lowest free memory and the `acceptance` container's peak, both in the shared
+    window: the rehearsal's summary says them, not the pair's."""
+    ctx, _, _, box = setup(tmp_path, monkeypatch, phase="rehearse", lab_root=str(tmp_path / "no"))
+    free = {"kb": 1_500_000}
+    monkeypatch.setattr(load.DEPS, "meminfo", lambda: {"MemAvailable": free["kb"]})
+    high = stats_lines().replace("300MiB", "900MiB")
+
+    def low(data: dict[str, Any]) -> None:
+        free["kb"] = 900_000
+
+    box.shared_hook = low
+    # Two docker stats in each of the pair's repetitions, then the window's.
+    box.stats.extend([stats_lines()] * 4 + [high])
+    res = run_c10(ctx)
+    (attempt,) = res.numbers["attempts"]
+    assert [r["box_mem_available_min_kb"] for r in attempt["reps"]] == [1_500_000] * 2
+    (s,) = attempt["shared"]
+    assert s["observer"]["box_mem_available_min_kb"] == 900_000
+    reh = res.numbers["rehearsal"]
+    got = (reh["box_mem_available_min_kb"], reh["acceptance_peak_mem_bytes"])
+    assert got == (900_000, 900 * 2**20)
+
+
 # ---------------------------------------------------------------------------- what is sent
 
 
@@ -332,6 +358,31 @@ def test_a_figure_the_client_could_not_measure_is_recorded_as_none(
     s = res.numbers["attempts"][0]["shared"][0]
     assert s["t0_gap_ms"] is None
     assert s["direct"]["send_lag_p99_ms"] is None and s["direct"]["loop_lag_ms"] is None
+
+
+@pytest.mark.parametrize(
+    "cpu",
+    [
+        {"cpu_t": []},
+        {"cpu_pct": [], "cpu_t": []},
+        {"cpu_pct": [20.0], "cpu_t": [5.0]},  # not to the end of the window
+    ],
+    ids=["no times", "none", "short"],
+)
+def test_a_shared_client_whose_cpu_slices_do_not_cover_its_window_is_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cpu: dict[str, Any]
+) -> None:
+    ctx, _, _, box = setup(tmp_path, monkeypatch)
+    box.shared_edit = lambda out: out.update(cpu)
+    res = run_c10(ctx)
+    attempts = res.numbers["attempts"]
+    assert [a["verdict"] for a in attempts] == ["invalid", "invalid"], res.notes
+    for a in attempts:
+        assert a["rules"]["b"] == "invalid"
+        for s in a["shared"]:
+            (why,) = s["generator"]["missing"]
+            assert "missing generator CPU slices" in why
+            assert f"shared window {s['index']}: {why}" in a["invalid_reasons"]
 
 
 def test_a_signal_in_a_shared_window_stops_its_client(

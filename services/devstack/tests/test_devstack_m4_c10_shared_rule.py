@@ -32,11 +32,12 @@ def judged(
     g_s: tuple[float, ...] = (300.0,) * 3, d_s: tuple[float, ...] = (295.0,) * 3, *,
     edit: Edit | None = None, g: float = 300.0, d: float = 295.0, rehearsal: bool = False,
     windows: int | None = None, reps_over: dict[tuple[str, int], dict[str, Any]] | None = None,
-    attempt: dict[str, Any] | None = None,
+    attempt: dict[str, Any] | None = None, every: Edit | None = None,
 ) -> dict[str, Any]:  # fmt: skip
     """One attempt whose shared windows have the TTFT p95s `g_s` and `d_s` (ms) and whose
     separate windows have `g` and `d`. `edit` changes shared window 1 (the rehearsal's only
-    one), `windows` keeps the first n, `reps_over` changes a separate repetition."""
+    one), `every` each of them, `windows` keeps the first n, `reps_over` changes a separate
+    repetition."""
     n = 1 if rehearsal else 3
     reps = [
         path_rep(p, i, **(reps_over or {}).get((p, i), {}))
@@ -49,6 +50,9 @@ def judged(
     )
     if edit is not None:
         edit(a["shared"][0 if rehearsal else 1])
+    if every is not None:
+        for w in a["shared"]:
+            every(w)
     if windows is not None:
         a["shared"], sums = a["shared"][:windows], sums[:windows]
     judge.judge_attempt(
@@ -226,6 +230,13 @@ HOLDS: list[tuple[str, str, Edit]] = [
 ]  # fmt: skip
 # Just outside, or missing: a would-be pass is never one, and a miss does as the effect says.
 NOT_RUN, EASIER, INVALID = judge.NOT_RUN, judge.EASIER, judge.INVALID
+# A window that ran without a count of one path's measured requests.
+UNCOUNTED: list[tuple[str, str, Edit]] = [
+    (path, how, e)
+    for path in ("gateway", "direct")
+    for how, e in (("deleted", gone(path, "counts")), ("None", put(None, path, "counts")),
+                   ("empty", put({}, path, "counts")))
+]  # fmt: skip
 BREAKS: list[tuple[str, str, str, Edit]] = [
     ("V1", "another request", NOT_RUN, put(OTHER, "gateway", "sends", "sent", "pass1")),
     ("V1", "one fewer", NOT_RUN, put(FEWER, "gateway", "sends", "sent", "pass1")),
@@ -237,14 +248,17 @@ BREAKS: list[tuple[str, str, str, Edit]] = [
     ("V2", "50.001 ms apart", EASIER, put(50.001, "t0_gap_ms")),
     ("V2", "missing", EASIER, put(None, "t0_gap_ms")),
     ("V5", "saturated", INVALID, put(1, "direct", "client_saturated_count")),
+    ("V5", "saturated, gateway", INVALID, put(1, "gateway", "client_saturated_count")),
     ("V5", "saturation missing", INVALID, gone("direct", "client_saturated_count")),
     ("V5", "send lag 50.001 ms", INVALID, put(50.001, "gateway", "send_lag_p99_ms")),
+    ("V5", "send lag 50.001 ms, direct", INVALID, put(50.001, "direct", "send_lag_p99_ms")),
     ("V5", "send lag missing", INVALID, put(None, "direct", "send_lag_p99_ms")),
     ("V5", "three slices at the limit", INVALID, put([95.0] * 3, "generator", "cpu_pct")),
     ("V5", "slices missing", INVALID, put(["missing generator CPU slices"], "generator",
                                           "missing")),
     ("V5", "no CPU record", INVALID, gone("generator")),
     ("V5", "a slice not a number", INVALID, put([20.0, NAN, 20.0, 20.0], "generator", "cpu_pct")),
+    *[("V6", f"counts {how}, {path}", NOT_RUN, e) for path, how, e in UNCOUNTED],
     ("V7", "gateway over 0.01 above", EASIER, put(0.0101, "gateway", "cached_prompt_fraction")),
     ("V7", "gateway over 0.02", EASIER, both(put(0.0201, "gateway", "cached_prompt_fraction"),
                                              put(0.02, "direct", "cached_prompt_fraction"))),
@@ -325,30 +339,33 @@ def test_the_checks_numbers_are_the_existing_ones() -> None:
 # -- V6: the error limit
 
 
-def failing(n: int, status: str, total: int = 1000) -> Edit:
-    """Window 1's gateway side: `n` of its `total` measured requests ended `status`."""
+def failing(n: int, status: str, total: int = 1000, path: str = "gateway") -> Edit:
+    """Window 1's `path` side: `n` of its `total` measured requests ended `status`."""
     return both(
         put({"ok": total - n, "error": 0, "timeout": 0, "aborted": 0, status: n},
-            "gateway", "counts"),
-        put({f"{status} None": n}, "gateway", "not_ok_by_status"),
+            path, "counts"),
+        put({f"{status} None": n}, path, "not_ok_by_status"),
     )  # fmt: skip
 
 
+@pytest.mark.parametrize("path", ["gateway", "direct"])
 @pytest.mark.parametrize("status", ["aborted", "error", "timeout"])
-def test_a_path_over_one_percent_not_ok_misses_cancelled_requests_included(status: str) -> None:
-    """Over the three windows together: 36 + 1000 + 36 measured requests, so 10 are within 1%
-    and 11 are not."""
-    within = judged(edit=failing(10, status))
+def test_a_path_over_one_percent_not_ok_misses_cancelled_requests_included(
+    status: str, path: str
+) -> None:
+    """On each path, over the three windows together: 36 + 1000 + 36 measured requests, so 10
+    are within 1% and 11 are not."""
+    within = judged(edit=failing(10, status, path=path))
     assert within["rules"] == PASS and within["verdict"] == "pass"
-    a = judged(edit=failing(11, status))
+    a = judged(edit=failing(11, status, path=path))
     assert a["rules"] == {**PASS, "b": "miss"} and a["verdict"] == "miss"
-    assert a["misses"] == ["(b) gateway requests not ok in the shared windows 11 of 1072 > 0.01"]
+    assert a["misses"] == [f"(b) {path} requests not ok in the shared windows 11 of 1072 > 0.01"]
     errors = a["gates"]["b"]["errors"]
-    assert errors["gateway"] == {"not_ok": 11, "measured": 1072, "rate": 0.010261}
+    assert errors[path] == {"not_ok": 11, "measured": 1072, "rate": 0.010261}
     assert errors["bound"] == judge.MAX_ERROR_RATE and errors["pass"] is False
     assert a["gates"]["b"]["pass"] is False  # although its TTFT is within 10 ms
     # Never inconclusive: an error limit is no noise term, beside a TTFT miss inside its noise.
-    b = judged((300.0, 330.0, 292.0), edit=failing(11, status))
+    b = judged((300.0, 330.0, 292.0), edit=failing(11, status, path=path))
     assert b["gates"]["noise"]["terms"]["b.ttft_p95_ms"]["under_noise_and_cap"] is True
     assert b["rules"]["b"] == "miss" and b["verdict"] == "miss"
 
@@ -395,6 +412,42 @@ def test_an_error_miss_is_cancelled_only_by_what_an_error_count_depends_on(
         )
     # On valid inputs both are named.
     assert len(judged(OVER, edit=failing(200, "aborted"))["misses"]) == 2
+
+
+def test_an_error_miss_does_not_stand_without_three_windows_that_sent_what_they_were_given() -> (
+    None
+):
+    """An error miss stands without a TTFT figure only when every window ran and sent what it
+    was given: with V1 broken, or with two windows, (b) is not run."""
+    over = failing(200, "aborted")
+    assert judged(edit=over)["rules"]["b"] == "miss"
+    unsent = put(OTHER, "gateway", "sends", "sent", "pass1")
+    for a in (judged(edit=both(over, unsent)), judged(edit=over, windows=2)):
+        assert a["gates"]["b"]["errors"]["pass"] is False
+        assert a["rules"]["b"] == judge.B_NOT_RUN and a["verdict"] == NOT_RUN
+
+
+@pytest.mark.parametrize(
+    ("path", "how", "edit"), UNCOUNTED, ids=[f"{p} {how}" for p, how, _ in UNCOUNTED]
+)
+def test_a_window_without_a_count_of_a_paths_requests_is_not_run_never_a_pass(
+    path: str, how: str, edit: Edit
+) -> None:
+    """Missing data never counts as a pass: a window that ran without its count is not 0 of 0
+    requests, which the other windows would carry within the 1%. In one window or in all
+    three (b) is not run, as with its `sends` missing: no re-run, and a miss of another rule
+    stands."""
+    why = f"shared window 1: the {path} path's measured requests are not counted"
+    for a in (judged(edit=edit), judged(every=edit)):
+        assert why in a["gates"]["b"]["not_run"] and a["gates"]["b"]["pass"] is False
+        assert a["rules"] == {**PASS, "b": judge.B_NOT_RUN} and a["verdict"] == NOT_RUN
+        assert load.c10_outcome([a["verdict"]]) == NOT_RUN  # not run again
+    assert len(judged(every=edit)["gates"]["b"]["not_run"]) == 3
+    # Beside a miss: (b)'s own is not run, as with V1 broken; another rule's stays a miss.
+    other = "direct" if path == "gateway" else "gateway"
+    for a in (judged(OVER, edit=edit), judged(edit=both(failing(200, "error", path=other), edit))):
+        assert a["rules"]["b"] == judge.B_NOT_RUN and a["verdict"] == NOT_RUN
+    assert judged(edit=edit, g=500.0)["verdict"] == "miss"
 
 
 # -- V12 and the product events
@@ -611,6 +664,10 @@ def test_the_forms_name_a_lost_mock_shape_and_a_path_over_the_error_limit() -> N
         assert "8B C10 shape was not confirmed" in why
     (why,) = forms({"shape_held": True}, failing(11, "aborted"))["b_invalid"]
     assert "not ok over the limit" in why
+    # One path not counted and the other over the limit: both are named.
+    edit = both(gone("direct", "counts"), failing(11, "aborted"))
+    uncounted, over = forms({"shape_held": True}, edit)["b_invalid"]
+    assert "not counted" in uncounted and "not ok over the limit" in over
 
 
 # ---------------------------------------------------------------------------- the whole item

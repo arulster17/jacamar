@@ -3960,7 +3960,9 @@ def shared_like_for_like(w: dict[str, Any]) -> dict[str, Any]:
     found = [f for c in checks.values() for f in c["found"]]
     easier = [f["why"] for f in found if f["effect"] == judge.EASIER]
     invalid = [f["why"] for f in found if f["effect"] != judge.EASIER]
-    if (checks.get("V6") or {}).get("ok") is False:
+    # A path with no count at all is among V6's own reasons, in `found`.
+    not_ok = ((checks.get("V6") or {}).get("not_ok") or {}).values()
+    if any(r["measured"] and r["not_ok"] / r["measured"] > judge.MAX_ERROR_RATE for r in not_ok):
         invalid.append(f"shared window {w.get('index')}: a path's requests not ok over the limit")
     if (w.get("mock_clock") or {}).get("shape_held") is not True:
         invalid.append(shared_shape_lost(w["index"]))
@@ -4517,13 +4519,15 @@ def restore_mock_shape(ctx: SessionCtx, res: ItemResult, record: dict[str, Any])
 
 
 def rehearsal_numbers(attempts: list[dict[str, Any]]) -> dict[str, Any]:
-    """§3 step 1: the `acceptance` container's peak memory and the box's free memory, and
-    the last attempt's (b) and c2 forms with their inputs (`rehearsal_forms`; recorded, not
+    """§3 step 1: the `acceptance` container's peak memory and the box's lowest free memory,
+    over the repetitions and the shared windows (whose own are in their `observer`), and the
+    last attempt's (b) and c2 forms with their inputs (`rehearsal_forms`; recorded, not
     gated)."""
     peak = 0
     free: list[int] = []
     for a in attempts:
-        for r in a["reps"]:
+        observers = [w.get("observer") or {} for w in a.get("shared") or []]
+        for r in [*a["reps"], *observers]:
             for name, c in (r.get("cpu") or {}).items():
                 if role_of(name) == "acceptance" and c.get("peak_mem_bytes"):
                     peak = max(peak, int(c["peak_mem_bytes"]))
