@@ -59,6 +59,22 @@ describe("parseUsdToMicros", () => {
     expect(parseUsdToMicros("3.")).toBe(3_000_000n);
   });
 
+  it("accepts a comma as a thousands separator", () => {
+    expect(parseUsdToMicros("1,000")).toBe(1_000_000_000n);
+    expect(parseUsdToMicros("1,000.50")).toBe(1_000_500_000n);
+    expect(parseUsdToMicros("-$1,000.50")).toBe(-1_000_500_000n);
+    expect(parseUsdToMicros("12,345,678")).toBe(12_345_678_000_000n);
+  });
+
+  it.each([
+    "2,50", "5,00", "1,5", "12,50", "-2,50", "$2,50", // decimal commas
+    "0,500", // a decimal comma too: no thousands group starts with 0
+    "1.000,50", "1.5,0", // a comma after the decimal point
+    "1,0000", "1000,000", "1,00,000", ",500", "1,", "1,,000", // wrong groups
+  ])("refuses %j: the comma is not a thousands separator", (bad) => {
+    expect(() => parseUsdToMicros(bad)).toThrow(new RangeError("Enter an amount in dollars, like 10 or 12.50."));
+  });
+
   it("refuses anything else", () => {
     for (const bad of ["", "abc", "1.0000001", "1e3", "--1", "1.2.3", "$-1"]) {
       expect(() => parseUsdToMicros(bad), bad).toThrow(RangeError);
