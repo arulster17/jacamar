@@ -8,7 +8,8 @@
   start is recorded (here in December 2026 and February 2027);
 - a baseline read by C0 or the trial pod is dated at the balance read, so a deposit
   credited before the read cannot be recorded again (review finding 6);
-- "Yes, refuse it (Recommended)": `loom-deploy apply` refuses the serving mode m4-70b.
+- "Yes, refuse it (Recommended)": `loom-deploy apply` refused the serving mode m4-70b until
+  the 70B track had its numbers (set 2026-12-24, spec §9 item 39): it no longer does.
 
 The test of the guard's worst case at $11.00 ("$2.60 over the guard") is gone with that
 guard (the owner's decision of 2026-12-22, "$50, as I proposed"); the worst case at $50.00
@@ -64,7 +65,8 @@ def test_the_lease_the_tests_use_is_the_8b_files() -> None:
 
 def test_the_guards_month_is_the_current_utc_month() -> None:
     """Since 2026-12-22 the month is the one that holds `now`, in every month; no month is
-    pinned. The 70B track has no guard, so no month (it refuses elsewhere)."""
+    pinned. The 70B track has a guard since 2026-12-24, so the same month; a phase of no
+    known track has none (it refuses elsewhere)."""
     cases = [
         (dt.datetime(2026, 12, 22, 17, tzinfo=dt.UTC), ENDS[0]),
         (ENDS[0] - SECOND, ENDS[0]),
@@ -79,7 +81,8 @@ def test_the_guards_month_is_the_current_utc_month() -> None:
         # Another time zone names the same instant: the UTC month decides.
         ist = now.astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30)))
         assert m4.guard_month_end("8b", ist) == end, ist
-        assert m4.guard_month_end("70b", now) is None  # no guard: the 70B refuses elsewhere
+        assert m4.guard_month_end("70b", now) == end, now
+        assert m4.guard_month_end("405b", now) is None  # no guard: refused elsewhere
 
 
 def test_the_last_december_8b_start_is_computed_from_the_constants() -> None:
@@ -127,9 +130,18 @@ def test_the_trial_pod_uses_its_own_time_box(end: dt.datetime) -> None:
 
 
 @pytest.mark.parametrize("end", ENDS)
-def test_the_70b_has_no_month_rule_of_its_own(end: dt.datetime) -> None:
-    late = end - SECOND
-    assert m4.guard_month_problems("70b", late, time_box_s=10_020, lease_ttl_s=LEASE) == []
+def test_the_month_end_rule_applies_to_the_70b_with_its_own_time_box(end: dt.datetime) -> None:
+    """Since the 70B track has a guard (2026-12-24, spec §9 item 39): 10,020 + 1,200 + 9,000 s
+    = 5 h 37 min before the month's end (2026-12-31T18:23:00Z in December 2026)."""
+
+    def problems(now: dt.datetime) -> list[str]:
+        return m4.guard_month_problems("70b", now, time_box_s=TIME_BOX_S["70b"], lease_ttl_s=LEASE)
+
+    last = end - dt.timedelta(hours=5, minutes=37)
+    assert problems(last) == []
+    assert problems(last + SECOND)
+    if end == ENDS[0]:
+        assert last == dt.datetime(2026, 12, 31, 18, 23, tzinfo=dt.UTC)
 
 
 @pytest.mark.parametrize("end", ENDS)
@@ -259,21 +271,17 @@ def test_the_trial_pods_baseline_is_dated_at_its_read(
 # ---------------------------------------------------------------------------- loom-deploy m4-70b
 
 
-def test_loom_deploy_refuses_the_mode_m4_70b() -> None:
-    """The owner's answer of 2026-12-21, "Yes, refuse it (Recommended)": the 70B serving
-    file still holds M4's 29.5, never chosen for the new work."""
-    with pytest.raises(deploy.Refused, match="m4-70b is refused"):
-        deploy.choose_serving("m4-70b", None, None)
-    # A box whose release.json records m4-70b is refused too, unless switched elsewhere.
+def test_loom_deploy_takes_the_mode_m4_70b() -> None:
+    """Refused from 2026-12-21 ("Yes, refuse it (Recommended)", because the file still held
+    M4's 29.5) until the 70B track had its own numbers (2026-12-24, spec §9 item 39)."""
+    assert deploy.choose_serving("m4-70b", None, None) == "m4-70b"
     recorded = {"release": "a" * 40, "serving": "m4-70b"}
-    with pytest.raises(deploy.Refused, match="m4-70b is refused"):
-        deploy.choose_serving(None, recorded, None)
+    assert deploy.choose_serving(None, recorded, None) == "m4-70b"
     assert deploy.choose_serving("m3", recorded, None) == "m3"
-    assert deploy.choose_serving("m4-8b", None, None) == "m4-8b"
     assert deploy.choose_serving(None, None, None) == "m3"
-    assert set(deploy.SERVING_REFUSED) == {"m4-70b"}
-    # The hint for `run --phase 70b` in another mode names the refusal of the mode it asks for.
+    with pytest.raises(deploy.Refused, match="does not know"):
+        deploy.choose_serving("m4-405b", None, None)
+    # `run --phase 70b` in another mode is still refused, and names the mode it needs.
     hint = deploy.m4_mode_refusal("run", "70b", "m4-8b")
-    assert hint is not None and "apply --serving m4-70b first (refused until" in hint
-    hint8 = deploy.m4_mode_refusal("run", "8b", "m3")
-    assert hint8 is not None and "refused until" not in hint8
+    assert hint is not None and "apply --serving m4-70b first" in hint
+    assert "refused until" not in hint

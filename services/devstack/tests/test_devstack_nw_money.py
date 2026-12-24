@@ -1,7 +1,8 @@
-"""The new work's money in `loom-m4-acceptance` (the owner's decisions of 2026-12-20 and
-2026-12-22; spec §3, §6, §9 items 32 and 35): the 8B track's $11 cap for the trial pod and
-the 8B sessions, the 8B serving file's $50.00 guard in any month (no month check, no
-earlier-months ceiling), the 70B track refused until the owner sets it, the new work's own
+"""The new work's money in `loom-m4-acceptance` (the owner's decisions of 2026-12-20,
+2026-12-22 and 2026-12-24; spec §3, §6, §9 items 32, 35 and 39): the 8B track's $11 cap
+for the trial pod and the 8B sessions, the 8B serving file's $50.00 guard in any month (no
+month check, no earlier-months ceiling), the 70B track's $33.50 cap and $50.00 guard and
+exactly which starts that cap admits, a track with no cap refused, the new work's own
 money start point (`new-work-start.json`, never M4's), and the recorded deposits in the
 money identity. Offline, a fake clock (`devstack_m4_driver_kit.T0`, January 2027, unless a
 test sets another month), integer micro-dollars.
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from dataclasses import replace
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,15 @@ import pytest
 import yaml
 from devstack_m4_c18_kit import FakeBilling, record
 from devstack_m4_driver_kit import T0, answer_manual, make_ctx
-from test_devstack_m4_driver_preflight import BALANCE, CONFIRM, EIP, box_ready, serving
+from test_devstack_m4_driver_preflight import (
+    BALANCE,
+    CONFIRM,
+    EIP,
+    RELEASE,
+    box_ready,
+    serving,
+    smoke_record,
+)
 
 from loom_bench.prices import load_prices
 from loom_bench.registry import load_registry
@@ -30,22 +40,25 @@ from loom_devstack import m4_probe as probe
 from loom_devstack.acceptance import AcceptanceError, ItemResult
 from loom_devstack.m4_session import (
     DEPOSITS_MAX_USD,
+    FP8_SMOKE_CAP_USD,
     M4_CAP_USD,
     M4_START_FILE,
+    MAX_SMOKE_RUNS,
     PRICE_CEILING_USD_PER_H,
     REAPER_TAIL_S,
     SERVING_BALANCE_MAX_USD,
-    SERVING_GUARD_USD,
     START_FILE,
     START_FORMAT,
     TIME_BOX_S,
-    TRACK_70B_NOT_SET,
     TRACK_CAP_USD,
     TRACK_GUARD_USD,
+    TRACK_NOT_SET,
     Deposit,
     M4Start,
     PodRow,
     SessionStop,
+    SmokeRun,
+    SmokeStart,
     usd_micros,
 )
 from loom_platform.serving import load_serving
@@ -85,7 +98,7 @@ def test_the_8b_track_cap_is_11_from_the_owners_arithmetic() -> None:
     + one 8B session at full plan + one retry at full plan, rounded up, at that day's plan
     (12810 s). Since 2026-12-24 (C10's shared windows; the owner's yes to the new time box
     and plan) a plan is 19140 s, $6.167334; the cap did not move."""
-    assert {"8b": D("11")} == TRACK_CAP_USD
+    assert TRACK_CAP_USD["8b"] == D("11")
     price = D(PRICE_CEILING_USD_PER_H["8b"])
     then = probe.PROBE_CAP_USD + 2 * price * 12_810 / 3600
     assert then.quantize(D("0.01"), rounding=ROUND_CEILING) == D("10.76")
@@ -151,28 +164,24 @@ def test_the_8b_serving_file_holds_the_owners_50_guard() -> None:
     month check. The guard no longer equals the $11 cap; the cap is unchanged."""
     doc = yaml.safe_load((REPO / "deploy" / "serving.m4-8b.yaml").read_text())
     assert doc["spend"]["monthly_cap_usd"] == float(TRACK_GUARD_USD["8b"]) == 50.0
-    assert {"8b": D("50.00")} == TRACK_GUARD_USD
-    assert {"8b": D("11")} == TRACK_CAP_USD
+    assert TRACK_CAP_USD["8b"] == D("11")
     assert not hasattr(m4_session, "TRACK_GUARD_MONTH")  # no month pin left to read
-    # The 70B file keeps M4's old value, which no C0 admits (the 70B track is not set).
-    doc70 = yaml.safe_load((REPO / "deploy" / "serving.m4-70b.yaml").read_text())
-    assert doc70["spend"]["monthly_cap_usd"] == float(SERVING_GUARD_USD) == 29.5
 
 
-def _reserves(tmp_path: Path) -> tuple[D, D, D]:
+def _reserves(tmp_path: Path, phase: str = "8b") -> tuple[D, D, D]:
     """(lease_ttl_s, the listed $/h the manager reserves at, the price ceiling), from the
-    committed 8B file and the price book, as the manager reads them (`build_deployments`)."""
-    cfg = yaml.safe_load((REPO / "deploy" / "serving.m4-8b.yaml").read_text())
-    lease = D(cfg["lifecycle"]["lease_ttl_s"])
+    committed serving file and the price book, as the manager reads them
+    (`build_deployments`)."""
+    text = (REPO / "deploy" / f"serving.m4-{phase}.yaml").read_text()
+    lease = D(yaml.safe_load(text)["lifecycle"]["lease_ttl_s"])
     path = tmp_path / "serving.yaml"
-    path.write_text(
-        (REPO / "deploy" / "serving.m4-8b.yaml").read_text().replace("__LOOM_ELASTIC_IP__", EIP)
-    )
+    path.write_text(text.replace("__LOOM_ELASTIC_IP__", EIP))
     registry = load_registry()
     dep = build_deployments(load_serving(path, registry=registry), registry, load_prices())
-    listed = D(dep["qwen3-8b"].listed_price_per_hr_micros or 0) / 1_000_000
-    ceiling = PRICE_CEILING_USD_PER_H["8b"]
-    assert (lease, listed, ceiling) == (D(1200), D("1.09"), D("1.16"))
+    listed = D(dep[m4.MODEL_OF[phase]].listed_price_per_hr_micros or 0) / 1_000_000
+    ceiling = PRICE_CEILING_USD_PER_H[phase]
+    want = {"8b": (D("1.09"), D("1.16")), "70b": (D("8.78"), D("9.24"))}[phase]
+    assert (lease, listed, ceiling) == (D(1200), *want)
     return lease, listed, ceiling
 
 
@@ -251,11 +260,16 @@ def test_a_lost_manager_at_guard_50_is_bounded_by_the_balance_not_the_guard(
 
 def test_c0_and_the_probe_check_the_guard_exactly() -> None:
     def check(cap: float, phase: str = "8b") -> list[str]:
-        return m4.check_serving(serving("8b", monthly_cap_usd=cap), phase, elastic_ip=EIP)
+        return m4.check_serving(serving(phase, monthly_cap_usd=cap), phase, elastic_ip=EIP)
 
     assert check(50.0) == []
     for other in (11.0, 31.85, 29.5, 49.99, 50.01):
         assert any("not the new work's 8b guard $50.00" in p for p in check(other)), other
+    assert check(50.0, "70b") == []
+    for other in (29.5, 33.5, 49.99, 50.01):
+        problems = check(other, "70b")
+        assert any("not the new work's 70b guard $50.00" in p for p in problems), other
+        assert any("the owner's answer of 2026-12-24" in p for p in problems), other
     # The probe checks the 8B file the same way (its PROBE_SET is the 8B's).
     assert probe.PROBE_SET == "8b"
 
@@ -263,46 +277,248 @@ def test_c0_and_the_probe_check_the_guard_exactly() -> None:
 # ---------------------------------------------------------------------------- 3. the 70B track
 
 
-def test_the_70b_plan_is_refused_with_the_owners_words() -> None:
-    v = m4.plan_verdict("70b", m4.run_order("70b"), [], M4Start(), T0, lease_ttl_s=1200)
-    assert not v.ok and v.cap_micros is None
+# The FP8 smoke of 2026-12-14's cost as the bench recorded it, and what M4's two 70B attempts
+# of 2026-12-15 cost (attempt 1 stopped before the verdict, attempt 2 reached C10): the
+# figures the $33.50 cap was sized with, not constants of the code.
+SMOKE_LAST = "0.362317"
+STOP_LAST, STOP_MOST, REACHED_C10 = "2.35", "3.08", "8.278"
+
+
+def plan_70b(
+    *smokes: str, spent_70b: str = "0", spent_8b: str = "0"
+) -> tuple[m4.PlanVerdict, Decimal]:
+    """The driver's own plan for a full 70B session after those counted FP8 smoke runs and
+    that much spent on 70B and 8B pods since the new work's start; and what is left over
+    the plan (negative: refused by that much)."""
+    start = M4Start(
+        started_at=T0 - 9 * HOUR,
+        fp8_smoke_runs=[SmokeRun(f"smoke-{i}", D(c)) for i, c in enumerate(smokes)],
+    )
+    rows = [
+        replace(
+            ended_row("p70", usd_micros(spent_70b), T0 - 5 * HOUR), model_id=m4.MODEL_OF["70b"]
+        ),
+        ended_row("p8", usd_micros(spent_8b), T0 - 8 * HOUR),
+    ]
+    v = m4.plan_verdict("70b", m4.run_order("70b"), rows, start, T0, lease_ttl_s=1200)
+    room = D(v.open_cap_micros - v.estimate_micros) / 1_000_000
+    assert v.ok is (room >= 0)
+    return v, room
+
+
+def test_the_70b_track_cap_is_33_50_from_the_owners_arithmetic() -> None:
+    """The owner's answer of 2026-12-24, "1: $33.50." (spec §9 item 39): one 70B session's
+    plan + the FP8 smoke's cap + one stop before the verdict at its most, rounded up."""
+    assert {"8b": D("11"), "70b": D("33.50")} == TRACK_CAP_USD
+    assert set(TRACK_GUARD_USD) == set(TRACK_CAP_USD)
+    v, _ = plan_70b()
+    plan_s = D(TIME_BOX_S["70b"]) + 1200
+    assert plan_s == 11_220 and v.session_s == TIME_BOX_S["70b"]
+    assert v.estimate_micros == usd_micros(PRICE_CEILING_USD_PER_H["70b"] * plan_s / 3600)
+    assert v.estimate_micros == usd_micros("28.798")  # C10's shared windows are 8B only
+    # One stop at its most: a lease (the bootstrap's limit) at the price ceiling.
+    assert PRICE_CEILING_USD_PER_H["70b"] * 1200 / 3600 == D(STOP_MOST)
+    total = D("28.798") + FP8_SMOKE_CAP_USD + D(STOP_MOST)
+    assert total == D("33.128") and total < TRACK_CAP_USD["70b"]
     doc = v.to_json()
-    assert doc["refused"] == TRACK_70B_NOT_SET and doc["cap_usd"] is None
-    assert "decided later, when its hold lifts" in TRACK_70B_NOT_SET
-    assert "52.50" not in json.dumps(doc["cap_usd"])
+    assert doc["cap_usd"] == "33.5000" and doc["refused"] is None and doc["track"] == "70b"
+    assert "2026-12-24" in doc["cap_reason"]
 
 
-def test_the_70b_c0_refuses_before_any_read_or_write(
+@pytest.mark.parametrize(
+    ("smokes", "spent_70b", "room"),
+    [
+        # (i) smoke run 1 passed, then the first 70B start.
+        ([SMOKE_LAST], "0", "3.089683"),
+        (["1.25"], "0", "2.202"),
+        # (ii) one stop before the verdict, then a second start: admitted after a smoke at
+        # its last cost (by a cent at the dearest stop), NOT after a smoke at its cap,
+        # because $1.25 stays held out for the second counted run.
+        ([SMOKE_LAST], STOP_LAST, "0.739683"),
+        ([SMOKE_LAST], STOP_MOST, "0.009683"),
+        (["1.25"], STOP_LAST, "-0.148"),
+        (["1.25"], STOP_MOST, "-0.878"),
+        # (iii) after a session that reached C10 no further full plan fits.
+        ([SMOKE_LAST], REACHED_C10, "-5.188317"),
+        ([SMOKE_LAST, SMOKE_LAST], REACHED_C10, "-4.300634"),
+        # (iv) two counted smoke runs (none held out any more).
+        (["1.25", "1.25"], "0", "2.202"),
+        ([SMOKE_LAST, "1.25"], STOP_MOST, "0.009683"),
+        (["1.25", "1.25"], STOP_LAST, "-0.148"),
+        (["1.25", "1.25"], STOP_MOST, "-0.878"),
+        # Two stops before the verdict never leave room for a third start.
+        ([SMOKE_LAST], "4.70", "-1.610317"),
+    ],
+)
+def test_what_the_70b_cap_admits_with_no_8b_money(
+    smokes: list[str], spent_70b: str, room: str
+) -> None:
+    """The cases the cap was sized for, by the driver's own arithmetic, when nothing was
+    spent on the 8B since the new work's start. `room` is what is left over a full plan."""
+    v, left = plan_70b(*smokes, spent_70b=spent_70b)
+    assert left == D(room)
+    assert v.smoke_runs_left == MAX_SMOKE_RUNS - len(smokes)
+
+
+def test_the_8b_tracks_money_counts_against_the_70b_cap() -> None:
+    """Pinned as the code is, not as the cap's arithmetic reads: the to-date is every
+    `serving_pods` row since the new work's start, the 8B's included, and the $33.50 has no
+    8B money in it. So the first 70B start is refused once the 8B's pods cost more than
+    $3.089683 (a smoke at its last cost) or $2.202 (a smoke at its cap), and the start after
+    a dearest stop once they cost more than about a cent. The 8B track may spend up to $11,
+    and one full 8B plan alone is $6.167334."""
+    for smoke, most in ((SMOKE_LAST, "3.089683"), ("1.25", "2.202")):
+        assert plan_70b(smoke, spent_8b=most)[1] == 0
+        assert not plan_70b(smoke, spent_8b=str(D(most) + D("0.000001")))[0].ok
+    assert not plan_70b(SMOKE_LAST, spent_70b=STOP_MOST, spent_8b="0.01")[0].ok
+    assert not plan_70b(SMOKE_LAST, spent_8b="6.167334")[0].ok
+    # The other way round too: a 70B session's money counts against the 8B track's $11.
+    start = M4Start(started_at=T0 - 9 * HOUR)
+    rows = [ended_row("p70", usd_micros(REACHED_C10), T0 - 5 * HOUR)]
+    v = m4.plan_verdict("8b", m4.run_order("8b"), rows, start, T0, lease_ttl_s=1200)
+    assert not v.ok and v.open_cap_micros == usd_micros("2.722")
+
+
+@pytest.mark.parametrize(("over", "status"), [(0, "PASS"), (1, "FAIL")])
+def test_the_70b_c0_runs_under_the_track_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, over: int, status: str
+) -> None:
+    """A whole 70B C0 with the committed numbers: it asks for $33.50, takes the committed
+    serving file ($50.00), and passes at the edge of the open cap, not a micro-dollar over."""
+    start = M4Start(
+        started_at=T0 - 9 * HOUR,
+        balance_baseline_usd=D(BALANCE),
+        balance_baseline_at=T0 - 9 * HOUR,
+    )
+    ctx, k = make_ctx(tmp_path, phase="70b", start=start)
+    box_ready(tmp_path, ctx, k, "70b", monkeypatch)
+    ctx.args.fp8_smoke_record = [str(smoke_record(tmp_path, usd=SMOKE_LAST))]
+    k.platform.rows.append(ended_row("p8", usd_micros("3.089683") + over, T0 - 8 * HOUR))
+    confirm = {**CONFIRM, "cap_usd": 33.5, "p11_reaper_live": True, "fp8_smoke_passed": True}
+    answer_manual(ctx, k.clock, "c0", confirm, at=5)
+    res = m4.run_item(ctx, "c0", m4.c0)
+    assert res.status == status, res.notes
+    assert res.numbers["plan"]["open_cap_usd"] == "28.7980"
+    if over:
+        assert any("the plan does not fit" in n for n in res.notes), res.notes
+        assert not ctx.report.manual
+    else:
+        prompt = ctx.report.manual[-1]["prompt"]
+        assert "2026-12-24: answer 33.50" in prompt
+
+
+def test_the_70b_budget_before_a_step_uses_the_70b_track_cap(tmp_path: Path) -> None:
+    start = M4Start(started_at=T0 - 9 * HOUR, fp8_smoke_runs=[SmokeRun("s", D(SMOKE_LAST))])
+    ctx, _ = make_ctx(tmp_path, phase="70b", start=start)
+    ctx.require_budget("wake", 810, creates=True)  # the reaper's tail, $23.10 <= 31.887683
+    assert ctx.report.budget[-1]["open_cap_usd"] == "31.8877"
+    with pytest.raises(SessionStop) as e:
+        ctx.require_budget("long", 11_300, creates=True)  # 12,500 s: $32.0833
+    assert e.value.reason == "budget" and "70b track's cap $33.5000" in e.value.detail
+
+
+# ---------------------------------------------------------------------------- the smoke's two runs
+
+
+def test_the_new_work_has_its_own_two_smoke_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ctx, k = make_ctx(tmp_path, phase="70b")
+    """The owner's answer of 2026-12-24, "3: the new work gets its own two FP8 smoke runs.":
+    the count starts at 0 in the new work's start file. M4's m4-start.json, with its run of
+    2026-12-14, is never read."""
+    ctx, k = make_ctx(tmp_path, phase="70b", start=M4Start(started_at=T0 - 9 * HOUR))
+    box_ready(tmp_path, ctx, k, "70b", monkeypatch)
+    ctx.start = M4Start(started_at=T0 - 9 * HOUR)  # no start allowed yet
+    (ctx.acceptance_dir / M4_START_FILE).write_text(
+        json.dumps({"fp8_smoke_runs": [{"run_id": "m4-run", "usd": SMOKE_LAST}]})
+    )
+    doc, code = m4.before_smoke_check(ctx, ctx.args)
+    assert code == 0, doc
+    assert doc["fp8_smoke_runs_left"] == MAX_SMOKE_RUNS == 2 and doc["fp8_smoke_runs"] == []
+    assert doc["cap_usd"] == "33.5000" and doc["held_out_usd"] == "2.5000"
+    kept = M4Start.load(ctx.acceptance_dir / START_FILE)
+    assert kept.fp8_smoke_starts == [SmokeStart(RELEASE, T0)]
+
+
+def test_m4s_smoke_run_given_by_hand_is_refused(tmp_path: Path) -> None:
+    """M4's run answered no start the new work's check allowed, so its record is refused
+    (`M4Start.start_problems`), never read as the new work's smoke."""
+    m4_run = m4.smoke_record_run(
+        str(
+            smoke_record(tmp_path, usd=SMOKE_LAST, started=dt.datetime(2026, 12, 14, tzinfo=dt.UTC))
+        )
+    )
+    start = M4Start(started_at=T0, fp8_smoke_runs=[m4_run])
+    assert any("before any start" in p for p in start.start_problems())
+
+
+def test_a_smoke_run_starts_only_while_the_held_runs_fit() -> None:
+    start = M4Start(started_at=T0 - 9 * HOUR)
+    edge = usd_micros("31.00")  # 33.50 - 2 x 1.25
+    for spent, ok in ((edge, True), (edge + 1, False)):
+        rows = [ended_row("p8", spent, T0 - 8 * HOUR)]
+        room = m4.smoke_room_verdict(rows, start, T0, release=RELEASE)
+        assert room.ok is ok, spent
+
+
+# ---------------------------------------------------------------------------- the 70B's guard
+
+
+def test_the_70b_serving_file_holds_the_owners_50_guard(tmp_path: Path) -> None:
+    """The owner's answer of 2026-12-24, "2: yes, $50 in any month." (spec §9 item 39),
+    copied from the 8B's. The wake after a passed C0 is admitted, in December too; a lost
+    manager is bounded by the prepaid balance, not by the guard."""
+    doc = yaml.safe_load((REPO / "deploy" / "serving.m4-70b.yaml").read_text())
+    guard = TRACK_GUARD_USD["70b"]
+    assert doc["spend"]["monthly_cap_usd"] == float(guard) == 50.0
+    assert guard == TRACK_GUARD_USD["8b"]
+    lease, listed, ceiling = _reserves(tmp_path, "70b")
+    reserve = listed * lease / 3600
+    assert reserve.quantize(D("0.0001")) == D("2.9267")
+    before_wake = M4_DECEMBER_COUNTED + TRACK_CAP_USD["70b"] - D("28.798")
+    assert before_wake == D("25.542")
+    assert (before_wake + reserve).quantize(D("0.001")) == D("28.469")
+    assert before_wake + ceiling * lease / 3600 == D("28.622") <= guard
+    tail = ceiling * D(REAPER_TAIL_S) / 3600
+    assert tail == D("23.10")
+    assert guard - reserve + tail > SERVING_BALANCE_MAX_USD  # the balance is the bound
+
+
+# ---------------------------------------------------------------------------- a track with no cap
+
+
+def test_a_track_with_no_cap_refuses_everywhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal the 70B had until 2026-12-24 stays for any track with no cap: C0 before
+    any read or write, the budget, the smoke check, `plan` and `run`."""
+    monkeypatch.delitem(TRACK_CAP_USD, "70b")
+    monkeypatch.delitem(TRACK_GUARD_USD, "70b")
+    v = m4.plan_verdict("70b", m4.run_order("70b"), [], M4Start(), T0, lease_ttl_s=1200)
+    assert not v.ok and v.cap_micros is None and v.to_json()["refused"] == TRACK_NOT_SET
+    assert m4.check_guard(50.0, "70b") == [TRACK_NOT_SET]
+    ctx, k = make_ctx(tmp_path, phase="70b", start=M4Start(started_at=T0))
     res = m4.run_item(ctx, "c0", m4.c0)
-    assert res.status == "FAIL" and any(TRACK_70B_NOT_SET in n for n in res.notes)
+    assert res.status == "FAIL" and any(TRACK_NOT_SET in n for n in res.notes)
     assert k.runner.calls == [] and not ctx.report.manual
-    assert not (ctx.acceptance_dir / START_FILE).exists()
-
-
-def test_the_70b_budget_and_the_smoke_check_refuse(tmp_path: Path) -> None:
-    ctx, _ = make_ctx(tmp_path, phase="70b", start=M4Start(started_at=T0))
     with pytest.raises(SessionStop) as e:
         ctx.require_budget("c13", 0)
-    assert e.value.reason == "budget" and TRACK_70B_NOT_SET in e.value.detail
-    room = m4.smoke_room_verdict([], M4Start(started_at=T0), T0, release="a" * 40)
-    assert not room.ok and room.to_json()["refused"] == TRACK_70B_NOT_SET
+    assert e.value.reason == "budget" and TRACK_NOT_SET in e.value.detail
     doc, code = m4.before_smoke_check(ctx, ctx.args)
-    assert code == 3 and doc["refused"] == TRACK_70B_NOT_SET
+    assert code == 3 and doc["refused"] == TRACK_NOT_SET
     assert not (ctx.acceptance_dir / START_FILE).exists()  # nothing written
-
-
-@pytest.mark.parametrize("command", [["run", "--phase", "70b"], ["plan", "--phase", "70b"]])
-def test_the_70b_commands_exit_3_and_never_open_the_box(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]
-) -> None:
     monkeypatch.setattr(m4, "box_ctx", lambda *a: pytest.fail("the box was opened"))
-    args = m4.parser().parse_args([*command, "--acceptance-dir", str(tmp_path)])
-    args.selected = ()
-    code = m4._session(args, "70b", None) if command[0] == "run" else m4.cmd_plan(args)
-    assert code == 3
+    for command in (["run", "--phase", "70b"], ["plan", "--phase", "70b"]):
+        args = m4.parser().parse_args([*command, "--acceptance-dir", str(tmp_path)])
+        args.selected = ()
+        assert (m4._session(args, "70b", None) if command[0] == "run" else m4.cmd_plan(args)) == 3
+
+
+def test_an_unknown_phase_has_no_cap_and_no_guard() -> None:
+    assert m4_session.track_of("405b") == m4_session.UNKNOWN_TRACK
+    assert m4_session.track_cap_micros("405b") is None
+    assert m4_session.track_cap_text("405b") is None
+    assert m4.check_guard(50.0, "405b") == [TRACK_NOT_SET]
 
 
 # ---------------------------------------------------------------------------- 4. the start point

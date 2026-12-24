@@ -1,8 +1,8 @@
 """`loom-m4-acceptance`'s money rules (docs/phase1-m4-spec.md §3 "Stop rules", §6, as
 PR #37 has them). Since the new work (2026-12-20) a session spends under its track's cap
-(the 8B track's $11, no smoke held out; `test_devstack_nw_money.py`); the 70B track has
-none, so its tests here give it M4's old figures (`hypothetical_70b_track`), which keep
-the 70B code tested: M4's cap ($52.50, the user's answer of 2026-12-11; $35 before), the
+(the 8B track's $11, no smoke held out; the 70B track's $33.50, spec §9 item 39: both in
+`test_devstack_nw_money.py`). The 70B's tests here keep the figures they were written on
+(`hypothetical_70b_track`): M4's cap ($52.50, the user's answer of 2026-12-11; $35 before), the
 serving guard ($29.50, the same day), M4-to-date since `m4-start.json` with every FP8 smoke
 run, the open cap $52.50 − M4-to-date − $1.25 x r (r the
 smoke runs still allowed: 2 before the first, the smoke and one retry), the
@@ -153,8 +153,8 @@ def test_m4_to_date_counts_rows_since_m4_start_plus_the_smoke() -> None:
 
 
 def test_open_cap_holds_out_a_smoke_cap_per_run_still_allowed() -> None:
-    # The open-cap formula with M4's cap and its smoke hold-out (the rule a 70B track would
-    # use; the new work's 8B track holds none out, `held_smoke_runs`).
+    # The open-cap formula with M4's cap and its smoke hold-out (the rule the 70B track
+    # uses; the new work's 8B track holds none out, `held_smoke_runs`).
     m4_cap = usd_micros(M4_CAP_USD)
     assert open_cap_micros(0, smoke_runs_left=2, cap_micros=m4_cap) == 50_000_000
     assert open_cap_micros(0, smoke_runs_left=1, cap_micros=m4_cap) == 51_250_000

@@ -146,8 +146,8 @@ MICROS_PER_USD = 1_000_000
 NEW_WORK = "new-work"
 NEW_WORK_DECIDED_ON = "2026-12-20"
 # The tracks: the 8B track (the trial pod and the paid 8B sessions of the new work) and
-# the 70B track (held: no cap or guard is set). The rehearsal and the teardowns are free;
-# they read the 8B track's numbers, the only ones set (the operator's reading).
+# the 70B track (the FP8 smokes and the paid 70B sessions). The rehearsal and the teardowns
+# are free; they read the 8B track's numbers (the operator's reading).
 TRACK_OF: dict[str, str] = {
     "8b": "8b",
     "probe": "8b",
@@ -171,7 +171,21 @@ TRACK_OF: dict[str, str] = {
 # later start is admitted only while the money counted so far plus its plan is at most the
 # cap (test_devstack_nw_money.py recomputes all of it). No FP8 smoke money is held out of
 # it: the smoke belongs to the 70B track.
-TRACK_CAP_USD: dict[str, Decimal] = {"8b": Decimal("11")}
+#
+# The 70B track's cap: $33.50. The owner's answer of 2026-12-24, exact: "1: $33.50.", to
+# "The cap: $33.50 or $30.25?" (spec §9 item 39). Who needs it: the driver's C0, the plan and
+# the budget before each step. Where it comes from (the option's own text): one 70B
+# session's plan 28.798 (`TIME_BOX_S["70b"]` 10020 s + `lease_ttl_s` 1200 s = 11220 s at the
+# $9.24/h ceiling) + the FP8 smoke's cap 1.25 + one stop before the verdict at its most 3.08
+# = 33.128, rounded up.
+# What the code admits under it is narrower than that sum, because of two older rules this
+# number did not price (test_devstack_nw_money.py pins every figure):
+# - the to-date is the whole new work's (`m4_to_date_micros` adds every `serving_pods` row
+#   since the start), so the 8B track's pods count against this cap too;
+# - after one counted smoke run, $1.25 stays held out for the second (`held_smoke_runs`).
+# So the first 70B start fits only while the 8B's money is at most 33.50 - 28.798 - 1.25 -
+# the smoke's cost: 3.089683 with a smoke at 0.362317, 2.202 with one at its cap.
+TRACK_CAP_USD: dict[str, Decimal] = {"8b": Decimal("11"), "70b": Decimal("33.50")}
 TRACK_CAP_REASON: dict[str, str] = {
     "8b": (
         'the owner\'s answer of 2026-12-20 in the question form, "$11 (Recommended)": the'
@@ -179,8 +193,16 @@ TRACK_CAP_REASON: dict[str, str] = {
         " 2.50 + 4.13 + 4.13 = 10.76, rounded up, at the session plan of that day; since"
         " 2026-12-24 a full plan is 6.17: one fits after a trial pod at its cap, a second"
         " does not); no FP8 smoke money held out"
-    )
+    ),
+    "70b": (
+        "the owner's answer of 2026-12-24, \"1: $33.50.\": the new work's 70B track cap (one"
+        " 70B session's plan 28.798 + the FP8 smoke's cap 1.25 + one stop before the verdict"
+        " at its most 3.08 = 33.128, rounded up); the money counted against it is the whole"
+        " new work's, and $1.25 is held out for each counted FP8 smoke run still allowed"
+    ),
 }
+# When the owner set each track's cap (C0's MANUAL prompt names it).
+TRACK_CAP_DECIDED_ON: dict[str, str] = {"8b": "2026-12-20", "70b": "2026-12-24"}
 # The 8B serving file's monthly spend guard (`spend.monthly_cap_usd` in
 # deploy/serving.m4-8b.yaml): $50.00, in any month. The owner's decision of 2026-12-22
 # (spec §9 item 35): typed, "set the manager's monthly guard to $50 and remove the month
@@ -218,28 +240,46 @@ TRACK_CAP_REASON: dict[str, str] = {
 # (Recommended)" for the earlier-months ceiling). A start whose session could run past the
 # end of the current UTC month is still refused (`m4_acceptance.guard_month_problems`: the
 # owner's answer of 2026-12-22, "Keep, for the current month (Recommended)").
-TRACK_GUARD_USD: dict[str, Decimal] = {"8b": Decimal("50.00")}
-# The 70B track: no cap and no guard. The owner, 2026-12-20, exact: "The 70B track's cap is
-# decided later, when its hold lifts." Until a code change with the owner's yes sets them,
-# the 70B phase, its plan and the FP8 smoke's bookkeeping refuse with this text (M4's
-# $52.50 and $29.50 never apply to the new work). The 70B code stays.
-TRACK_70B_NOT_SET = (
-    "the owner has not set the 70B track's cap and spend guard (2026-12-20: \"The 70B"
-    " track's cap is decided later, when its hold lifts.\"): the new work's 70B phase, its"
-    " plan and the FP8 smoke's bookkeeping are refused until a code change with the owner's"
-    " yes sets them (M4's old $52.50 cap and $29.50 guard never apply to the new work)"
+TRACK_GUARD_USD: dict[str, Decimal] = {"8b": Decimal("50.00"), "70b": Decimal("50.00")}
+TRACK_GUARD_REASON: dict[str, str] = {
+    "8b": 'the owner\'s decision of 2026-12-22, "$50, as I proposed"',
+    "70b": 'the owner\'s answer of 2026-12-24, "2: yes, $50 in any month."',
+}
+# The 70B serving file's guard (`spend.monthly_cap_usd` in deploy/serving.m4-70b.yaml):
+# $50.00, in any month. The owner's answer of 2026-12-24 ("2: yes, $50 in any month.") to
+# "The guard: $50 in any month, as the 8B's?" (spec §9 item 39). Copied from the 8B's guard
+# above. Who needs it: the pool manager, for the creates it starts itself. The arithmetic
+# (test_devstack_nw_money.py redoes it):
+# - The wake is admitted, in December too: C0 admits a 70B only when new-work-to-date + its
+#   plan (28.798) <= 33.50, so the month before the wake holds at most M4's 20.84 (read on
+#   2026-12-22) + 33.50 - 28.798 = 25.542; the create reserves the listed 8.78 x 1200 s /
+#   3600 = 2.9267 (3.08 at the price ceiling): 28.622 at most <= 50.
+# - It does not keep a lost manager inside the serving balance: the manager's own create
+#   passes at a month-to-date of at most 50 - 2.9267 = 47.0733, and one orphaned 70B pod's
+#   reaper tail adds 9.24 x 9000 s / 3600 = 23.10. The prepaid balance (at most $50 at C0,
+#   `SERVING_BALANCE_MAX_USD`) is then the only bound; that RunPod stops pods at a $0
+#   balance is not measured.
+# A track with no cap here refuses with this text: no plan, C0, step or smoke check admits
+# it until a code change with the owner's yes sets its numbers (M4's $52.50 and $29.50 never
+# apply to the new work). The 70B track refused so from 2026-12-20 to 2026-12-24.
+TRACK_NOT_SET = (
+    "the owner has set no cap and spend guard for this track of the new work: refused until"
+    " a code change with the owner's yes sets them (M4's old $52.50 cap and $29.50 guard"
+    " never apply to the new work)"
 )
+# The track of a phase `TRACK_OF` does not name: it has no cap and no guard.
+UNKNOWN_TRACK = "unknown"
 
 
 def track_of(phase: str) -> str:
-    """The new work's track a phase spends under (`TRACK_OF`); an unknown phase is the
-    70B's, which refuses (the strict case)."""
-    return TRACK_OF.get(phase, "70b")
+    """The new work's track a phase spends under (`TRACK_OF`); an unknown phase has a track
+    with no cap, which refuses (the strict case)."""
+    return TRACK_OF.get(phase, UNKNOWN_TRACK)
 
 
 def track_cap_micros(phase: str) -> int | None:
-    """The cap of `phase`'s track in micro-dollars; None when the owner has not set it (the
-    70B track: every money check refuses, `TRACK_70B_NOT_SET`)."""
+    """The cap of `phase`'s track in micro-dollars; None when the owner has not set it
+    (every money check then refuses, `TRACK_NOT_SET`)."""
     cap = TRACK_CAP_USD.get(track_of(phase))
     return None if cap is None else usd_micros(cap)
 
@@ -271,7 +311,9 @@ M4_CAP_REASON = (
 # open cap for each smoke run still allowed, because the bench account pays it (§3, §6;
 # PR #37): the smoke and at most one retry, so $2.50 before the first run. The new work's
 # 8B track holds none of it out (the owner's cap of 2026-12-20 has no smoke in it); the
-# 70B track, which would, is not set.
+# 70B track does. The new work has its own two runs, counted from its own start file, so
+# M4's run of 2026-12-14 is not one of them: the owner's answer of 2026-12-24, exact: "3:
+# the new work gets its own two FP8 smoke runs."
 FP8_SMOKE_CAP_USD = Decimal("1.25")
 MAX_SMOKE_RUNS = 2
 # The pool manager's monthly spend guard in the M4 serving files (`spend.monthly_cap_usd`
@@ -295,9 +337,8 @@ MAX_SMOKE_RUNS = 2
 # $28.798 (`TIME_BOX_S`): the first bound is then 50 - 28.798 + 2.9267 = 24.1287, so 29.50
 # still lies between the two bounds; the guard is not changed.
 # With 29.50 such a case ends at most at 49.6733 counted (49.92 at +0.5%). M4's history:
-# since the new work (2026-12-20) C0 and the probe check the 8B file against
-# `TRACK_GUARD_USD`, and refuse the 70B (`TRACK_70B_NOT_SET`); the 70B file still holds
-# this old value, which no C0 admits.
+# since the new work (2026-12-20) C0 and the probe check the serving file against
+# `TRACK_GUARD_USD`; no serving file holds this old value since 2026-12-24.
 SERVING_GUARD_USD = Decimal("29.50")
 # A release or a commit: 40 hex digits (the `images` workflow builds a commit of main).
 SHA_RE = re.compile(r"[0-9a-f]{40}")
@@ -632,21 +673,21 @@ def m4_to_date_micros(
 
 def held_smoke_runs(phase: str, start: M4Start) -> int:
     """The FP8 smoke runs whose cap is held out of the open cap: none in the new work's 8B
-    track (the owner's $11 holds no smoke money); the 70B track, which would hold them
-    (`start.smoke_runs_left`, M4's rule), is not set and refuses before this matters."""
+    track (the owner's $11 holds no smoke money); in the 70B track the counted runs of the
+    new work's own two that are not yet used (`start.smoke_runs_left`, M4's rule)."""
     return start.smoke_runs_left if track_of(phase) == "70b" else 0
 
 
 def open_cap_micros(to_date_micros: int, *, smoke_runs_left: int, cap_micros: int) -> int:
-    """§3's open cap, for the new work: the track's cap (`track_cap_micros`, the 8B track's
-    $11) − the new work's to-date − $1.25 x r, r the FP8 smoke runs held out
-    (`held_smoke_runs`: 0 in the 8B track). With the per-step rule (`step_need_micros`,
+    """§3's open cap, for the new work: the track's cap (`track_cap_micros`) − the new
+    work's to-date (both tracks' pods and every smoke run) − $1.25 x r, r the FP8 smoke runs
+    held out (`held_smoke_runs`: 0 in the 8B track). With the per-step rule (`step_need_micros`,
     which counts a new pod's reaper tail) this keeps the creates the driver starts within
     the cap. The exceptions are the creates the manager starts on its own (§6 "Lost
     manager"): a second create after a failed bootstrap, and a replacement after a ready
     pod is lost mid-session. If the manager is then lost before that pod reaches
     `ssh_online`, its reaper tail is not priced here. Since the owner's decision of
-    2026-12-22 (spec §9 item 35) the 8B file's guard (`TRACK_GUARD_USD`, $50.00) no longer
+    2026-12-22 (spec §9 item 35) the serving file's guard (`TRACK_GUARD_USD`, $50.00) no longer
     keeps such a case inside the serving balance: the prepaid balance is then the ceiling
     (P5). (M4's rule was the same with M4's $52.50 cap and its smoke runs held out.)"""
     held = smoke_runs_left * usd_micros(FP8_SMOKE_CAP_USD)
@@ -684,7 +725,7 @@ class BudgetVerdict:
     need_micros: int
     open_cap_micros: int  # what is left: the track's cap − the new work's to date − held
     smoke_runs_left: int  # FP8 smoke runs held out (0 in the 8B track)
-    # The track's cap; None: the owner has not set it (the 70B track), so nothing fits.
+    # The track's cap; None: the owner has not set it, so nothing fits.
     cap_micros: int | None = None
 
     @property
@@ -702,7 +743,7 @@ class BudgetVerdict:
             "cap_usd": None if self.cap_micros is None else usd(self.cap_micros),
             "fp8_smoke_held_out": self.smoke_runs_left > 0,
             "fp8_smoke_runs_left": self.smoke_runs_left,
-            "refused": None if self.cap_micros is not None else TRACK_70B_NOT_SET,
+            "refused": None if self.cap_micros is not None else TRACK_NOT_SET,
         }
 
 
@@ -1778,7 +1819,7 @@ class M4Report(Report):
             model=self.model,
             release=self.release,
             cap_usd=track_cap_text(self.phase),
-            cap_reason=TRACK_CAP_REASON.get(track_of(self.phase), TRACK_70B_NOT_SET),
+            cap_reason=TRACK_CAP_REASON.get(track_of(self.phase), TRACK_NOT_SET),
             steps=self.steps,
             budget=self.budget,
             manual=self.manual,
@@ -2012,12 +2053,12 @@ class SessionCtx:
     def require_budget(self, label: str, planned_s: float, *, creates: bool = False) -> None:
         """§3 "Before each step" (and before an item's re-run, e.g. C10's): raise
         `SessionStop('budget')` when the live pods for the step's planned length plus
-        `lease_ttl_s` would not fit in the new work's open cap (the 8B track's $11; the 70B
-        track has no cap, so nothing fits)."""
+        `lease_ttl_s` would not fit in the new work's open cap (`TRACK_CAP_USD`; a track
+        with no cap fits nothing)."""
         v = self.budget_verdict(label, planned_s, creates=creates)
         self.report.budget.append(v.to_json())
         if v.cap_micros is None:
-            raise SessionStop("budget", f"{label}: {TRACK_70B_NOT_SET}")
+            raise SessionStop("budget", f"{label}: {TRACK_NOT_SET}")
         if not v.ok:
             raise SessionStop(
                 "budget",

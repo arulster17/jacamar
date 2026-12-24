@@ -47,8 +47,8 @@ from loom_platform.serving import ServingConfig
 
 @pytest.fixture(autouse=True)
 def _seventy_b_track(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The 70B's tests here run its code under M4's old figures (`hypothetical_70b_track`):
-    the owner has not set the 70B track; `test_devstack_nw_money.py` checks the refusal."""
+    """The 70B's tests here run its code under M4's old cap (`hypothetical_70b_track`);
+    `test_devstack_nw_money.py` checks the 70B track's own numbers."""
     hypothetical_70b_track(monkeypatch)
 
 
@@ -159,11 +159,10 @@ def test_check_release() -> None:
 
 def test_the_committed_m4_serving_files_pass_their_own_session() -> None:
     # The 8B file holds the new work's 8B track guard, $50.00 (the owner's decision of
-    # 2026-12-22, "$50, as I proposed", spec §9 item 35); the 70B file M4's old $29.50,
-    # which passes only under the test-only 70B track (`hypothetical_70b_track`, autouse
-    # here).
+    # 2026-12-22, "$50, as I proposed", spec §9 item 35); the 70B file the 70B track's,
+    # $50.00 too (the owner's answer of 2026-12-24, item 39; M4's $29.50 before).
     assert serving("8b").spend.monthly_cap_usd == float(TRACK_GUARD_USD["8b"]) == 50.0
-    assert serving("70b").spend.monthly_cap_usd == 29.5
+    assert serving("70b").spend.monthly_cap_usd == float(TRACK_GUARD_USD["70b"]) == 50.0
     for phase in ("8b", "70b"):
         assert m4.check_serving(serving(phase), phase, elastic_ip=EIP) == []
     wrong = m4.check_serving(serving("8b"), "70b", elastic_ip=EIP)

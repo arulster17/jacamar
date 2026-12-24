@@ -8,16 +8,20 @@
 version: 1
 provider: runpod
 spend:
-  # The M4 guard: the user's answer of 2026-12-11, "$29.50, checked by C0 (Recommended)"
-  # (spec §9 Q24; it was 32.5). Who needs it: the manager; it is the only check on the
-  # creates the manager starts itself. Where it comes from (spec §6 "Lost manager"): at
-  # least 29.06, so the 70B's wake after a passed C0 fits (50 - 23.87 + 8.78 x 1200 s /
-  # 3600); at most 29.5779, so one lost-manager case stays inside the $50 balance
-  # ((G + 20.1733) x 1.005 <= 50). C0 and the probe refuse any other value
-  # (m4_session.SERVING_GUARD_USD). M4's history: since the new work (2026-12-20) no C0 or
-  # plan admits the 70B under this value; the owner has not set the 70B track's cap or
-  # guard ("decided later, when its hold lifts"), so the driver refuses the 70B phase.
-  monthly_cap_usd: 29.5
+  # The new work's 70B track guard: $50.00 in any month, the owner's answer of 2026-12-24
+  # ("2: yes, $50 in any month."; spec §9 item 39), copied from the 8B file's guard (the
+  # owner's decision of 2026-12-22, item 35). Who needs it: the manager; it is the only
+  # check on the creates the manager starts itself. The wake is admitted: it reserves the
+  # listed $8.78/h x lease_ttl_s 1200 s / 3600 = 2.9267 (loom_poolmgr.spend.guard_allows),
+  # and C0 admits a 70B only while the new work's spend is at most 33.50 - 28.798 = 4.702
+  # (m4_session.TRACK_CAP_USD), so in December, with M4's $20.84 (read on 2026-12-22),
+  # 20.84 + 4.702 + 2.9267 = 28.469 <= 50. It does not keep a lost manager inside the
+  # serving balance: one orphaned 70B pod's reaper tail is 9.24 x 9000 s / 3600 = 23.10, on
+  # top of a last own create at up to 50 - 2.9267. The prepaid balance, at most $50 at C0,
+  # is then the only bound (that RunPod stops pods at $0 is not measured). C0 refuses any
+  # other value, and a start whose session could run past the end of the current UTC month
+  # (m4_acceptance.guard_month_problems). M4's guard was 29.5 (spec §9 Q24).
+  monthly_cap_usd: 50.0
   alert_fractions: [0.5, 0.8, 1.0]
   max_price_ratio: 1.05            # the default 1.25 admits a 2x H100 SXM at $10.98/h ($8.78 x 1.25)
 placement:
