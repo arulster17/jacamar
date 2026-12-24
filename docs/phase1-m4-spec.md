@@ -1734,8 +1734,9 @@ because it has no shared set.
 --driver m4 -- verdict` is refused before anything is moved aside). M4's verdict ran on
 2026-12-16 ("M4 FAILED (exit 1)"; `m4-verdict.json` and its sha256 are in
 [phase1-m4-acceptance.md](phase1-m4-acceptance.md)), and only release ac675c6's code
-reproduces it. The new work has no verdict command: what passes it as a whole is decided
-later, with the 70B track (the owner's answer "Later, with the 70B track (Recommended)");
+reproduces it. The new work has no verdict command: what passes it as a whole was to be
+decided later, with the 70B track (the owner's answer "Later, with the 70B track
+(Recommended)"), and is decided since 2026-12-24 (§9 item 40; no command is added);
 each session's own report and exit code still judge every item. The paragraph below
 describes M4's verdict as release ac675c6 built it (history).
 
@@ -3252,7 +3253,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
       (Recommended)". Its description: "No verdict command now; each session's report still
       judges every item. Recommended because the 70B track's cap and rules are not set yet,
       so a whole-work pass rule written now would be a guess. Cost: none now; one more PR
-      with your yes later."
+      with your yes later." (2026-12-24: decided, item 40.)
     - Question: "PR #177, worker's question 1: the driver lets recorded deposits total at
       most $20 (the amount you named); a larger total needs a code change. Keep that
       limit?" Option chosen: "Keep $20 (Recommended)". Its description: "Recommended
@@ -4057,6 +4058,35 @@ answer recorded in 19 (2026-12-10: the probe pod).
     51516076051): vLLM v0.30.0's per-chunk usage code timed on CPU, 2.2 to 4.2 µs a chunk
     over six runners. Neither names a cause. Question 10 of 2026-12-20 (the 20 ms allowance
     of C10 (a) and (c)) was brought back to the owner with them, and nothing changed.
+
+40. **Decided 2026-12-24, the owner: M4 is recorded as passed when both models pass.** The
+    owner's words, exact:
+
+    "when 8b and 70b both pass i want it recorded as m4 has passed now and i dont want the failure coming up anywhere but history"
+
+    The reading the owner agreed to, exact:
+
+    'M4 is recorded as passed when the 8B and the 70B have each passed every item in a full session on the release that ships, with the date and the release named. The 2026-12-16 verdict is not rewritten; it stays in the M4 acceptance record and the history sections only, and no current-status line carries it after the pass. Until both pass, the docs keep saying M4 is not passed. This replaces "what passes the new work as a whole is decided later". Nothing changes in any pass rule.'
+
+    **What it changes.** What passes the new work as a whole is no longer left for later: it
+    replaces the owner's answer of 2026-12-21, "Later, with the 70B track (Recommended)"
+    (item 33), which stays there as history.
+
+    **What it does not change.** No pass rule, limit, judge or stored verdict.
+    [phase1-m4-acceptance.md](phase1-m4-acceptance.md) is not touched: the 2026-12-16
+    verdict "M4 FAILED (exit 1)" stays there as recorded. Nothing reads as passed today: M4
+    is closed as not passed, and the 70B's C10 is a FAIL until a session measures a pass.
+    The two rules it sits beside stay as they are: "M4 passes only when, for each model (the 8B and the 70B), one full session on the release that ships has every item PASS"
+    (CLAUDE.md, *Re-runs after a FAIL*), and the kept-PASS rule B8 (CLAUDE.md, "M4 process
+    rules", the bullet Kept PASS sessions).
+
+    **The operator's readings, not the owner's words.** (a) The "current-status lines" are
+    the status summaries. Those that state M4's result today: CLAUDE.md, "Branches and
+    docs"; docs/PLAN.md, Status and the paragraph on M4's closing steps under it; the
+    opening of this spec; the README's line on the 70B's latency check; docs/README.md's
+    line on the M4 record; docs/status.md, M4; and the status notes in docs/writeups. None
+    of them is changed now. (b) The pass is recorded, once both sessions exist, by a docs PR
+    that needs the owner's own yes (an acceptance record's verdict).
 
 The questions as first asked:
 
