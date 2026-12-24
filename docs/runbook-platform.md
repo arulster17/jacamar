@@ -1274,9 +1274,8 @@ get-resources`).
 the variables the gateway and the poolmgr run with, together
 ([phase1-m4-spec.md](phase1-m4-spec.md) §2 P6-P10, §3). `release.json` records the mode
 and `loom_deploy status` prints it; an apply without `--serving`, and a rollback, keep
-the recorded one. Since 2026-12-21 `apply` (and a rollback in a recorded m4-70b) refuses
-the mode m4-70b until the owner sets the 70B track's cap and guard (`deploy.SERVING_REFUSED`,
-spec §9 item 33). A box deployed before M4 is in `m3`. Running real pods costs money: the
+the recorded one. From 2026-12-21 to 2026-12-24 `apply` refused the mode m4-70b, until the
+owner set the 70B track's cap and guard (spec §9 items 33 and 39). A box deployed before M4 is in `m3`. Running real pods costs money: the
 m4 modes only within M4's approval and the driver's cap: one number, $52.50, since the
 user's answer of 2026-12-11 (spec §9 answer 23; before it $48 in all, the user's decision
 of 2026-12-05, spec §9 Q11, and the driver's $35 cap; spec §6).
