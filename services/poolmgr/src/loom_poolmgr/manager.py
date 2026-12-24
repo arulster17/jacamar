@@ -23,7 +23,9 @@ the bootstrap after it) runs as a task the tick does not wait for, so bootstraps
 parallel across models. A drain is advanced by the ticks (it needs no task): the pod
 leaves the pool hash at once, and is terminated on the first tick at least
 `2 x POOL_CACHE_TTL_S` later that sees `vllm:num_requests_running` = 0 (a failed
-`/metrics` read is "try again next tick"), or `drain_max_s` after the drain started.
+`/metrics` read is "try again next tick"), or `drain_max_s` after the drain started. Its
+lease is renewed only until then: if RunPod refuses the terminate, the pod's watchdog ends
+the pod within one lease, and the reaper sees its lease record go stale.
 
 **Failures** (§11 "Failure and restart rules"). A pod is lost only after two consecutive
 listings requested after its id was known leave it out, or a GET confirms it gone (or a
@@ -423,6 +425,8 @@ class _Pod:
     # compares at `>=`.
     created: float = field(default=math.nan)
     drain_started: float | None = None
+    # Its drain is over: seen once with nothing in flight (out of routing, it gets no more).
+    drained: bool = False
     # A `ready` row a restarted manager is adopting (from before the pool hashes drop the
     # old replicas until its re-key, lease, health check and probe end either way).
     adopting: bool = False
@@ -1112,13 +1116,14 @@ class PoolManager:
             log.error("admin rekey of pod %s failed: %s", pod.pod_id, _describe(e))
 
     async def _check_draining(self, pod: _Pod, now: float) -> None:
-        self._start_maintenance(pod, now)
-        if pod.state != "draining":
-            return
+        """One drain step. The lease is renewed only while the drain waits: once it is
+        over, a terminate RunPod keeps refusing must not hold off the pod's watchdog and
+        the reaper (a `failed` pod gets no renewals either)."""
         elapsed = now - (pod.drain_started if pod.drain_started is not None else now)
         if elapsed < 2 * POOL_CACHE_TTL_S:
+            self._start_maintenance(pod, now)
             return
-        if elapsed < self.config.lifecycle.drain_max_s:
+        if elapsed < self.config.lifecycle.drain_max_s and not pod.drained:
             replica = pod.replica()
             if replica is not None:
                 assert self.http is not None
@@ -1127,9 +1132,12 @@ class PoolManager:
                 except httpx.HTTPError as e:
                     # Unknown, not zero: try again next tick, until drain_max_s.
                     log.info("draining pod %s: /metrics failed (%s)", pod.pod_id, _describe(e))
+                    self._start_maintenance(pod, now)
                     return
                 if m.requests_running > 0:
+                    self._start_maintenance(pod, now)
                     return
+                pod.drained = True
         log.info("pod %s (%s) drained after %.0f s: terminating", pod.pod_id, pod.model, elapsed)
         await self._terminate(pod, by=pod.drain_by, keep_state=True)
         await self._publish(pod.model, now)
