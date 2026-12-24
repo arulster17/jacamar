@@ -424,3 +424,7 @@ m1 took 11.4 min and leg m4-rehearsal 14.9 min, which ended last. In PR #136's l
 48670616919 (one run's numbers): leg m2-pool 10.4 min (stack 160 s, M2 pool step 445 s),
 leg m2-idle 8.4 min (stack 128 s, idle-stop step 352 s), leg m1 10.4 min, leg m4-rehearsal
 14.1 min, which again ended last.
+
+Leg m4-rehearsal took 30 min 17 s in the CI run of 2026-12-24 of the PR that adds C10's
+shared window ([phase1-m4-spec.md](phase1-m4-spec.md) §9 item 37), on the commit where the
+shared window ran recorded, not judged.
