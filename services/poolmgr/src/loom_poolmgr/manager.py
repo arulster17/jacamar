@@ -592,7 +592,8 @@ class PoolManager:
         self._requests_known = True
         # Per model, the first tick of those in a row whose stamp or wake-key read failed.
         self._blind_since: dict[str, float] = {}
-        # An admin command applied but not yet removed from the queue (Redis failed).
+        # An admin command applied, or an unreadable entry being dropped, but not yet removed
+        # from the queue (Redis failed).
         self._admin_applied: Any = None
         # Queued commands applied in memory whose rows Postgres has not stored yet, each with
         # the pods it ended.
@@ -843,10 +844,10 @@ class PoolManager:
             await self._admin_done(raw)
 
     async def _admin_done(self, raw: Any) -> None:
-        """Remove an applied command; if that fails, the next tick only removes it. LREM, not
-        LPOP: sent twice (the client retries a lost answer), it never takes a different
-        command. An equal one kept earlier in the queue cannot be hit: this one would have
-        been kept behind it."""
+        """Remove an applied command or an unreadable entry; if that fails, the next tick only
+        removes it. LREM, not LPOP: sent twice (the client retries a lost answer), it never takes a
+        different command. An equal one kept earlier in the queue cannot be hit: this one would
+        have been kept behind it."""
         self._admin_applied = raw
         await self.redis.lrem(self.admin_queue, 1, raw)
         self._admin_applied = None
