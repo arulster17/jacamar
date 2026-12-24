@@ -37,7 +37,10 @@ Clawbacks (`refund` transactions: org credit -X, stripe_clearing +X, keyed
 - `charge.refunded`: the charge's cumulative `amount_refunded` minus what was already
   applied for that payment, so each refund is taken back once whatever the order or
   repetition of events (an older event with a smaller total takes nothing).
-- `charge.dispute.created`: the disputed `amount`, once per dispute id.
+- `charge.dispute.created` and `charge.dispute.funds_withdrawn`: the disputed `amount`,
+  once per dispute id, whichever comes first. A `charge.dispute.created` whose status is
+  `warning_*` is an inquiry: Stripe has withdrawn nothing, so it is `ignored`; if it
+  escalates to a chargeback, `charge.dispute.funds_withdrawn` takes the credit back.
 
 Together they never take back more than the purchase. The balance may go negative,
 which is correct: the money was returned.
@@ -75,7 +78,7 @@ from loom_platform.ledger import STRIPE_CLEARING, Entry, org_credit_account, pos
 log = logging.getLogger("loom_billing.webhooks")
 
 CREDIT_TYPES = {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
-CLAWBACK_TYPES = {"charge.refunded", "charge.dispute.created"}
+CLAWBACK_TYPES = {"charge.refunded", "charge.dispute.created", "charge.dispute.funds_withdrawn"}
 
 # `settings=None` means the defaults, never the environment at call time (spec §8.11).
 _DEFAULT_SETTINGS = BillingSettings.model_construct()
@@ -558,6 +561,9 @@ async def _claw_back(
     want = "charge" if typ == "charge.refunded" else "dispute"
     if not isinstance(obj, dict) or obj.get("object") != want:
         return Outcome("unapplied", reason=f"data.object is not a {want}")
+    if typ == "charge.dispute.created" and str(obj.get("status")).startswith("warning_"):
+        # An inquiry: `charge.dispute.funds_withdrawn` follows if it becomes a chargeback.
+        return Outcome("ignored", reason="dispute inquiry, no funds withdrawn")
     payment_intent = obj.get("payment_intent")
     if not isinstance(payment_intent, str) or not payment_intent:
         return Outcome("unapplied", reason="no payment_intent")

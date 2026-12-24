@@ -221,7 +221,7 @@ the first transaction with `created = false`; other content raises `unique_viola
 | purchase | +X | stripe_clearing -X | `stripe:<event id>`; at most one per Checkout Session (unique index, migration 0012) |
 | usage | -X | revenue +X | `usage:<org id>:<YYYY-MM-DDTHH:MMZ>` (`ledger.usage_batch_key`) |
 | promo | +X | promo_expense -X | `promo:signup:<org id>` |
-| refund | -X | stripe_clearing +X | `stripe:<event id>` (`charge.refunded`: the new part of the cumulative `amount_refunded`; `charge.dispute.created`: the disputed amount, once per dispute; at most the purchase in total; the balance may go negative). One that arrives before its purchase is stored unapplied and applied in the purchase's transaction, with these exceptions *(M3)*: each is applied in its own savepoint, and one that fails there is rolled back alone and left to `retry_unapplied` while the purchase commits; a lock wait on the pending rows past `lock_timeout` fails the delivery, which is stored and retried; one an admin resolved before its payment existed is not seen by the purchase and is reopened by `retry_unapplied`'s sweep once the purchase is credited (§7 "Stripe webhook"). The billing worker also re-runs unapplied events every minute (migration 0009 indexes them) |
+| refund | -X | stripe_clearing +X | `stripe:<event id>` (`charge.refunded`: the new part of the cumulative `amount_refunded`; `charge.dispute.created` or `charge.dispute.funds_withdrawn`: the disputed amount, once per dispute, and nothing for an inquiry; at most the purchase in total; the balance may go negative). One that arrives before its purchase is stored unapplied and applied in the purchase's transaction, with these exceptions *(M3)*: each is applied in its own savepoint, and one that fails there is rolled back alone and left to `retry_unapplied` while the purchase commits; a lock wait on the pending rows past `lock_timeout` fails the delivery, which is stored and retried; one an admin resolved before its payment existed is not seen by the purchase and is reopened by `retry_unapplied`'s sweep once the purchase is credited (§7 "Stripe webhook"). The billing worker also re-runs unapplied events every minute (migration 0009 indexes them) |
 | adjustment | +/-X | promo_expense (grant) or revenue (correction) | `admin:adjust:<form token>` (the admin page's adjust-credits form; §4). |
 
 Platform accounts have fixed ids: revenue `...0001`, stripe_clearing `...0002`,
@@ -822,7 +822,8 @@ default API version, to exactly:
 | `checkout.session.async_payment_succeeded` | credit (delayed payment methods) |
 | `checkout.session.async_payment_failed` | stored, `ignored` (nothing was credited) |
 | `charge.refunded` | claw back the new part of the cumulative `amount_refunded` |
-| `charge.dispute.created` | claw back the disputed `amount`, once per dispute |
+| `charge.dispute.created` | claw back the disputed `amount`, once per dispute; an inquiry (dispute `status` `warning_*`: Stripe has withdrawn nothing) -> `ignored` |
+| `charge.dispute.funds_withdrawn` | claw back the disputed `amount`, once per dispute (shared with `charge.dispute.created`: whichever comes first); an inquiry that escalates to a chargeback is taken back here |
 
 Any other type that arrives is stored and marked `ignored`. Snapshot events only (Stripe's
 "thin" events are not supported).
@@ -881,7 +882,7 @@ callers catching `SignatureError` are unchanged.
   `clawed_back_micros <= amount_micros` check; each dispute once).
 - **`retry_unapplied`** (the billing worker, each minute at :50 and once at start), in
   order: (1) the **reopen sweep**: every clawback (`charge.refunded`,
-  `charge.dispute.created`) with `result = 'resolved_by_admin'` whose PaymentIntent now has
+  `charge.dispute.created`, `charge.dispute.funds_withdrawn`) with `result = 'resolved_by_admin'` whose PaymentIntent now has
   a `stripe_payments` row gets `processed_at = NULL`, `result = 'unapplied'`,
   `stale_reported_at = NULL`, `last_error = 'reopened: payment credited after resolve'`
   (rows another transaction holds are skipped until the next run; credit events are never
@@ -944,7 +945,7 @@ start; M3 §5.3): `loom_billing_stripe_webhooks_total{result}` (S2a `signature_m
 S2b `stale_timestamp`); `loom_billing_stripe_webhook_errors_total{status}` (`503`, `500`;
 S2c); `loom_billing_stripe_handler_failures_total{path}` (`webhook`, `retry`,
 `pending_clawback`; counted when a failure makes `error_count` 1; S4);
-`loom_billing_stripe_unapplied_stale_total{type}` (the five subscribed types or `other`;
+`loom_billing_stripe_unapplied_stale_total{type}` (the six subscribed types or `other`;
 S1a); the gauge `loom_billing_stripe_unapplied_stale_events` (unapplied events with
 `stale_reported_at` set; S1b); `loom_billing_stripe_retry_last_success_seconds` (the last
 completed `retry_unapplied` run; S5). `loom_billing_stripe_unapplied_events` stays, as
@@ -1522,5 +1523,7 @@ strings. An unknown id is 404 `model_not_found`.
 - **Disputes won** (`charge.dispute.closed`, status `won`) do not reinstate the credit
   taken back yet; an admin adjustment does (decided for M3, test mode: M3 §15 D5).
   Automatic reinstatement is a live-mode prerequisite (phase1-runpod-plan.md §13, LM6).
-- **Stripe webhook subscriptions**: closed in M3: the endpoint subscribes to the five
-  event types listed in §7 "Stripe webhook".
+- **Stripe webhook subscriptions**: closed in M3: the endpoint subscribes to the
+  event types listed in §7 "Stripe webhook" (six since `charge.dispute.funds_withdrawn` was
+  added; until the live endpoint subscribes to it, an inquiry that escalates to a
+  chargeback takes no credit back).

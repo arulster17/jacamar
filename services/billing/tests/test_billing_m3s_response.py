@@ -450,6 +450,7 @@ SUBSCRIBED_TYPES = (
     "checkout.session.async_payment_failed",
     "charge.refunded",
     "charge.dispute.created",
+    "charge.dispute.funds_withdrawn",
 )
 INITIALISED = (
     (STALE_TOTAL, "type", (*SUBSCRIBED_TYPES, "other")),  # §8.6
