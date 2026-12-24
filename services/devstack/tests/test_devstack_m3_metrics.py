@@ -51,6 +51,7 @@ STRIPE_TYPES = (
     "checkout.session.async_payment_failed",
     "charge.refunded",
     "charge.dispute.created",
+    "charge.dispute.funds_withdrawn",
 )
 
 # name -> (owner, kind, label names the service must export (the dimensions an alarm

@@ -1286,7 +1286,7 @@ clawback whose payment now exists: `UPDATE stripe_events SET processed_at = NULL
 'unapplied', stale_reported_at = NULL, last_error = 'reopened: payment credited after
 resolve' WHERE id IN (SELECT e.id FROM stripe_events e JOIN stripe_payments p ON
 p.payment_intent = e.payload -> 'data' -> 'object' ->> 'payment_intent' WHERE e.result =
-'resolved_by_admin' AND e.type = ANY(<the two clawback types>) ORDER BY e.received_at, e.id
+'resolved_by_admin' AND e.type = ANY(<the three clawback types>) ORDER BY e.received_at, e.id
 FOR UPDATE OF e SKIP LOCKED) RETURNING id` (each id logged at warning). A reopened clawback
 is an ordinary unapplied event: step 2 applies it, or it keeps `last_error`, goes stale
 again (S1a) and waits for a fix. Credit events are never reopened. No lock order is

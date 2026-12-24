@@ -142,7 +142,9 @@ escalates to a chargeback, `charge.dispute.funds_withdrawn` takes the credit bac
 endpoint must be subscribed to that type. An endpoint made with the earlier five types needs
 it added by hand in the Stripe dashboard, **before** the release that ignores inquiries is
 deployed: the older release stores the new type as `ignored` and still takes the credit back
-at `charge.dispute.created`, so nothing is missed or taken twice.
+at `charge.dispute.created`, so nothing is missed or taken twice. After a rollback to an
+older release, check by hand each inquiry that arrived while the newer release ran: the older
+release does not take the credit back if it escalates, so an admin credit adjustment must.
 
 ### Won disputes and refunds after them (T18)
 
