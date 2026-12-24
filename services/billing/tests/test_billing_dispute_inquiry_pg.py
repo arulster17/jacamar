@@ -78,6 +78,32 @@ async def test_events_before_the_purchase_are_applied_with_it(pool):
     assert await refunds(pool, org) == [-1000 * M]
 
 
+async def test_both_chargeback_events_before_the_purchase_take_once(scratch_pool):
+    s = m3s_settings()
+    org, pi, dp = await make_org(scratch_pool), rid("pi_test"), rid("dp_test")
+    events = [dispute(pi, dp, typ, "needs_response") for typ in ("created", "funds_withdrawn")]
+    for ev in events:
+        assert (await process_event(scratch_pool, ev, settings=s)).result == "unapplied"
+
+    async def state() -> tuple[Any, ...]:
+        async with scratch_pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT clawed_back_micros FROM stripe_payments WHERE payment_intent = %s", (pi,)
+            )
+            clawed = await cur.fetchone()
+        rows = [await event_row(scratch_pool, ev["id"]) for ev in events]
+        return clawed, await refunds(scratch_pool, org), rows
+
+    await process_event(scratch_pool, checkout_event(org, 1000, payment_intent=pi), settings=s)
+    after = await state()
+    clawed, taken, rows = after
+    assert clawed == (1000 * M,) and taken == [-1000 * M]
+    assert sorted(r["result"] for r in rows) == ["already_refunded", "refunded"]
+    assert all(r["processed_at"] is not None for r in rows)
+    assert await retry_unapplied(scratch_pool, settings=s) == 0
+    assert await state() == after
+
+
 async def test_a_resolved_withdrawal_is_reopened_once_its_payment_is_credited(scratch_pool):
     s = m3s_settings()
     org, pi, dp = await make_org(scratch_pool), rid("pi_test"), rid("dp_test")
