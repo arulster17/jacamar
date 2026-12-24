@@ -950,7 +950,7 @@ repetition; its two pools start cold too ("Shared windows", next), and a re-run'
 gateway repetition, which follows a shared window, waits the same 65 s.
 
 **Shared windows (§9 item 37).** Rule (b) reads only these, since the owner's decision of
-2026-12-24. The 8B's C10 runs `G0 D0 B0 S0 | B1 D1 G1 S1 | B2 D2 G2 S2`: the nine separate
+2026-12-24 (from which release: item 37, "From which release"). The 8B's C10 runs `G0 D0 B0 S0 | B1 D1 G1 S1 | B2 D2 G2 S2`: the nine separate
 windows as they were, and one shared window S after each repetition. In a shared window one
 client sends to both paths at once, on one clock.
 - *Length and load.* 885 s: 45 s of warm-up, pass 1 of 420 s, pass 2 of 420 s with no pause;
@@ -3572,7 +3572,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | 3 shared windows | Rule (b) and the noise rule, which needs exactly 3 figures | Copied: C10's 3 repetitions |
     | 65 s with no gateway load before a shared window, and before the first gateway repetition of a re-run, which follows one (`GATEWAY_IDLE_S`) | Rule (b): both connection pools start cold; a warm gateway pool would flatter the gateway. The one-a-minute trickle does not count: it runs through all of C10, as before | The gateway's own 60 s idle expiry (`loom_gateway.routing.UPSTREAM_KEEPALIVE_S`) plus 5 s; the 5 s is the operator's pick |
     | 20 s of start lead | The client's program, which must be loaded before its first send | Copied from the direct path (`DIRECT_START_LEAD_S`) |
-    | 60 s in the plan for the wait (`SHARED_WAIT_PLANNED_S`) | C0's plan and the re-run's budget check | An estimate: the wait less the time already planned |
+    | 60 s in the plan for the wait (`SHARED_WAIT_PLANNED_S`) | C0's plan and the re-run's budget check | The approved plan figure, the design's estimate, on the safe side: at most 45 s is waited after the last gateway load request (65 s less the 20 s start lead) |
 
     **The traces.** A second file for the 8B, `chat-sharegpt-8b-shared.jsonl`: 3 traces of
     465 s (45 s of warm-up and 420 s measured), the workload, profile and rate of the
@@ -3624,7 +3624,7 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | V3 | The process started at most 0.5 s late | Else C10 FAILs | The observer's window must cover the load | Copied from `GATEWAY_START_LATE_MAX_S`, with its effect |
     | V4 | The process finished and printed every figure | Else C10 FAILs | The owner: without it there is no gateway measurement | No number: the gateway client's rule |
     | V5 | The client was not saturated; send lag p99 at most 50 ms; its CPU not at 95% of a core for 3 slices of 5 s in a row, the slices covering the window | Else, or a figure missing: invalid | Rule (b): a slow client blurs both paths | Copied from the existing client checks |
-    | V6 | Measured requests that did not end ok: at most 1% on each path over the 3 windows, those cancelled at the drain's end included | Over: a miss, made invalid only by V5 or V11 | The owner: a path that hangs its slowest requests must not look fast | 1%: copied from the error limit of (a) and (c). Counting the cancelled ones is new: no tokens-per-second rule reads these windows |
+    | V6 | Measured requests that did not end ok: at most 1% on each path over the 3 windows, those cancelled at the drain's end included | Over: a miss, made invalid only by V5 or V11. A path's measured requests not counted in a window: (b) is not run, C10 NOT RUN | The owner: a path that hangs its slowest requests must not look fast | 1%: copied from the error limit of (a) and (c). Counting the cancelled ones is new: no tokens-per-second rule reads these windows |
     | V7 | Cached prompt share at most 0.02 on each path, and the gateway's at most 0.01 above the direct path's | The gateway's side: easier. The direct side, or missing: invalid | Rule (b): cache hits on one path make it faster | Copied from the separate pair's checks |
     | V8 | The direct path's new connections at most the gateway's + max(5, 2% of the requests), and at most 0.25 per request | Over: easier. A connection count or a request count missing: invalid | Rule (b): extra handshakes slow the direct path and hide the gateway's cost | Copied from the separate pair's checks |
     | V9 | No gateway load for at least 60 s before the window | Less, or missing: easier | Rule (b): a warm gateway pool. The driver waits 65 s, so this should not fire | The gateway's 60 s idle expiry |
@@ -3635,8 +3635,8 @@ answer recorded in 19 (2026-12-10: the probe pod).
     V3 and V4 keep the hard side the gateway client has today. The price: a crash of the
     test client costs the session, about $2.55 (ESTIMATE).
 
-    *The two misses.* A path over the 1% limit is a miss. When every window ran and sent what
-    it was given, it is a miss even without a TTFT figure on that path (none of its requests
+    *The two misses.* A path over the 1% limit is a miss. When every window ran, sent what it
+    was given and has its counts, it is a miss even without a TTFT figure on that path (none of its requests
     ended ok, for example). Only a reason of V5 (the client) or V11 (the gateway container's
     CPU record) makes this miss invalid, as only the client and missing measurements do for
     the error misses of (a) and (c); a reason of V7, V8 or V10 never does. (b)'s TTFT miss is
@@ -3664,6 +3664,9 @@ answer recorded in 19 (2026-12-10: the probe pod).
       side); one event loop reports its lag once per path.
     - V6 is judged over the 3 windows together. A window's own entry shows that window's
       counts.
+    - A window that ran but whose record has no count of a path's measured requests is not
+      read as 0 of 0: (b) is not run, as when V1 is not recorded (the operator's choice, the
+      strict side: missing data never counts as a pass). The driver always records the counts.
     - The rehearsal records V7 and V10 and does not apply them, because the pair's cache and
       loop-lag guards are treated so there. It does not gate V6; that reason goes into
       `like_for_like`. Every other check applies there. With no TTFT figure in its window, (b)
@@ -3803,6 +3806,18 @@ answer recorded in 19 (2026-12-10: the probe pod).
       over loopback sockets against a stand-in engine and a stand-in gateway. It measures
       real time, so it is a `perf` test.
 
+    One test of the design's list was not built as a repo test: "(a), (c), c2, (r) and the
+    error limits give the same results on the stored 547bffd facts, before and after." That
+    session's figures are in no tracked record. What stands in for it:
+    - `test_nothing_in_the_shared_windows_moves_another_rule` and the never-looser loop
+      (`test_devstack_m4_load_c10_gates.py`), which compare on made-up facts.
+    - A one-off comparison of 2026-12-24, the operator's report, not a repo test: the stored
+      report of 547bffd's first session, re-judged from its per-request records with the code
+      before and after this item's change (without item 38's). The gates of (a), (c), c2, (r),
+      the error limits and the bare arm, every noise term but (b)'s, and those rules' states
+      were identical. (b) is "not run" for that report under the new code, because it has no
+      shared window; its stored verdict stays.
+
     What no free test shows: the real gateway process under a fault that depends on the
     request rate, or whether it has one; the real pod network with TLS; vLLM.
 
@@ -3845,6 +3860,15 @@ answer recorded in 19 (2026-12-10: the probe pod).
     **Stored verdicts stay.** The first session on 547bffd stays C10 INCONCLUSIVE. The
     stored FAILs that missed (b) stand: 24324b4, a0f7154, e231259 and the 70B on ac675c6.
     The new form cannot be computed on any of them: none has a shared window.
+
+    **From which release** (2026-12-24, the operator's reading). The new rule (b), the shared
+    windows, the 17,940 s box, the $6.1673 plan and the earlier last start apply from the
+    first release that carries this change. A session on 547bffd or on any earlier release,
+    whenever it runs, is run and judged by the rule (b) and the numbers of its own release
+    (nine windows, (b) from the separate windows, the 11,610 s box, the $4.1277 plan, its own
+    last start), and that verdict stands. This rests on the owner's order of
+    2026-12-24T03:55:34.677Z, exact in part: "a second 8B runs on 547bffd as is first and if
+    it passes the PR waits for the next release".
 
     **Not established.**
     - How a real pod behaves with both paths in one window. The first real shared window is
