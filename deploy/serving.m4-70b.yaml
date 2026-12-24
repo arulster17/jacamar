@@ -13,9 +13,10 @@ spend:
   # owner's decision of 2026-12-22, item 35). Who needs it: the manager; it is the only
   # check on the creates the manager starts itself. The wake is admitted: it reserves the
   # listed $8.78/h x lease_ttl_s 1200 s / 3600 = 2.9267 (loom_poolmgr.spend.guard_allows),
-  # and C0 admits a 70B only while the new work's spend is at most 33.50 - 28.798 = 4.702
-  # (m4_session.TRACK_CAP_USD), so in December, with M4's $20.84 (read on 2026-12-22),
-  # 20.84 + 4.702 + 2.9267 = 28.469 <= 50. It does not keep a lost manager inside the
+  # and C0 admits a 70B only while the 70B track's spend is at most 33.50 - 28.798 = 4.702
+  # (m4_session.TRACK_CAP_USD, on hold until the design of the 70B's shared windows is in),
+  # so in December, with M4's $20.84 (read on 2026-12-22) and the 8B track's whole 11,
+  # 20.84 + 11 + 4.702 + 2.9267 = 39.469 <= 50. It does not keep a lost manager inside the
   # serving balance: one orphaned 70B pod's reaper tail is 9.24 x 9000 s / 3600 = 23.10, on
   # top of a last own create at up to 50 - 2.9267. The prepaid balance, at most $50 at C0,
   # is then the only bound (that RunPod stops pods at $0 is not measured). C0 refuses any

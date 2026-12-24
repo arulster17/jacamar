@@ -1588,13 +1588,14 @@ def test_a_refused_runs_host_pod_whose_terminate_failed_is_kept_with_that_fact(
 
 
 def serving_row(usd: str) -> PodRow:
-    """A finished 8B pod that cost `usd` (one hour at that rate), after M4's start."""
+    """A finished 70B pod that cost `usd` (one hour at that rate), after the start: the
+    smoke spends under the 70B track's cap, which counts no 8B pod (2026-12-24)."""
     return PodRow(
-        id="r8b",
-        model_id="qwen3-8b",
+        id="r70b",
+        model_id="llama-3.3-70b-instruct-fp8",
         state="terminated",
         created_at=T0,
-        pod_id="p8b",
+        pod_id="p70b",
         cost_per_hr_micros=int(Decimal(usd) * 1_000_000),
         terminated_at=T0 + dt.timedelta(hours=1),
     )
@@ -1604,11 +1605,11 @@ NOW = T0 + dt.timedelta(hours=5)
 
 
 def test_the_first_smoke_run_may_start_with_two_caps_held_out() -> None:
-    # The 8B's open cap: $52.50 - 2 x $1.25 = $50.00; at it, the first run may start.
+    # The open cap: $52.50 - 2 x $1.25 = $50.00; at it, the first run may start.
     v = m4.smoke_room_verdict([serving_row("50.00")], M4Start(started_at=T0), NOW)
     assert v.ok and v.smoke_runs_left == 2
     doc = v.to_json()
-    assert (doc["new_work_to_date_usd"], doc["held_out_usd"], doc["refused"]) == (
+    assert (doc["track_to_date_usd"], doc["held_out_usd"], doc["refused"]) == (
         "50.0000",
         "2.5000",
         None,
@@ -1616,7 +1617,7 @@ def test_the_first_smoke_run_may_start_with_two_caps_held_out() -> None:
 
 
 def test_a_refused_run_is_not_held_out_so_the_next_run_can_be_stopped() -> None:
-    # The 8B took M4 to $50.00 (its open cap, $52.50 - 2 x $1.25); one refused run of
+    # Pods took the track to $50.00 (its open cap, $52.50 - 2 x $1.25); one refused run of
     # $0.30 then leaves $50.30 + 2 x $1.25 = $52.80 > $52.50: stop and report, though no
     # counted run has run.
     refused = SmokeRun("smoke-run-1", Decimal("0.30"), ({"pod": "p1", "reason": "misplaced"},))

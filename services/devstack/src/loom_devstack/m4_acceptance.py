@@ -6,13 +6,13 @@ Runs on the box in the one-shot compose service `acceptance` (`loom-deploy accep
 --driver m4 -- run --phase 8b ...`, started detached; a dropped SSM session ends only the
 log follow), and on the operator's laptop for C3's other-IP probe (`--external`):
 
-    loom-m4-acceptance plan --phase 8b|70b       # estimate vs the new work's open cap;
+    loom-m4-acceptance plan --phase 8b|70b       # estimate vs the track's open cap;
         # exit 3 = refused
     loom-m4-acceptance plan --phase 70b --before-fp8-smoke [--fp8-smoke-record <path> ...] \\
         [--fp8-smoke-refused <path> ...]
         # before each FP8 smoke run of the new work (its own two, spec §9 item 39): at most 2
-        # counted runs, after a pass only for a new release (§9 answer 21), and the new
-        # work's to-date + $1.25 x counted runs left within the 70B track's cap; exit 3 = stop
+        # counted runs, after a pass only for a new release (§9 answer 21), and the 70B
+        # track's to-date + $1.25 x counted runs left within the 70B track's cap; exit 3 = stop
     loom-m4-acceptance rehearse                 # mode m3, mock backend, free (§3 step 1)
     loom-m4-acceptance run --phase 8b --other-ip <ip> --c3-csr <base64> \\
         [--only c1,c4] [--json <path>]
@@ -59,17 +59,20 @@ mode (the money step; refused by `loom-deploy` in mode m3), then `teardown` afte
 (`teardown` in mode m4 exits 1 by design: C18 checks the mode m3). There is no `verdict`
 command (deleted with the owner's answer of 2026-12-21, spec §9 item 33): M4's verdict ran
 on 2026-12-16 ("M4 FAILED (exit 1)", its `m4-verdict.json` and sha256 on record), and only
-release ac675c6's code reproduces it; what passes the new work as a whole is decided later,
-with the 70B track.
+release ac675c6's code reproduces it. What passes the new work: M4 is recorded as passed when
+the 8B and the 70B have each passed every item in a full session on the release that ships (the
+owner's decision of 2026-12-24, spec §9 item 40); a docs PR records it, no command here.
 
 `run` also needs `--elastic-ip` (`loom-deploy acceptance --driver m4` passes it) and waits
 at most 300 s for a MANUAL step. One driver at a time (`<acceptance dir>/m4.lock`).
 
 The driver runs the new work (spec §9 items 32 and 33), not M4: its cap is the track's
 (`m4_session.TRACK_CAP_USD`: the 8B track's $11, the owner's answer of 2026-12-20; the 70B
-track's $33.50, the owner's answer of 2026-12-24, spec §9 item 39); its open cap is that cap −
-the new work's to-date (both tracks' pods), less $1.25 for each counted FP8 smoke run still
-allowed in the 70B track (none held out in the 8B track). The serving file's guard must be
+track's $33.50, the owner's answer of 2026-12-24, spec §9 item 39, on hold until the
+design of the 70B's shared windows is in); its open cap is that cap − the track's own to-date
+(`track_to_date_micros`: the 8B track's pods, or the 70B's pods and the FP8 smoke runs; a pod
+of neither model counts in both), less $1.25 for each counted FP8 smoke run still allowed in
+the 70B track (none held out in the 8B track). The serving file's guard must be
 exactly `m4_session.TRACK_GUARD_USD`, $50.00 for both, in any month (the owner's
 decisions of 2026-12-22, spec §9 item 35, and of 2026-12-24, item 39), and a paid start
 whose session could run past the end of the current UTC month is refused
@@ -177,7 +180,7 @@ from loom_devstack.m4_session import (
     companion_join_s,
     expected_items,
     held_smoke_runs,
-    m4_to_date_micros,
+    new_work_to_date_micros,
     not_run_stop,
     open_cap_micros,
     redact,
@@ -185,6 +188,7 @@ from loom_devstack.m4_session import (
     track_cap_micros,
     track_cap_text,
     track_of,
+    track_to_date_micros,
     usd,
     usd_micros,
 )
@@ -451,7 +455,8 @@ class PlanVerdict:
     phase: str
     session_s: float  # planned, re-runs included, at most the time box
     estimate_micros: int  # max(session_s + lease_ttl_s, reaper tail) at the price ceiling
-    to_date_micros: int  # the new work's to-date (never M4's)
+    to_date_micros: int  # the track's own to-date (`track_to_date_micros`; never M4's)
+    new_work_micros: int  # the whole new work's, for the record; no cap counts it
     open_cap_micros: int
     smoke_runs_left: int  # FP8 smoke runs held out (0 in the 8B track)
     # The phase's track's cap; None: the owner has not set it: refused.
@@ -474,7 +479,8 @@ class PlanVerdict:
             "track": track,
             "session_s": self.session_s,
             "estimate_usd": usd(self.estimate_micros),
-            "new_work_to_date_usd": usd(self.to_date_micros),
+            "track_to_date_usd": usd(self.to_date_micros),
+            "new_work_to_date_usd": usd(self.new_work_micros),
             "open_cap_usd": usd(self.open_cap_micros),
             "cap_usd": None if self.cap_micros is None else usd(self.cap_micros),
             "cap_reason": TRACK_CAP_REASON.get(track, TRACK_NOT_SET),
@@ -497,10 +503,10 @@ def plan_verdict(
     """§3, §6: the session's planned length (its steps, C10's re-runs, at most the time
     box) plus `lease_ttl_s`, but at least the reaper's tail (`REAPER_TAIL_S`, 2.5 h: a
     wake whose manager is lost before the container starts, §6 "Lost manager"), at the
-    phase's price ceiling, must fit in the new work's open cap (the track's cap, $11 for
-    the 8B track and $33.50 for the 70B's, − the new work's to-date, − $1.25 for each counted
-    FP8 smoke run still allowed in the 70B track). A track with no cap (`TRACK_NOT_SET`) is
-    always refused.
+    phase's price ceiling, must fit in the track's open cap (the track's cap, $11 for
+    the 8B track and $33.50 for the 70B's, − that track's to-date, `track_to_date_micros`,
+    − $1.25 for each counted FP8 smoke run still allowed in the 70B track). A track
+    with no cap (`TRACK_NOT_SET`) is always refused.
     `smoke_runs` are the runs given on the command line (the 70B's): added to the ones
     `start` records."""
     steps = session_steps(phase, selected)
@@ -515,12 +521,8 @@ def plan_verdict(
     )
     if smoke_runs:
         start = start.with_runs(smoke_runs)
-    to_date = m4_to_date_micros(
-        list(rows),
-        started_at=start.started_at,
-        smoke_micros=start.smoke_micros,
-        now=now,
-    )
+    rows = list(rows)
+    to_date = track_to_date_micros(phase, rows, start, now)
     left = held_smoke_runs(phase, start)
     cap = track_cap_micros(phase)
     return PlanVerdict(
@@ -528,6 +530,7 @@ def plan_verdict(
         session_s,
         estimate,
         to_date,
+        new_work_to_date_micros(rows, start, now),
         open_cap_micros(to_date, smoke_runs_left=left, cap_micros=cap or 0),
         left,
         cap,
@@ -538,7 +541,9 @@ def plan_verdict(
 class SmokeRoomVerdict:
     """§3's stop rules before an FP8 smoke run (§9 answers 20 and 21): may one more start?"""
 
-    to_date_micros: int  # M4-to-date: serving pods + every smoke run so far, refused too
+    # The 70B track's to-date: its serving pods + every smoke run so far, refused too.
+    to_date_micros: int
+    new_work_micros: int  # the whole new work's, for the record; no cap counts it
     smoke_runs_left: int  # counted runs not yet used (refused runs are not counted)
     # Why no counted run may start on this release (`M4Start.next_smoke_refusal`: two
     # counted runs, a pass on this release, a result or commit not recorded); None: one may.
@@ -577,7 +582,7 @@ class SmokeRoomVerdict:
         elif not self.ok:
             total = usd(self.to_date_micros + self.held_micros)
             why = (
-                f"to-date {usd(self.to_date_micros)} + ${FP8_SMOKE_CAP_USD} x"
+                f"the 70B track's to-date {usd(self.to_date_micros)} + ${FP8_SMOKE_CAP_USD} x"
                 f" {self.smoke_runs_left} run(s) still allowed = {total}"
                 f" > ${usd(self.cap_micros or 0)}: stop and report to the owner (§3, §9 answer 20)"
             )
@@ -589,7 +594,8 @@ class SmokeRoomVerdict:
             "work": NEW_WORK,
             "track": "70b",
             "release": self.release,
-            "new_work_to_date_usd": usd(self.to_date_micros),
+            "track_to_date_usd": usd(self.to_date_micros),
+            "new_work_to_date_usd": usd(self.new_work_micros),
             "fp8_smoke_runs_left": self.smoke_runs_left,
             "held_out_usd": usd(self.held_micros),
             "cap_usd": None if self.cap_micros is None else usd(self.cap_micros),
@@ -611,22 +617,21 @@ def smoke_room_verdict(
     (`M4Start.next_smoke_refusal`, §9 answer 21, the owner's "One more after a pass"):
     at most two counted runs in all, and after a pass only for a new release (the box's
     release differs from the commit the passed run was made on), read from the bench's
-    records only. Then the money: M4-to-date
-    (the serving pods since M4's start, and every smoke run so far as given, a run refused
-    before its engine started too) + $1.25 x the counted runs still allowed must be at
-    most the cap (`M4_CAP_USD`, $52.50 since 2026-12-11; $35 before). A refused run is
+    records only. Then the money: the 70B track's to-date
+    (the 70B's serving pods since the new work's start, and every smoke run so far as given, a
+    run refused before its engine started too; never the 8B's pods, the owner's answer of
+    2026-12-24) + $1.25 x the counted runs still allowed must be at most the 70B track's cap
+    (`TRACK_CAP_USD`; in M4 it was M4-to-date and `M4_CAP_USD`). A refused run is
     not one of the two (§9 answer 20), so its cost is not held out ahead: without this
-    check, refused runs could take M4 past the cap before the 70B's C0. Who needs it: the
-    owner, whose cap for M4 must hold by plan. The $1.25 is the smoke's cap
-    (`FP8_SMOKE_CAP_USD`, `runbook-runpod.md`), the cap the driver's (`M4_CAP_USD`); both
-    are §3's own numbers, not new ones. After a pass on an older
+    check, refused runs could pass the cap before the 70B's C0. Who needs it: the
+    owner, whose cap must hold by plan. The $1.25 is the smoke's cap
+    (`FP8_SMOKE_CAP_USD`, `runbook-runpod.md`). After a pass on an older
     release one counted run may still start, so its $1.25 is still held out (r = 1)."""
     given = start.with_runs(smoke_runs)
-    to_date = m4_to_date_micros(
-        list(rows), started_at=given.started_at, smoke_micros=given.smoke_micros, now=now
-    )
+    rows = list(rows)
     return SmokeRoomVerdict(
-        to_date,
+        track_to_date_micros("70b", rows, given, now),
+        new_work_to_date_micros(rows, given, now),
         given.smoke_runs_left,
         given.next_smoke_refusal(release),
         release,
@@ -1405,8 +1410,8 @@ def check_before_70b(
 ) -> list[str]:
     """§3 step 4: the 70B only after every 8B gate passed, on the same release
     (`check_session_report`: every 8B item PASS, recomputed from its items, its C5b cut
-    under 6 MB); and M4's start recorded, or the 8B's spend would drop out of
-    M4-to-date."""
+    under 6 MB); and the new work's start recorded, or no pod would count in any
+    to-date."""
     out = []
     if eight_b is None:
         out.append("no 8B report (m4-8b.json): the 70B runs only after the 8B passed")
@@ -1419,7 +1424,7 @@ def check_before_70b(
         ]
     if start.started_at is None:
         out.append(
-            f"{START_FILE} has no started_at: the new work's to-date would leave out the 8B's spend"
+            f"{START_FILE} has no started_at: the new work's to-date would count no pod's spend"
         )
     return out
 
@@ -1615,7 +1620,8 @@ def c0(ctx: SessionCtx, res: ItemResult) -> None:
     res.numbers.update(
         release=ctx.report.release,
         work=NEW_WORK,
-        new_work_to_date_usd=usd(plan.to_date_micros),
+        track_to_date_usd=usd(plan.to_date_micros),
+        new_work_to_date_usd=usd(plan.new_work_micros),
         open_cap_usd=usd(plan.open_cap_micros),
         deposits=[d.to_json() for d in start.deposits],
         memory=memory_numbers(),
@@ -2907,8 +2913,8 @@ def _session(args: argparse.Namespace, phase: str, table: ItemTable | None) -> i
         say(json.dumps(v.to_json(), indent=2))
         if not v.ok:
             say(
-                "refused: the plan does not fit the new work's open cap (the"
-                f" {track_of(phase)} track's ${track_cap_text(phase)}) (exit 3)"
+                "refused: the plan does not fit the open cap (the"
+                f" {track_of(phase)} track's cap ${track_cap_text(phase)}) (exit 3)"
             )
             return 3
     restore = install_signals(ctx)
@@ -2968,9 +2974,11 @@ def _teardown(args: argparse.Namespace, table: ItemTable | None, phase: str) -> 
 # There is no `verdict` command (the owner's answer of 2026-12-21, "Delete it
 # (Recommended)", spec §9 item 33): M4's verdict ran on 2026-12-16 ("M4 FAILED (exit 1)";
 # its `m4-verdict.json` and sha256 are on record in docs/phase1-m4-acceptance.md), and only
-# release ac675c6's code reproduces it. What passes the new work as a whole is decided
-# later, with the 70B track (the owner's answer of 2026-12-21, "Later, with the 70B track
-# (Recommended)"); each session's own report and exit code judge every item.
+# release ac675c6's code reproduces it. What passes the new work: M4 is recorded as passed when
+# the 8B and the 70B have each passed every item in a full session on the release that ships
+# (the owner's decision of 2026-12-24, spec §9 item 40, which replaced the answer of
+# 2026-12-21, "Later, with the 70B track (Recommended)"); a docs PR records it. Each session's
+# own report and exit code judge every item.
 
 
 def cmd_c18_look(args: argparse.Namespace, clock: Any = None) -> int:
@@ -3232,7 +3240,7 @@ def parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(dest="command", required=True)
     plan = sub.add_parser(
-        "plan", help="estimate vs the new work's open cap; exit 3 = refused", allow_abbrev=False
+        "plan", help="estimate vs the track's open cap; exit 3 = refused", allow_abbrev=False
     )
     plan.add_argument("--phase", choices=("8b", "70b"), required=True)
     plan.add_argument(

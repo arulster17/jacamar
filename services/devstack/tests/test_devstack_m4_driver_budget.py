@@ -56,10 +56,20 @@ HOUR = dt.timedelta(hours=1)
 REPO = Path(__file__).resolve().parents[3]
 
 
-def row(pod: str, price: int, created: dt.datetime, ended: dt.datetime | None = None) -> PodRow:
+MODEL_70B = "llama-3.3-70b-instruct-fp8"
+
+
+def row(
+    pod: str,
+    price: int,
+    created: dt.datetime,
+    ended: dt.datetime | None = None,
+    *,
+    model: str = "qwen3-8b",
+) -> PodRow:
     return PodRow(
         id=pod,
-        model_id="qwen3-8b",
+        model_id=model,
         state="terminated" if ended else "ready",
         created_at=created,
         pod_id=pod,
@@ -229,7 +239,7 @@ def test_require_budget_refuses_and_records(
 ) -> None:
     hypothetical_70b_track(monkeypatch)
     ctx, k = make_ctx(tmp_path, phase="70b", start=M4Start(started_at=T0 - 10 * HOUR))
-    k.platform.rows.append(row("old", 37_500_000, T0 - 10 * HOUR, T0 - 9 * HOUR))
+    k.platform.rows.append(row("old", 37_500_000, T0 - 10 * HOUR, T0 - 9 * HOUR, model=MODEL_70B))
     k.platform.add_row("pod70", model="llama-3.3-70b-instruct-fp8", price=PRICE_70B, ready=True)
     # Open cap 52.50 - 37.50 - 2 x 1.25 = $12.50; C10 (900 s) + 1200 s at $9.24/h = $5.39:
     # fits.
@@ -250,7 +260,7 @@ def test_the_ratio_price_70b_stops_near_the_spec_point(
 ) -> None:
     """§3: with the 70B up at $9.24/h the rule stops the run at cap − 1200 s x $9.24/h
     less the step: at $52.50, the smoke recorded and one counted run still held out ($1.25,
-    §9 answer 21), $52.50 - $1.25 - $3.08 = $48.17 M4-to-date for a 0 s step."""
+    §9 answer 21), $52.50 - $1.25 - $3.08 = $48.17 to date for a 0 s step."""
     hypothetical_70b_track(monkeypatch)
     start = M4Start(
         started_at=T0 - 10 * HOUR,
@@ -260,9 +270,9 @@ def test_the_ratio_price_70b_stops_near_the_spec_point(
     ctx, k = make_ctx(tmp_path, phase="70b", start=start)
     k.platform.add_row("pod70", model="llama-3.3-70b-instruct-fp8", price=PRICE_70B, ready=True)
     ok_spend = 52_500_000 - 930_000 - 1_250_000 - 3_080_000  # exactly fits
-    k.platform.rows.append(row("old", ok_spend, T0 - 10 * HOUR, T0 - 9 * HOUR))
+    k.platform.rows.append(row("old", ok_spend, T0 - 10 * HOUR, T0 - 9 * HOUR, model=MODEL_70B))
     ctx.require_budget("edge", 0)
-    k.platform.rows[-1] = row("old", ok_spend + 1, T0 - 10 * HOUR, T0 - 9 * HOUR)
+    k.platform.rows[-1] = row("old", ok_spend + 1, T0 - 10 * HOUR, T0 - 9 * HOUR, model=MODEL_70B)
     with pytest.raises(SessionStop):
         ctx.require_budget("edge", 0)
 
@@ -319,7 +329,7 @@ def test_plan_refuses_with_exit_3_when_m4_to_date_is_high(
         fp8_smoke_runs=[SmokeRun("r1", Decimal("1.19"))],
         fp8_smoke_passed=True,
     )
-    spent = [row("p", 30_000_000, T0 - 5 * HOUR, T0 - 4 * HOUR)]
+    spent = [row("p", 30_000_000, T0 - 5 * HOUR, T0 - 4 * HOUR, model=MODEL_70B)]
     v = m4.plan_verdict("70b", m4.run_order("70b"), spent, start, T0, lease_ttl_s=1200)
     assert not v.ok  # 30 + 1.19 + 1.25 (one counted run still held out) + 28.798 > 52.50
     doc = v.to_json()
@@ -363,7 +373,9 @@ def test_the_plan_is_the_box_or_the_reaper_tail(
         (m4.select_items(phase, "c13,c14"), short, Decimal(edge_short)),
     ):
         for spent_usd, ok in ((edge, True), (edge + Decimal("0.000001"), False)):
-            spent = [row("p", usd_micros(spent_usd), T0 - 5 * HOUR, T0 - 4 * HOUR)]
+            model = m4.MODEL_OF[phase]  # the phase's own pods: each cap counts its track's
+            created, ended = T0 - 5 * HOUR, T0 - 4 * HOUR
+            spent = [row("p", usd_micros(spent_usd), created, ended, model=model)]
             v = m4.plan_verdict(phase, items, spent, start, T0, lease_ttl_s=1200, smoke_runs=smoke)
             assert v.estimate_micros == usd_micros(tail)
             assert v.ok is ok

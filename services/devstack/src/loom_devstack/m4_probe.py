@@ -107,8 +107,8 @@ Money. Three bounds, all checked before the first create:
 - The new work's 8B track (since 2026-12-20; in M4 it was M4's $52.50 cap and its smoke
   hold-out): the track's cap (`m4_session.TRACK_CAP_USD`, $11, the owner's answer of
   2026-12-20, one number for the trial pod and the 8B sessions) and its open cap (the cap -
-  the new work's to-date; no FP8 smoke money held out). The probe's plan is
-  priced as `plan` prices a session: the 8B's price ceiling ($1.16/h) x max(time box +
+  the 8B track's to-date, 70B money never in it; no FP8 smoke money held out). The probe's
+  plan is priced as `plan` prices a session: the 8B's price ceiling ($1.16/h) x max(time box +
   lease_ttl_s, the reaper's tail of 2.5 h). `ctx.require_budget` runs before every step,
   as in a session. The serving guard (`monthly_cap_usd`, exactly
   `m4_session.TRACK_GUARD_USD`, $50.00, in any month: the owner's decision of 2026-12-22,
@@ -138,8 +138,8 @@ Money. Three bounds, all checked before the first create:
   probe's pod is the driver's own wake create. The owner decides that window's case
   before the run; no answer on record covers it. (If only the driver dies and the
   manager lives, the manager's idle stop ends the pod; not measured.)
-- The pod's spend lands in `serving_pods`, as a session's does, so M4 to date (and every
-  later C0 and C18) counts it.
+- The pod's spend lands in `serving_pods`, as a session's does, so the 8B track's to-date (and
+  every later 8B C0, and C18) counts it.
 
 The time box (`--time-box-min`, default 90 min, `PROBE_TIME_BOX_S`) runs from the first
 create, as a session's does (`SessionCtx.time_box_s`). Who needs it: the cap arithmetic
@@ -213,10 +213,11 @@ from loom_devstack.m4_session import (
     SessionStop,
     billed_micros,
     held_smoke_runs,
-    m4_to_date_micros,
+    new_work_to_date_micros,
     open_cap_micros,
     redact,
     track_cap_micros,
+    track_to_date_micros,
     usd,
     usd_micros,
 )
@@ -504,12 +505,10 @@ def money_check(
     """The probe's money before any pod (module docstring, "Money"). Returns the record
     and the problems (any problem refuses the probe)."""
     problems: list[str] = []
-    to_date = m4_to_date_micros(
-        list(rows), started_at=start.started_at, smoke_micros=start.smoke_micros, now=now
-    )
+    to_date = track_to_date_micros(PROBE_PHASE, rows, start, now)
     # The new work's 8B track (the owner's $11 of 2026-12-20, one number for the trial pod
-    # and the 8B sessions); no FP8 smoke money held out. With no start recorded yet the new
-    # work has spent nothing (to-date 0): the probe may be its first paid start, and then
+    # and the 8B sessions); no FP8 smoke money held out. With no start recorded yet the
+    # track has spent nothing (to-date 0): the probe may be its first paid start, and then
     # records the start and its baseline after the balance read (`probe_preflight`).
     left = held_smoke_runs(PROBE_PHASE, start)
     cap = track_cap_micros(PROBE_PHASE)
@@ -525,11 +524,11 @@ def money_check(
         )
     if plan.cap_micros > open_cap:
         problems.append(
-            f"the probe's cap ${usd(plan.cap_micros)} > the new work's open cap ${usd(open_cap)}"
+            f"the probe's cap ${usd(plan.cap_micros)} > the 8B track's open cap ${usd(open_cap)}"
         )
     if m4_est > open_cap:
         problems.append(
-            f"the probe priced by a session's rule ${usd(m4_est)} > the new work's open cap"
+            f"the probe priced by a session's rule ${usd(m4_est)} > the 8B track's open cap"
             f" ${usd(open_cap)}"
         )
     if probe_est > plan.cap_micros:
@@ -547,7 +546,8 @@ def money_check(
         "lease_ttl_s": lease_ttl_s,
         "work": NEW_WORK,
         "cap_usd": None if cap is None else usd(cap),
-        "new_work_to_date_usd": usd(to_date),
+        "track_to_date_usd": usd(to_date),
+        "new_work_to_date_usd": usd(new_work_to_date_micros(rows, start, now)),
         "fp8_smoke_runs_left": left,
         "open_cap_usd": usd(open_cap),
         "rule_estimate_usd": usd(m4_est),
@@ -769,6 +769,7 @@ def probe_preflight(ctx: SessionCtx, plan: ProbePlan, report: dict[str, Any]) ->
         PROBE_PHASE,
         plan.time_box_s,
         m4_est,
+        usd_micros(money["track_to_date_usd"]),
         usd_micros(money["new_work_to_date_usd"]),
         usd_micros(money["open_cap_usd"]),
         held_smoke_runs(PROBE_PHASE, start),
@@ -2009,14 +2010,8 @@ def run_probe(
             report["spend"] = {
                 "probe_accrual_usd": usd(probe_spent_micros(rows, since, now)),
                 "source": "serving_pods: the manager's price x seconds, not RunPod's bill",
-                "new_work_to_date_usd": usd(
-                    m4_to_date_micros(
-                        rows,
-                        started_at=ctx.start.started_at,
-                        smoke_micros=ctx.start.smoke_micros,
-                        now=now,
-                    )
-                ),
+                "track_to_date_usd": usd(track_to_date_micros(PROBE_PHASE, rows, ctx.start, now)),
+                "new_work_to_date_usd": usd(new_work_to_date_micros(rows, ctx.start, now)),
             }
         except Exception as e:
             report["spend"] = {"error": f"{type(e).__name__}"}
