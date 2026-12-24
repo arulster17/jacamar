@@ -1,13 +1,16 @@
 """C10's load client, both paths (docs/phase1-m4-spec.md §5 "Load test", §9 Q10 and Q14): one
 program, run as its own process for every repetition of either path, so both paths are
 measured by the same client with the same pacing, timing points and lag accounting (the
-user's decision D3, c3, 2026-12-09). `loom-m4-acceptance` pipes it on stdin:
+user's decision D3, c3, 2026-12-09); or, in a shared window, as one process that loads both
+paths at once. `loom-m4-acceptance` pipes it on stdin:
 
     python - c10-direct <run id>              # a direct repetition (M4_DATA below); JSON
     python - c10-gateway <run id>             # a gateway repetition
     python - c10-direct-preflight <run id>    # 3 sequential streams: reuse, TCP_INFO, salt
     python - c10-gateway-preflight <run id>   # 3 sequential streams through the gateway
-    python - c10-direct-stop <run id>         # stop a repetition of that run id (either path)
+    python - c10-shared <run id>              # a shared window: both paths at once
+    python - c10-shared-preflight <run id>    # both paths' preflights in the shared form
+    python - c10-direct-stop <run id>         # stop a run of that run id (any of the above)
 
 - The direct path runs in the poolmgr container (`PoolmgrExec.module`): the Lab's requests
   at the Lab's times, sent straight to the pod's proxy with the manager's client
@@ -21,6 +24,11 @@ user's decision D3, c3, 2026-12-09). `loom-m4-acceptance` pipes it on stdin:
   their bodies as the Lab's, through `http://gateway:8080/v1` with the tenant's key.
   Before 2026-12-09 this generator ran inside the driver's process, next to its observer
   threads.
+- A shared window (`c10-shared`) runs in the poolmgr container: one process, one event loop
+  and one clock, running two of the open loops below together, one per path, over the same
+  window. Each loop has its own address, credential, connection pool (its own transport)
+  and request list, given to it as that path's own block of the data, so no code holds a
+  request that could go either way.
 
 The generator is the bench's open loop (`run_open_loop`, which keeps its connections
 alive) on both paths; this module adds the transport (`TimingTransport`) that times each
@@ -46,6 +54,36 @@ B's with the paired direct repetition's; on the gateway path it is information o
 request_timeout_s, max_inflight, rate_req_s, gpus, cache_salt, start_at_unix. For
 `c10-gateway`: base_url, api_key and the same others, without url, server_name, token and
 cache_salt. For the preflights: those of their path with requests (3).
+
+`M4_DATA` for `c10-shared`: two blocks and the fields both loops share, each of which is
+given once, at the top, and never in a block:
+
+    {"gateway": {base_url, api_key, model, requests, arrivals, max_inflight, rate_req_s},
+     "direct": {url, server_name, token, cache_salt, model, requests, arrivals,
+                max_inflight, rate_req_s},
+     duration_s, warmup_s, drain_timeout_s, request_timeout_s, gpus, start_at_unix,
+     pass_split_s}
+
+`pass_split_s` is where pass 2 begins, in s from the loops' t0 as `arrivals` are (the
+warm-up is part of it). Every field is required. For `c10-shared-preflight`: `{"gateway":
+{...}, "direct": {...}}`, each block that path's own preflight data (its address and
+credential fields, the salt, model, requests (1), request_timeout_s). In both modes a
+block without its path's address and credential fields (the direct block's salt too), or
+with one of the other path's, is refused: the tenant's key never goes to the pod, nor the
+pod's token or the salt to the gateway.
+
+The output of `c10-shared`: `shared` (true); `gateway` and `direct`, each what a repetition
+of that path prints from its own records and transport (`outcome`), plus
+`pass_ttft_p95_ms` (the TTFT p95, as the summary's, of the measured requests scheduled
+before `pass_split_s` and of those from it: a list of two, None for a pass without one)
+and `not_ok_by_status` (the measured requests that did not end ok, those cancelled at the
+drain's end included, which `failed_by_status` leaves out); `t0_ms` (each loop's t0 by
+path, in ms from the process's own start of the window, `t0_unix`, bounded as
+`request_rows` does; None when unknown) and `t0_gap_ms` (how far apart they are, None when
+either is unknown); `t0_unix`, `start_late_s`, and the process's CPU slices `cpu_pct` and
+`cpu_t` (the same lists are in both blocks: there is one process). The output of
+`c10-shared-preflight`: `shared` (true) and each path's preflight output by path. One loop
+that raises cancels the other and fails the process: never one path's figures alone.
 
 Stop and bounds: the process writes `/tmp/loom-m4-c10-<run id>.pid` (0600) before its
 heavy imports, then checks for `/tmp/loom-m4-c10-<run id>.stop`, at the start and every
@@ -75,7 +113,7 @@ import sys
 import time
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -88,6 +126,16 @@ STOP_WAIT_S = 10.0
 MAX_ERRORS = 5
 RUN_ID = re.compile(r"^[a-z0-9-]{8,64}$")
 PATHS = ("direct", "gateway")
+# A shared window's data (`shared_blocks`): the fields only that path's block holds, and
+# those both loops share.
+OWN_FIELDS = {
+    "direct": ("url", "server_name", "token", "cache_salt"),
+    "gateway": ("base_url", "api_key"),
+}
+SHARED_FIELDS = (
+    "duration_s", "warmup_s", "drain_timeout_s", "request_timeout_s", "gpus", "start_at_unix",
+    "pass_split_s",
+)  # fmt: skip
 # The request id has two headers (the owner's decision 3 of 2026-12-20, "Keep it internal"):
 # the direct path sends the pod the one the gateway sends it upstream (loom_gateway.proxy's
 # upstream request, unchanged), and the gateway path reads the gateway's answer header (a
@@ -446,6 +494,12 @@ def _ms_at(v: float | None) -> float | None:
     return None if v is None else round(v * 1000, 3)
 
 
+def _t0_bounds(transport: Any) -> list[float]:
+    """(transport start - the record's send offset) of each request the transport saw, each
+    an upper bound of its open loop's t0 (`perf_counter` s); the smallest is the t0 used."""
+    return [s.sent - s.record.sent_at_s for s in transport.samples if s.record is not None]
+
+
 def request_rows(records: list[Any], transport: Any) -> dict[str, Any]:
     """A row per request (`REQUEST_FIELDS`), times in ms from the open loop's t0. The
     transport's times are `perf_counter` instants; the loop's t0 is not handed out, so it
@@ -459,7 +513,7 @@ def request_rows(records: list[Any], transport: Any) -> dict[str, Any]:
     (`m4_c10_judge.direct_a_ttft`, §9 item 28), otherwise information only (on the gateway
     path, the round trip to the gateway on the Docker bridge)."""
     by_rec = {id(s.record): s for s in transport.samples if s.record is not None}
-    offsets = [s.sent - s.record.sent_at_s for s in transport.samples if s.record is not None]
+    offsets = _t0_bounds(transport)
     t0 = min(offsets) if offsets else None
 
     def at(v: float | None) -> float | None:
@@ -609,6 +663,37 @@ def outcome(
     }
 
 
+def shared_extras(records: list[Any], pass_split_s: float) -> dict[str, Any]:
+    """What a path's block of a shared window holds beside `outcome`: the TTFT p95 of each
+    pass (the summary's own figure, over that pass's measured requests) and the measured
+    requests that did not end ok, by status, the ones cancelled at the drain's end too."""
+    from loom_bench.metrics.summary import summarize_run
+
+    measured = [r for r in records if not r.warmup]
+    passes = (
+        [r for r in measured if r.scheduled_at_s < pass_split_s],
+        [r for r in measured if r.scheduled_at_s >= pass_split_s],
+    )
+    not_ok = Counter(
+        f"{r.status.value} {r.http_status}" for r in measured if r.status.value != "ok"
+    )
+    return {
+        # The window and the GPU count do not enter a TTFT.
+        "pass_ttft_p95_ms": [summarize_run(p, window_s=1.0, gpus=1).ttft_ms.p95 for p in passes],
+        "not_ok_by_status": dict(sorted(not_ok.items())),
+    }
+
+
+def shared_starts(transports: dict[str, Any], tstart: float) -> dict[str, Any]:
+    """Each loop's t0 (ms from `tstart`) as `request_rows` bounds it, and their gap."""
+    t0 = {path: min(_t0_bounds(t), default=None) for path, t in transports.items()}
+    gateway, direct = t0["gateway"], t0["direct"]
+    return {
+        "t0_ms": {path: None if v is None else _ms_at(v - tstart) for path, v in t0.items()},
+        "t0_gap_ms": None if gateway is None or direct is None else _ms_at(abs(gateway - direct)),
+    }
+
+
 # ---------------------------------------------------------------------------- runs
 
 
@@ -631,17 +716,39 @@ async def _watch_stop(run_id: str, pid_dir: str, task: asyncio.Task[Any]) -> Non
             return
 
 
-async def _rep(run_id: str, d: dict[str, Any], pid_dir: str, ssl_context: Any) -> dict[str, Any]:
-    from loom_bench.loadgen.native import run_open_loop
-
-    loop = asyncio.get_running_loop()
+def _cancel_on_sigterm() -> None:
+    """SIGTERM cancels the current task."""
     me = asyncio.current_task()
     assert me is not None
     # Not on Windows (the tests); the stop marker still works there.
     with contextlib.suppress(NotImplementedError, RuntimeError, AttributeError):
-        loop.add_signal_handler(signal.SIGTERM, me.cancel)
-    requests = prepared(d)
-    transport = build_transport(d, int(d["max_inflight"]), ssl_context)
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, me.cancel)
+
+
+@dataclass
+class _Window:
+    """When a run's load started, and the process's CPU slices while it ran."""
+
+    tstart: float  # `perf_counter`
+    t0_unix: float
+    start_late_s: float
+    cpu: list[tuple[float, float]]
+
+    def times(self) -> dict[str, float]:
+        return {"t0_unix": round(self.t0_unix, 3), "start_late_s": round(self.start_late_s, 3)}
+
+
+async def _run_window(
+    run_id: str,
+    d: dict[str, Any],
+    pid_dir: str,
+    transports: Sequence[Any],
+    load: Callable[[], Awaitable[Any]],
+) -> tuple[Any, _Window]:
+    """Waits for `start_at_unix`, then runs `load` under the stop marker's watch, the CPU
+    slices and the hard deadline, and closes the transports."""
+    me = asyncio.current_task()
+    assert me is not None
     duration, drain = float(d["duration_s"]), float(d["drain_timeout_s"])
     start_at = float(d.get("start_at_unix") or time.time())
     while time.time() < start_at:
@@ -650,37 +757,128 @@ async def _rep(run_id: str, d: dict[str, Any], pid_dir: str, ssl_context: Any) -
         await asyncio.sleep(min(STOP_POLL_S, max(0.0, start_at - time.time())))
     start_late_s = max(0.0, time.time() - start_at)
     t0_unix = time.time()
-    tstart = time.perf_counter()
-    cpu: list[tuple[float, float]] = []
+    window = _Window(time.perf_counter(), t0_unix, start_late_s, [])
     helpers = [
-        asyncio.create_task(_cpu_slices(tstart, cpu)),
+        asyncio.create_task(_cpu_slices(window.tstart, window.cpu)),
         asyncio.create_task(_watch_stop(run_id, pid_dir, me)),
     ]
     try:
         async with asyncio.timeout(duration + drain + DEADLINE_SLACK_S):
-            result = await run_open_loop(
-                base_url(d),
-                requests,
-                [float(a) for a in d["arrivals"]],
-                duration_s=duration,
-                warmup_s=float(d["warmup_s"]),
-                max_inflight=int(d["max_inflight"]),
-                drain_timeout_s=drain,
-                request_timeout_s=float(d["request_timeout_s"]),
-                model=str(d["model"]),
-                load_value=float(d["rate_req_s"]),
-                transport=transport,
-                api_key=d.get("api_key") or None,
-                loop_lag=True,
-            )
+            result = await load()
     finally:
         for h in helpers:
             h.cancel()
         await asyncio.gather(*helpers, return_exceptions=True)
-        await transport.aclose()
-    out = outcome(result, transport, tstart, d, cpu)
-    out.update(t0_unix=round(t0_unix, 3), start_late_s=round(start_late_s, 3))
+        for transport in transports:
+            await transport.aclose()
+    return result, window
+
+
+async def _open_loop(d: dict[str, Any], requests: list[Any], transport: Any) -> Any:
+    """The bench's open loop over one path's data."""
+    from loom_bench.loadgen.native import run_open_loop
+
+    return await run_open_loop(
+        base_url(d),
+        requests,
+        [float(a) for a in d["arrivals"]],
+        duration_s=float(d["duration_s"]),
+        warmup_s=float(d["warmup_s"]),
+        max_inflight=int(d["max_inflight"]),
+        drain_timeout_s=float(d["drain_timeout_s"]),
+        request_timeout_s=float(d["request_timeout_s"]),
+        model=str(d["model"]),
+        load_value=float(d["rate_req_s"]),
+        transport=transport,
+        api_key=d.get("api_key") or None,
+        loop_lag=True,
+    )
+
+
+async def _rep(run_id: str, d: dict[str, Any], pid_dir: str, ssl_context: Any) -> dict[str, Any]:
+    from loom_bench.loadgen import native  # noqa: F401  # imported before the start, not at it
+
+    _cancel_on_sigterm()
+    requests = prepared(d)
+    transport = build_transport(d, int(d["max_inflight"]), ssl_context)
+    result, window = await _run_window(
+        run_id, d, pid_dir, [transport], lambda: _open_loop(d, requests, transport)
+    )
+    out = outcome(result, transport, window.tstart, d, window.cpu)
+    out.update(window.times())
     return out
+
+
+async def _both(
+    gateway: Coroutine[Any, Any, Any], direct: Coroutine[Any, Any, Any]
+) -> dict[str, Any]:
+    """Both paths' work at once, by path. One that raises cancels the other, and its own
+    exception is raised once both have ended."""
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tasks = {"gateway": tg.create_task(gateway), "direct": tg.create_task(direct)}
+    except ExceptionGroup as e:
+        raise e.exceptions[0] from None
+    return {path: t.result() for path, t in tasks.items()}
+
+
+async def _shared(
+    run_id: str,
+    d: dict[str, Any],
+    blocks: dict[str, dict[str, Any]],
+    pid_dir: str,
+    ssl_context: Any,
+) -> dict[str, Any]:
+    from loom_bench.loadgen import native  # noqa: F401  # imported before the start, not at it
+
+    _cancel_on_sigterm()
+    split = float(d["pass_split_s"])
+    gateway, direct = blocks["gateway"], blocks["direct"]
+    gateway_requests, direct_requests = prepared(gateway), prepared(direct)
+    transports = {
+        "gateway": build_transport(gateway, int(gateway["max_inflight"])),
+        "direct": build_transport(direct, int(direct["max_inflight"]), ssl_context),
+    }
+    results, window = await _run_window(
+        run_id,
+        d,
+        pid_dir,
+        list(transports.values()),
+        lambda: _both(
+            _open_loop(gateway, gateway_requests, transports["gateway"]),
+            _open_loop(direct, direct_requests, transports["direct"]),
+        ),
+    )
+    out: dict[str, Any] = {"shared": True}
+    for path, transport in transports.items():
+        out[path] = {
+            **outcome(results[path], transport, window.tstart, blocks[path], window.cpu),
+            **shared_extras(results[path].records, split),
+        }
+    out.update(shared_starts(transports, window.tstart))
+    out.update(window.times())
+    out.update({k: out["gateway"][k] for k in ("cpu_pct", "cpu_t")})  # the process's
+    return out
+
+
+def _run_stoppable(
+    run_id: str, pid_dir: str, run: Callable[[], Coroutine[Any, Any, dict[str, Any]]]
+) -> dict[str, Any]:
+    """`run` in an event loop of its own, with the pid file and the stop marker around it:
+    `{"stopped": true}` when stopped before or during it, else what it returns."""
+    pid = pid_path(run_id, pid_dir)
+    _write_private(pid, f"{os.getpid()}\n")
+    try:
+        if stop_requested(run_id, pid_dir):
+            return {"stopped": True}
+        try:
+            return asyncio.run(run())
+        except asyncio.CancelledError:
+            return {"stopped": True}
+    finally:
+        for path in (pid, stop_path(run_id, pid_dir)):
+            with contextlib.suppress(OSError):
+                os.unlink(path)
 
 
 def run_rep(
@@ -688,19 +886,17 @@ def run_rep(
 ) -> dict[str, Any]:
     """One repetition (`c10-direct` or `c10-gateway`, by its data): `{"stopped": true}`
     when stopped before or during it, else the outcome."""
-    pid = pid_path(run_id, pid_dir)
-    _write_private(pid, f"{os.getpid()}\n")
-    try:
-        if stop_requested(run_id, pid_dir):
-            return {"stopped": True}
-        try:
-            return asyncio.run(_rep(run_id, d, pid_dir, ssl_context))
-        except asyncio.CancelledError:
-            return {"stopped": True}
-    finally:
-        for path in (pid, stop_path(run_id, pid_dir)):
-            with contextlib.suppress(OSError):
-                os.unlink(path)
+    return _run_stoppable(run_id, pid_dir, lambda: _rep(run_id, d, pid_dir, ssl_context))
+
+
+def run_shared(
+    run_id: str, d: dict[str, Any], *, pid_dir: str = PID_DIR, ssl_context: Any = None
+) -> dict[str, Any]:
+    """One shared window (`c10-shared`; the module docstring has its data and output):
+    `{"stopped": true}` when stopped before or during it. `ssl_context` is the direct
+    path's."""
+    blocks = shared_blocks(d, SHARED_FIELDS)
+    return _run_stoppable(run_id, pid_dir, lambda: _shared(run_id, d, blocks, pid_dir, ssl_context))
 
 
 async def _preflight(d: dict[str, Any], salt: str | None, ssl_context: Any) -> dict[str, Any]:
@@ -742,19 +938,16 @@ async def _preflight(d: dict[str, Any], salt: str | None, ssl_context: Any) -> d
     }
 
 
-def preflight(run_id: str, d: dict[str, Any], *, ssl_context: Any = None) -> dict[str, Any]:
-    """`c10-direct-preflight` or `c10-gateway-preflight` (by its data): the requests one
-    after the other (on the direct path with the repetition's salt), through the same code
-    as a repetition. When the salted requests are refused with a 400, one more without the
-    salt tells whether the salt was the reason."""
+async def _path_preflight(d: dict[str, Any], ssl_context: Any) -> dict[str, Any]:
+    """One path's preflight (`preflight`)."""
     from loom_bench.client import openai_stream
     from loom_bench.loadgen import native
 
     salt = d.get("cache_salt") or None
-    out = asyncio.run(_preflight(d, salt, ssl_context))
+    out = await _preflight(d, salt, ssl_context)
     out["cache_salt"] = "accepted" if out["ok"] == out["requests"] else "unknown"
     if out["ok"] < out["requests"] and 400 in out["statuses"] and salt:
-        bare = asyncio.run(_preflight(dict(d, requests=d["requests"][:1]), None, ssl_context))
+        bare = await _preflight(dict(d, requests=d["requests"][:1]), None, ssl_context)
         out["cache_salt"] = "refused" if bare["ok"] == 1 else "unknown"
     # The poolmgr image's bench must be this release's: the drain after [DONE] and the
     # keep-alive setting (an older one pays a handshake per request).
@@ -764,6 +957,27 @@ def preflight(run_id: str, d: dict[str, Any], *, ssl_context: Any = None) -> dic
     out["bench_records"] = hasattr(openai_stream, "CURRENT_RECORD")
     out["path"] = path_of(d)
     return out
+
+
+def preflight(run_id: str, d: dict[str, Any], *, ssl_context: Any = None) -> dict[str, Any]:
+    """`c10-direct-preflight` or `c10-gateway-preflight` (by its data): the requests one
+    after the other (on the direct path with the repetition's salt), through the same code
+    as a repetition. When the salted requests are refused with a 400, one more without the
+    salt tells whether the salt was the reason."""
+    return asyncio.run(_path_preflight(d, ssl_context))
+
+
+async def _shared_preflight(blocks: dict[str, dict[str, Any]], ssl_context: Any) -> dict[str, Any]:
+    out = await _both(
+        _path_preflight(blocks["gateway"], None), _path_preflight(blocks["direct"], ssl_context)
+    )
+    return {"shared": True, **out}
+
+
+def shared_preflight(run_id: str, d: dict[str, Any], *, ssl_context: Any = None) -> dict[str, Any]:
+    """`c10-shared-preflight`: each path's `preflight`, both at once in one event loop, each
+    with a pool of its own, as a shared window."""
+    return asyncio.run(_shared_preflight(shared_blocks(d), ssl_context))
 
 
 def _data_of(data: Any, path: str) -> dict[str, Any]:
@@ -776,11 +990,32 @@ def _data_of(data: Any, path: str) -> dict[str, Any]:
     return dict(data)
 
 
+def shared_blocks(data: Any, shared: Sequence[str] = ()) -> dict[str, dict[str, Any]]:
+    """Each path's own block of a shared mode's data, with the `shared` fields of the top
+    level (and nothing else of it) added. Refused: a block that is missing or not its
+    path's, lacks one of its path's own fields, or holds one of the other path's (a
+    credential must never reach the other side) or a `shared` one (given once)."""
+    if not isinstance(data, dict):
+        raise TypeError("M4_DATA is not an object")
+    common = {k: data[k] for k in shared}
+    out = {}
+    for path, other in (("gateway", "direct"), ("direct", "gateway")):
+        block = _data_of(data.get(path), path)
+        if not all(block.get(k) for k in OWN_FIELDS[path]):
+            raise ValueError("a block lacks a field of its path")
+        if any(k in block for k in (*OWN_FIELDS[other], *shared)):
+            raise ValueError("a block holds a field that is not its own")
+        out[path] = {**block, **common}
+    return out
+
+
 MODES = {
     "c10-direct": ("rep", "direct"),
     "c10-gateway": ("rep", "gateway"),
     "c10-direct-preflight": ("preflight", "direct"),
     "c10-gateway-preflight": ("preflight", "gateway"),
+    "c10-shared": ("rep", "shared"),
+    "c10-shared-preflight": ("preflight", "shared"),
 }
 
 
@@ -788,7 +1023,7 @@ def main(argv: list[str], data: Any) -> int:
     if len(argv) != 2 or not RUN_ID.match(argv[1]):
         sys.stderr.write(
             "usage: python - c10-direct|c10-gateway|c10-direct-preflight"
-            "|c10-gateway-preflight|c10-direct-stop <run id>\n"
+            "|c10-gateway-preflight|c10-shared|c10-shared-preflight|c10-direct-stop <run id>\n"
         )
         return 2
     mode, run_id = argv
@@ -798,6 +1033,10 @@ def main(argv: list[str], data: Any) -> int:
     try:
         if mode == "c10-direct-stop":
             out = stop(run_id)
+        elif mode == "c10-shared":
+            out = run_shared(run_id, data)
+        elif mode == "c10-shared-preflight":
+            out = shared_preflight(run_id, data)
         elif MODES[mode][0] == "rep":
             out = run_rep(run_id, _data_of(data, MODES[mode][1]))
         else:
