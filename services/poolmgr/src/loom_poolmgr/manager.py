@@ -742,7 +742,11 @@ class PoolManager:
         try:
             now = self.clock()
             self.metrics.ca_expiry.set(self._ca_left(now))
-            await self._admin_commands(now)
+            try:
+                await self._admin_commands(now)
+            except RedisError as e:
+                # The rest of the tick keeps pods leased and ends those that must end.
+                log.warning("reading the admin commands failed: %s", _describe(e))
             if now >= self._gateway_cert_next:
                 try:
                     self._gateway_cert(now, at_start=False)
@@ -1190,7 +1194,12 @@ class PoolManager:
     async def _reconcile_model(self, model: str, now: float, budget: _Budget) -> None:
         served = self.config.models[model]
         pods = self._model_pods(model)
-        wake = bool(await self.redis.exists(wake_key(model)))
+        try:
+            wake = bool(await self.redis.exists(wake_key(model)))
+        except RedisError as e:
+            # Demand unknown: this tick neither creates nor drains (for idleness) a pod.
+            log.warning("reading the wake key of %s failed: %s", model, _describe(e))
+            return
         if wake:
             self._last_demand[model] = now
         ready = sorted(
