@@ -3,7 +3,7 @@
 Measurement only: nothing here ships, nothing here is a test, and it never runs in `ci`.
 The workflow `.github/workflows/a1-podproxy-load.yml` runs on a push to the branch
 `a1-podproxy-load` that changes a file other than a `.md`. `plan.json`'s `mode` picks what runs: `smoke`
-(short windows, to debug the harness) or `counted` (three full jobs). `PLAN.md` fixes the
+(short windows, to debug the harness), `counted` (three full jobs) or `profile`. `PLAN.md` fixes the
 counted matrix, the formulas and the validity limits.
 
 The question: of the time the direct path (client, pod proxy, engine) takes over the bare
@@ -17,6 +17,13 @@ path (client, engine), how much is the proxy's, at the 70B's load and at the 8B'
 | `a1_run.py` | one job: pinning, processes, `/proc` samples, the matrix |
 | `a1_analyze.py` | the figures, the validity check, the tables; run on several `summary.json`: the jobs side by side, every planned condition listed (FAILED or MISSING if not there; exit 1 then) |
 | `shape_70b.json`, `shape_8b.json` | per request: arrival, token counts, the engine's times (numbers only) |
+
+Mode `profile` (one job, about 13 minutes) is another question: where the proxy's CPU per
+relayed chunk goes. `a1_profile.py` runs the 70B shape, direct arm, stamps off, and reads the
+proxy by turns alone, under py-spy (Python stacks) and under perf (system calls, libraries);
+a last repetition under cProfile gives exact call counts (its times are distorted). Artifact:
+`profile.md`, `profile.json`, and in `profile/<repetition>/` the raw stacks of both profilers.
+`python a1_profile.py <artifact folder>` aggregates them again.
 
 Every process stamps `CLOCK_MONOTONIC`, one clock for the whole host.
 

@@ -35,21 +35,22 @@ FRAME = re.compile(r"^(?P<func>.*) \((?P<file>[^()]*?)(?::(?P<line>\d+))?\)$")
 PER_REQUEST = "per-request work"
 WAIT = "(select's poll line: waiting or epoll_wait)"
 
-# Which part of a fix would remove each item. 1A: an own network backend for httpcore; 1B: a
-# raw asyncio engine client; "stays": the item is there with either.
+# Which fix would remove each item (an upper bound: what replaces it is not free). 1A: an own
+# network backend for httpcore; 1B: a raw asyncio engine client that also passes the engine's
+# chunk framing through; "stays": there with either.
 ITEMS = {
-    "TLS write: encrypt (SSL_write)": "stays",
-    "TLS write: asyncio sslproto's Python": "stays",
-    "client socket send()": "stays",
-    "engine socket recv()": "stays",
-    "asyncio transport read callback": "stays",
     "epoll_ctl: resume/pause_reading per read": "1A, 1B",
-    "timeout per read: fail_after, timer": "1A, 1B",
-    "anyio stream read path": "1A, 1B",
+    "timeout per read: fail_after, scope, timer": "1A, 1B",
+    "anyio stream read path (event, guard, queue)": "1A, 1B",
     "httpcore's network backend (read wrapper)": "1A, 1B",
     "h11 client side: parse the engine's chunks": "1B",
     "httpcore + httpx generator layers": "1B",
-    "h11 server side: framing for the client": "stays",
+    "h11 server side: frame the chunk again": "1B",
+    "engine socket recv()": "stays",
+    "asyncio transport read callback": "stays",
+    "TLS write: encrypt (SSL_write)": "stays",
+    "TLS write: asyncio sslproto's Python": "stays",
+    "client socket send()": "stays",
     "proxy's own code (pump)": "stays",
     "StreamWriter write/drain": "stays",
     "asyncio loop (_run_once, Handle._run)": "stays",
@@ -58,17 +59,20 @@ ITEMS = {
     PER_REQUEST: "per request",
     "everything else": "?",
 }
+TIMEOUT = "timeout per read: fail_after, scope, timer"
+LOOP = "asyncio loop (_run_once, Handle._run)"
 
 
 # ------------------------------------------------------------------------ one sample -> item
 
 
 def parse(stack: str) -> list[tuple[str, str, int]]:
+    """Root first: (function without its class, file, line)."""
     out = []
     for frame in stack.split(";"):
         m = FRAME.match(frame)
         if m:
-            out.append((m["func"], m["file"], int(m["line"] or 0)))
+            out.append((m["func"].rsplit(".", 1)[-1], m["file"], int(m["line"] or 0)))
         else:
             out.append((frame, "", 0))
     return out
@@ -81,94 +85,82 @@ def item(frames: list[tuple[str, str, int]], text: Any) -> str:
         return "everything else"
     func, file, line = py[-1]
     src = text(file, line)
-    if file.endswith("/selectors.py") and func == "select":
-        return WAIT if ".poll(" in src else "select() outside the poll line"
     names = {f[0] for f in py}
-    files = [f[1] for f in py]
 
     def has(part: str) -> bool:
-        return any(part in f for f in files)
+        return any(part in f[1] for f in py)
 
+    if file.endswith("/selectors.py") and func == "select":
+        return WAIT if ".poll(" in src else "select() outside the poll line"
     if has("/logging/__init__.py"):
         return "logging"
-    own = [f[0] for f in py if f[1].endswith("loom_podproxy/proxy.py")]
-    # A request's own work runs in the connection's task or in `watch`; a chunk's in `pump`,
-    # in the engine socket's read callback and in the loop.
-    if own and "pump" not in own and "watch" not in own and own != ["serve"]:
-        if set(own) - {"main", "serve"}:
-            return PER_REQUEST
-    if "watch" in own and "pump" not in own:
+    # A request's own work runs in the connection's task, in `watch` or in a TLS read; a
+    # chunk's in `pump`, in the engine socket's read callback and in the loop.
+    own = {f[0] for f in py if f[1].endswith("loom_podproxy/proxy.py")} - {"main", "serve"}
+    if "pump" not in own and (own or has("/asyncio/sslproto.py")):
         return PER_REQUEST
-    if has("/asyncio/sslproto.py") and "write" not in names:
-        return PER_REQUEST  # handshakes and reads of requests
+    if "pump" in own and names & {"aclose", "_response_closed", "connect_tcp"}:
+        return PER_REQUEST
     if names & {"resume_reading", "pause_reading"}:
         return "epoll_ctl: resume/pause_reading per read"
-    if func in ("call_at", "call_later") or (
-        file.endswith("/asyncio/events.py")
-        and any(
-            f[0] in ("__init__", "cancel", "__lt__")
-            and i
-            and py[i - 1][0] in ("call_at", "call_later", "__exit__", "cancel", "_run_once")
-            for i, f in enumerate(py)
-        )
-        and func != "_run"
-    ):
-        if func != "__init__" or "call_at" in names:
-            return "timeout per read: fail_after, timer"
-    if has("/anyio/_core/_tasks.py") and not has("/anyio/abc/"):
-        return "timeout per read: fail_after, timer"
-    if names & {
-        "fail_after",
-        "__enter__",
-        "__exit__",
-        "_timeout",
-        "_restart_cancellation_in_parent",
-    }:
-        k = next((f for f in reversed(py) if f[0] in
-                  ("fail_after", "__enter__", "__exit__", "_timeout")), None)  # fmt: skip
-        if k and ("/anyio/" in k[1]) and "receive" not in names:
-            return "timeout per read: fail_after, timer"
-    if file.endswith("/contextlib.py"):
-        who = py[-2][1] if len(py) > 1 else ""
-        call = text(who, py[-2][2]) if len(py) > 1 else ""
-        if "fail_after" in call or "fail_after" in "".join(names):
-            return "timeout per read: fail_after, timer"
-    if file.endswith("/asyncio/base_events.py") and func == "_run_once":
-        if "_scheduled" in src or "timer" in src.lower() or "heap" in src:
-            return "timeout per read: fail_after, timer"
-        return "asyncio loop (_run_once, Handle._run)"
+    if names & {"fail_after", "fail_at", "call_at", "call_later", "_timer_handle_cancelled"}:
+        return TIMEOUT
+    if file.endswith("/asyncio/events.py") and func == "__lt__":
+        return TIMEOUT  # the timer heap
+    if func == "_run_once":
+        return TIMEOUT if "_scheduled" in src or "timer" in src.lower() else LOOP
     if has("/asyncio/sslproto.py"):
         if ".send(" in src and file.endswith("/selector_events.py"):
             return "client socket send()"
-        if "_sslobj.write(" in src or (file.endswith("/ssl.py") and func == "write"):
+        if file.endswith("/ssl.py") or "_sslobj.write(" in src:
             return "TLS write: encrypt (SSL_write)"
         return "TLS write: asyncio sslproto's Python"
-    if file.endswith("/asyncio/selector_events.py"):
-        if ".recv(" in src:
-            return "engine socket recv()"
-        return "asyncio transport read callback"
     if has("/h11/"):
         return (
-            "h11 client side: parse the engine's chunks" if has("/httpcore/")
-            else "h11 server side: framing for the client"
-        )  # fmt: skip
+            "h11 client side: parse the engine's chunks"
+            if has("/httpcore/")
+            else "h11 server side: frame the chunk again"
+        )
+    # A context manager's own frames belong to the `with` line that uses them.
+    k = len(py) - 1
+    while k > 0 and (py[k][1].endswith("/contextlib.py") or py[k][0] == "map_exceptions"):
+        k -= 1
+    user = text(py[k][1], py[k][2])
+    if "fail_after(" in user:
+        return TIMEOUT
     if has("/anyio/"):
-        return "anyio stream read path"
-    if (
-        "/httpcore/_backends/" in file
-        or file.endswith("/httpcore/_exceptions.py")
-        or (file.endswith("/contextlib.py") and "read" in names)
-    ):
+        scope = {"_timeout", "_restart_cancellation_in_parent", "_deliver_cancellation", "cancel"}
+        if names & scope or ("receive" not in names and "data_received" not in names):
+            return TIMEOUT  # CancelScope.__enter__ and __exit__
+        return "anyio stream read path (event, guard, queue)"
+    if "/httpcore/_backends/" in py[k][1]:
         return "httpcore's network backend (read wrapper)"
     if has("/httpcore/") or has("/httpx/"):
         return "httpcore + httpx generator layers"
+    if has("/asyncio/selector_events.py"):
+        return "engine socket recv()" if ".recv(" in src else "asyncio transport read callback"
     if file.endswith("/asyncio/streams.py"):
         return "StreamWriter write/drain"
-    if file.endswith("loom_podproxy/proxy.py"):
+    if "pump" in own:
         return "proxy's own code (pump)"
     if "/asyncio/" in file:
-        return "asyncio loop (_run_once, Handle._run)"
+        return LOOP
     return "everything else"
+
+
+def loops_own(frames: list[tuple[str, str, int]], src: str) -> bool:
+    """Whether a sample is in Python code that uvloop has its own compiled version of (loop,
+    transports, timers, selector, TLS protocol), without the calls that stay under it: the
+    socket's send and recv, SSL_write and SSL_read, epoll."""
+    path = next((f[1] for f in reversed(frames) if f[1].endswith(".py")), "")
+    if any(c in src for c in ("_sock.send(", "_sock.recv", "_sslobj.", ".poll(")):
+        return False
+    if any(c in src for c in ("_selector.register(", "_selector.unregister(")):
+        return False
+    return path.endswith(
+        ("/asyncio/base_events.py", "/asyncio/selector_events.py", "/asyncio/events.py",
+         "/asyncio/sslproto.py", "/selectors.py", "/ssl.py")
+    )  # fmt: skip
 
 
 def aggregate(raw: str, source: dict[str, str] | None = None) -> Json:
@@ -183,24 +175,28 @@ def aggregate(raw: str, source: dict[str, str] | None = None) -> Json:
 
     items: Counter[str] = Counter()
     leaves: Counter[tuple[str, str]] = Counter()
+    uvloop = 0
     for ln in raw.splitlines():
         stack, _, count = ln.rpartition(" ")
         if not stack:
             continue
         frames = parse(stack)
-        for f, p, n in frames:
-            if p.endswith(".py"):
-                text(p, n)
+        for _, path, n in frames:
+            if path.endswith(".py"):
+                text(path, n)
         name = item(frames, text)
         items[name] += int(count)
         py = [f for f in frames if f[1].endswith(".py")]
         f = py[-1] if py else frames[-1]
+        if name != WAIT and loops_own(frames, text(f[1], f[2])):
+            uvloop += int(count)
         leaves[name, f"{f[0]} ({'/'.join(f[1].split('/')[-2:])}:{f[2]})  {text(f[1], f[2])}"] += (
             int(count)
         )
     return {
         "samples": sum(items.values()),
         "waiting": items.pop(WAIT, 0),
+        "in_code_uvloop_replaces": uvloop,
         "items": dict(items.most_common()),
         "leaves": [[a, b, n] for (a, b), n in leaves.most_common(250)],
         "source": seen,
@@ -226,7 +222,7 @@ def aggregate_perf(script: str) -> Json:
         call = next((m[1] for r in rows if (m := SYSCALL.search(r))), None)
         leaf = rows[0].split(" ", 1)[1]
         dso = leaf.rsplit("(", 1)[-1].rstrip(")")
-        in_kernel = "kernel" in dso or dso.startswith("[") and "vdso" not in dso
+        in_kernel = "kernel" in dso or (dso.startswith("[") and "vdso" not in dso)
         if call:
             groups[f"syscall {call}"] += 1
         elif in_kernel:
@@ -337,6 +333,8 @@ def finish(windows: Json, spy: Json, perf: Json) -> Json:
     return {
         "unprofiled_us_per_chunk": base,
         "items": rows,
+        "uvloop_replaces_share": (1 - wait) * spy["in_code_uvloop_replaces"] / n,
+        "uvloop_replaces_us": (1 - wait) * base * spy["in_code_uvloop_replaces"] / n,
         "by_fix_share": dict(by),
         "by_fix_us": {k: v * base for k, v in by.items()},
         "perf_share": {k: v / perf["samples"] for k, v in perf["groups"].items()},
@@ -361,6 +359,10 @@ def table(name: str, d: Json) -> str:
             f"| {r['goes_with']} |"
         )
     out.append(f"\nby fix, us per chunk: { {k: round(v, 1) for k, v in f['by_fix_us'].items()} }")
+    out.append(
+        f"in asyncio's own Python (what uvloop has compiled; it overlaps the items above): "
+        f"{100 * f['uvloop_replaces_share']:.1f}%, {f['uvloop_replaces_us']:.1f} us per chunk"
+    )
     out += ["\n| perf group | share % | us per chunk |", "|---|---|---|"]
     for k, v in list(f["perf_share"].items())[:20]:
         out.append(f"| {k} | {100 * v:.1f} | {f['perf_us'][k]:.2f} |")
@@ -388,7 +390,12 @@ def load(path: Path) -> Any:
 
 def report(out: Path) -> str:
     """Everything again from the files in the artifact."""
-    text = ["## A1 profile: the released pod proxy at the 70B shape, direct arm, stamps off\n"]
+    text = [
+        "## A1 profile: the released pod proxy at the 70B shape, direct arm, stamps off\n",
+        "Shares and us per chunk are COMPUTED: share of samples x the CPU per chunk of the "
+        "windows with no profiler. 'client waiting for a CPU' in `invalid` is expected: the "
+        "profilers run on the client's CPU. No latency of this mode is a result.\n",
+    ]
     summary = json.loads((out / "summary.json").read_text())
     text.append(
         f"CPU: {summary['meta']['cpu_model']}; {json.dumps(summary['meta']['proxy']['versions'])}\n"
