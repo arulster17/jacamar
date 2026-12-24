@@ -1,0 +1,64 @@
+# Check A2 (free, diagnosis only): CPU cost of one streamed chunk in vLLM v0.30.0, by usage
+# form. Runs on a push to its own branch only. See scripts/a2_vllm_usage_chunk/README.md.
+name: a2-vllm-usage-chunk
+on:
+  push:
+    branches: [a2-vllm-usage-chunk]
+
+permissions:
+  contents: read
+
+env:
+  VLLM_COMMIT: ced6857afa0ea7b2e3f0846a62e1394e90f15607 # v0.30.0, the pinned image's build commit
+
+jobs:
+  time-chunk:
+    name: time-chunk (${{ matrix.replica }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3] # three identical jobs, each on its own runner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: vLLM source at the pinned commit, outside the repo checkout
+        run: |
+          src="$RUNNER_TEMP/vllm-src"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/vllm-project/vllm.git "$VLLM_COMMIT"
+          git -C "$src" checkout -q --detach FETCH_HEAD
+          got="$(git -C "$src" rev-parse HEAD)"
+          echo "vllm HEAD: $got"
+          test "$got" = "$VLLM_COMMIT"
+          test -z "$(git -C "$src" status --porcelain)"
+      - name: Python 3.12 and the two light dependencies
+        run: |
+          uv venv -q -p /usr/bin/python3.12 "$RUNNER_TEMP/venv"
+          uv pip install -p "$RUNNER_TEMP/venv/bin/python" --only-binary :all: \
+            --exclude-newer 2026-09-21T22:45:00Z pydantic==2.13.5 pydantic-core==2.46.5
+      - name: The machine
+        run: |
+          lscpu
+          uname -srm
+          uptime
+          "$RUNNER_TEMP/venv/bin/python" -VV
+          uv pip list -p "$RUNNER_TEMP/venv/bin/python"
+      - name: Micro timing
+        run: |
+          mkdir "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
+          "$RUNNER_TEMP/venv/bin/python" -I "$GITHUB_WORKSPACE/scripts/a2_vllm_usage_chunk/a2_time_chunk.py" \
+            --source "$RUNNER_TEMP/vllm-src" --passes 10 --streams 100 --warmup 10 \
+            --out "$RUNNER_TEMP/run/a2.json" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: a2-${{ matrix.replica }}
+          path: ${{ runner.temp }}/run/a2.json
+          retention-days: 30
+          if-no-files-found: error
