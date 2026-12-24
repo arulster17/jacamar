@@ -3942,8 +3942,9 @@ answer recorded in 19 (2026-12-10: the probe pod).
     process rules", Scan key and trial pod): a release with it needs the release scan and,
     where the spec asks for one, a trial pod. It is in a separate pull request, #204
     ("poolmgr: the pod sampler tries nvidia-smi again after a failed probe (audit F30,
-    product half)"), opened 2026-12-24 and not merged when this was written. Its merge, release scan and trial pod
-    are the owner's own decisions.
+    product half)"), opened 2026-12-24 and merged into `main` the same day with the batch
+    pull request #206, before this change merged. Its release scan and trial pod are the
+    owner's own decisions.
 
     **The consequence on a release without that retry.** One failed probe at pod start makes every B window of that
     pod "not covered". C10 then ends NOT RUN, unless a miss stands or the attempt is invalid
