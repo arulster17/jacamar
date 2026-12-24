@@ -950,9 +950,10 @@ repetition; its two pools start cold too ("Shared windows", next), and a re-run'
 gateway repetition, which follows a shared window, waits the same 65 s.
 
 **Shared windows (§9 item 37).** Rule (b) reads only these, since the owner's decision of
-2026-12-24 (from which release: item 37, "From which release"). The 8B's C10 runs `G0 D0 B0 S0 | B1 D1 G1 S1 | B2 D2 G2 S2`: the nine separate
-windows as they were, and one shared window S after each repetition. In a shared window one
-client sends to both paths at once, on one clock.
+2026-12-24 (from which release: item 37, "From which release"). The 8B's C10 runs
+`G0 D0 B0 S0 | B1 D1 G1 S1 | B2 D2 G2 S2`: the nine separate windows as they were, and one
+shared window S after each repetition. In a shared window one client sends to both paths at
+once, on one clock.
 - *Length and load.* 885 s: 45 s of warm-up, pass 1 of 420 s, pass 2 of 420 s with no pause;
   then up to 60 s of drain. Both paths together get the Lab's rate, 2.2134 requests a
   second. The window plays one trace of `chat-sharegpt-8b-shared.jsonl` twice; no other
@@ -971,16 +972,17 @@ client sends to both paths at once, on one clock.
   measured requests (G_S, D_S); each combined as the geometric mean of the 3 windows. The
   gateway's own timer is recorded, never judged.
 - *Checks.* A shared window's own checks (V1 to V12) are in item 37, each with its number,
-  its source and its effect. None can make a pass. A shared client that crashed, printed no
-  figure or started over 0.5 s late fails C10, as the gateway's client does. A request not
-  sent as the assignment says makes (b) not run and C10 NOT RUN. A window that did not run is
-  a product event, a miss. The other checks make a would-be pass invalid; those that only
-  make (b) easier to pass leave a miss standing.
+  its source and its effect. None can make a pass. A shared client that crashed, printed
+  no figure or started over 0.5 s late fails C10, as the gateway's client does. A request
+  not sent as the assignment says, or a path whose measured requests are not counted in a
+  window, makes (b) not run and C10 NOT RUN. A window that did not run is a product event,
+  a miss. The other checks make a would-be pass invalid; those that only make (b) easier
+  to pass leave a miss standing.
 - *The error limit.* A path over the 1% (cancelled requests counted) is a miss. When every
-  window ran and sent what it was given, it is a miss even if that path has no TTFT figure.
-  Only what an error count depends on makes this miss invalid: the client (V5) or the gateway
-  container's CPU record (V11), never the cache, connection or loop-lag checks (V7, V8, V10).
-  The TTFT miss is judged against every invalid reason.
+  window ran, sent what it was given and has its request counts, it is a miss even if that
+  path has no TTFT figure. Only what an error count depends on makes this miss invalid:
+  the client (V5) or the gateway container's CPU record (V11), never the cache, connection
+  or loop-lag checks (V7, V8, V10). The TTFT miss is judged against every invalid reason.
 - *Report.* `attempts[].shared`, one entry per window: the trace's seed, the assignment and
   its hash, both loops' starts and their gap, the gateway's idle time before the window,
   and per path the figures, counts, errors, cancelled requests, connections, cache share
@@ -3635,14 +3637,14 @@ answer recorded in 19 (2026-12-10: the probe pod).
     V3 and V4 keep the hard side the gateway client has today. The price: a crash of the
     test client costs the session, about $2.55 (ESTIMATE).
 
-    *The two misses.* A path over the 1% limit is a miss. When every window ran, sent what it
-    was given and has its counts, it is a miss even without a TTFT figure on that path (none of its requests
-    ended ok, for example). Only a reason of V5 (the client) or V11 (the gateway container's
-    CPU record) makes this miss invalid, as only the client and missing measurements do for
-    the error misses of (a) and (c); a reason of V7, V8 or V10 never does. (b)'s TTFT miss is
-    judged against the whole list of invalid reasons. When the error miss stands and the TTFT
-    inputs are invalid, the attempt's `misses` name only the error miss. An error miss is
-    never inconclusive.
+    *The two misses.* A path over the 1% limit is a miss. When every window ran, sent what
+    it was given and has its counts, it is a miss even without a TTFT figure on that path
+    (none of its requests ended ok, for example). Only a reason of V5 (the client) or V11
+    (the gateway container's CPU record) makes this miss invalid, as only the client and
+    missing measurements do for the error misses of (a) and (c); a reason of V7, V8 or V10
+    never does. (b)'s TTFT miss is judged against the whole list of invalid reasons. When
+    the error miss stands and the TTFT inputs are invalid, the attempt's `misses` name only
+    the error miss. An error miss is never inconclusive.
 
     *What the code does where the design was silent.*
     - A cached share, a CPU slice, a send lag, a loop lag, a start gap or an idle time that is
@@ -3668,9 +3670,11 @@ answer recorded in 19 (2026-12-10: the probe pod).
       read as 0 of 0: (b) is not run, as when V1 is not recorded (the operator's choice, the
       strict side: missing data never counts as a pass). The driver always records the counts.
     - The rehearsal records V7 and V10 and does not apply them, because the pair's cache and
-      loop-lag guards are treated so there. It does not gate V6; that reason goes into
-      `like_for_like`. Every other check applies there. With no TTFT figure in its window, (b)
-      is NOT RUN, where before it was "not recorded" (the operator's choice, the strict side).
+      loop-lag guards are treated so there. It does not gate V6's 1% limit; a path over it
+      goes into `like_for_like`. A path whose measured requests are not counted does make
+      the rehearsal's (b) not run. Every other check applies there. With no TTFT figure in
+      its window, (b) is NOT RUN, where before it was "not recorded" (the operator's choice,
+      the strict side).
 
     **Report and records.** The report's `attempts[].shared` holds one entry per window: the
     trace's seed, the assignment's name and hash, both loops' starts and their gap, the idle
@@ -3809,14 +3813,18 @@ answer recorded in 19 (2026-12-10: the probe pod).
     One test of the design's list was not built as a repo test: "(a), (c), c2, (r) and the
     error limits give the same results on the stored 547bffd facts, before and after." That
     session's figures are in no tracked record. What stands in for it:
-    - `test_nothing_in_the_shared_windows_moves_another_rule` and the never-looser loop
+    - `test_nothing_in_the_shared_windows_moves_another_rule`
+      (`test_devstack_m4_c10_shared_rule.py`) and the never-looser loop
       (`test_devstack_m4_load_c10_gates.py`), which compare on made-up facts.
     - A one-off comparison of 2026-12-24, the operator's report, not a repo test: the stored
-      report of 547bffd's first session, re-judged from its per-request records with the code
-      before and after this item's change (without item 38's). The gates of (a), (c), c2, (r),
-      the error limits and the bare arm, every noise term but (b)'s, and those rules' states
-      were identical. (b) is "not run" for that report under the new code, because it has no
-      shared window; its stored verdict stays.
+      report of 547bffd's first session, re-judged from its per-request records with the
+      code before and after this item's change (without item 38's). The gates of (a), (c),
+      c2, (r), the error limits and the bare arm, every noise term but (b)'s, and those
+      rules' states were identical. The comparison is between the two versions of the code
+      on the same rebuilt inputs: the gates rebuilt from the rounded per-request rows did
+      not all equal the stored report's own gates ((a), (c) and the bare arm's differed;
+      expected to be the rows' rounding, not traced). (b) is "not run" for that report under
+      the new code, because it has no shared window; its stored verdict stays.
 
     What no free test shows: the real gateway process under a fault that depends on the
     request rate, or whether it has one; the real pod network with TLS; vLLM.

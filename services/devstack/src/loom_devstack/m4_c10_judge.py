@@ -108,14 +108,14 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
   connections in the gateway repetition's window exceed the direct repetition's by at
   most `reuse_slack`.
 
-A shared window's validity (V1 to V12 of the design of item 37; `shared_checks`): its own
-list, none of which can make a pass. A window that did not send what it was given, or that
-has no count of a path's measured requests, makes (b) "not run"; one input that only makes
-(b) easier keeps a miss a miss and makes a would-be pass invalid; an unknown input makes
-(b) invalid, but a path over the 1% stays a miss
-unless the client or the gateway container's CPU record is the unknown one (V5, V11: what
-an error count depends on, as in (a) and (c)). A shared client that failed, printed no
-figure or started late fails C10 before this module (`m4_items_load.shared_rep`).
+A shared window's validity (V1 to V12 of the design of item 37; `shared_checks`): its
+own list, none of which can make a pass. A window that did not send what it was given,
+or that has no count of a path's measured requests, makes (b) "not run"; one input that
+only makes (b) easier keeps a miss a miss and makes a would-be pass invalid; an unknown
+input makes (b) invalid, but a path over the 1% stays a miss unless the client or the
+gateway container's CPU record is the unknown one (V5, V11: what an error count depends
+on, as in (a) and (c)). A shared client that failed, printed no figure or started late
+fails C10 before this module (`m4_items_load.shared_rep`).
 
 B's validity, in the package's three classes (approved 2026-12-13, §9 item 28; `bare_validity`):
 (1) B's test client fell behind or failed (saturated; no send-lag sample or send lag p99
