@@ -162,7 +162,7 @@ Admin commands act on the running manager's Postgres and Redis; `drain`, `stop`,
 | Command | Does |
 |---|---|
 | `loom-poolmgr run` | The service |
-| `loom-poolmgr status` | Per model: pool state, reason, pods with state, age, price, lease; month-to-date spend against the cap. With the CA set: the trust bundle (`trust bundle: 2 CAs, rollover in progress` during a rollover) and, under each ready pod, its certificate's issuer, issue time and expiry |
+| `loom-poolmgr status` | Per model: pool state, reason, pods with state, age, price, lease; month-to-date spend against the cap. With the CA set: the trust bundle (`trust bundle: 2 CAs, rollover in progress` during a rollover) and, under each ready pod, its certificate's issuer, issue time and expiry. Last, the admin commands still queued, oldest first (`admin queue: empty` when none): the manager takes them on its next tick, so one that stays there over several ticks is stuck |
 | `loom-poolmgr warm <model>` | `request_wake` (pre-warm), as the gateway's 503 does |
 | `loom-poolmgr drain <pod id>` | Drain and terminate one pod |
 | `loom-poolmgr stop <model>` | Drain and terminate all of a model's pods; it stays `cold` (wakes still start it) |

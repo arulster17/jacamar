@@ -93,6 +93,7 @@ SUBSCRIBED_TYPES = (
     "checkout.session.async_payment_failed",
     "charge.refunded",
     "charge.dispute.created",
+    "charge.dispute.funds_withdrawn",
 )
 for _type in (*SUBSCRIBED_TYPES, "other"):
     STRIPE_STALE.labels(_type)

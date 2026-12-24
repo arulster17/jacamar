@@ -56,9 +56,9 @@ After any of S2a, S2b, S2c, S5, S1a (a handler failure), H1, H2 or H3 (the table
 §8.5), and **once the cause is fixed**:
 
 1. In the Stripe dashboard (test mode, the endpoint's event deliveries) list the events of
-   the five subscribed types (`checkout.session.completed`,
+   the six subscribed types (`checkout.session.completed`,
    `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
-   `charge.refunded`, `charge.dispute.created`) whose deliveries did not get a 2xx, from one
+   `charge.refunded`, `charge.dispute.created`, `charge.dispute.funds_withdrawn`) whose deliveries did not get a 2xx, from one
    hour before the alarm until now.
 2. Resend each to the endpoint: the dashboard's **Resend**, or
    `stripe events resend <event id> --webhook-endpoint <we_...>` with **the operator's own
@@ -133,6 +133,18 @@ Which case is which:
 A stuck event is reported once (S1a) 15 minutes after it arrived; S1b stays above 0 until
 every reported event is resolved or applied. With more than 500 unapplied events the oldest
 are not re-run until the backlog is worked down (they are all stale).
+
+### Inquiries
+
+A dispute whose status starts with `warning_` is an inquiry: Stripe has withdrawn nothing, so
+its `charge.dispute.created` is stored as `ignored` and no credit is taken back. If it
+escalates to a chargeback, `charge.dispute.funds_withdrawn` takes the credit back, so the
+endpoint must be subscribed to that type. An endpoint made with the earlier five types needs
+it added by hand in the Stripe dashboard, **before** the release that ignores inquiries is
+deployed: the older release stores the new type as `ignored` and still takes the credit back
+at `charge.dispute.created`, so nothing is missed or taken twice. After a rollback to an
+older release, check by hand each inquiry that arrived while the newer release ran: the older
+release does not take the credit back if it escalates, so an admin credit adjustment must.
 
 ### Won disputes and refunds after them (T18)
 
