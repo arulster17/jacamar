@@ -20,8 +20,9 @@ import ssl
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass
+from typing import Any
 
 import httpcore
 import httpx
@@ -29,22 +30,31 @@ from redis.asyncio import Redis
 
 from loom_gateway.metrics import GatewayMetrics
 from loom_gateway.settings import DEFAULT_COLD_START_S, GatewaySettings
-from loom_gateway.upstream_net import LoopBackend
+from loom_gateway.upstream_warm import (
+    POD_EXTENSION,
+    PodKey,
+    PodLoad,
+    PodRef,
+    SpareBackend,
+    current_pod,
+)
 from loom_platform import errors
+from loom_platform.pod_transport import UPSTREAM_KEEPALIVE_S
 from loom_platform.pool import PoolState, Replica, get_pool, request_wake
 from loom_platform.serving import load_serving, serving_path
 
 log = logging.getLogger("loom_gateway.routing")
 
-# The upstream pool (contracts §9 "Transport"). An idle pod connection is kept 60 s, below
-# the pod proxy's 75 s (`loom_podproxy.proxy.ProxyConfig.idle_timeout_s`), so the gateway
-# always drops an idle connection before the pod proxy closes it: never a request written
-# to a connection the other end is closing. httpx's default would be 5 s.
-UPSTREAM_KEEPALIVE_S = 60.0
+# The upstream pool (contracts §9 "Transport"). An idle pod connection is kept
+# `UPSTREAM_KEEPALIVE_S` (`loom_platform.pod_transport`: 60 s), below the pod proxy's 75 s
+# (`loom_podproxy.proxy.ProxyConfig.idle_timeout_s`), so the gateway always drops an idle
+# connection before the pod proxy closes it: never a request written to a connection the
+# other end is closing. httpx's default would be 5 s.
 # Idle connections kept: the same as the connection cap. httpcore 1.0.9 counts every
 # connection, not only idle ones, against `max_keepalive_connections`
 # (`connection_pool.py`, `_assign_requests_to_connections`), so a lower value would close
-# every idle connection whenever more than that many are open.
+# every idle connection whenever more than that many are open. Spare connections
+# (`loom_gateway.upstream_warm`) count against the cap too.
 UPSTREAM_MAX_CONNECTIONS = 2048
 # A pod that vanishes without a FIN or a reset (its host or network dies, a terminated
 # pod's address blackholes). Reuse would otherwise leave a request written to such a
@@ -266,9 +276,10 @@ class _CountedStream(httpx.AsyncByteStream):
                 done()
 
 
-def pod_transport(ctx: ssl.SSLContext, limits: httpx.Limits) -> httpx.AsyncHTTPTransport:
+class PodTransport(httpx.AsyncHTTPTransport):
     """The transport of one TLS context: httpx's, with its httpcore pool built on
-    `LoopBackend` (loom_gateway.upstream_net: TLS in the event loop's transport, no
+    `SpareBackend` (loom_gateway.upstream_warm: spare connections to busy pods, over
+    loom_gateway.upstream_net's `LoopBackend`: TLS in the event loop's transport, no
     per-read cancel scope) instead of httpcore's anyio default. httpx takes no network
     backend, so the pool it built (unused, no connection yet) is replaced by one with
     the same arguments.
@@ -278,25 +289,44 @@ def pod_transport(ctx: ssl.SSLContext, limits: httpx.Limits) -> httpx.AsyncHTTPT
     HTTP/2), so requests queue behind another request's handshake and then all but one
     are moved to the next new connection: one slow handshake would delay every request
     that arrived during it."""
-    options = upstream_socket_options()
-    transport = httpx.AsyncHTTPTransport(
-        verify=ctx, http2=False, limits=limits, trust_env=False, socket_options=options
-    )
-    transport._pool = httpcore.AsyncConnectionPool(
-        ssl_context=ctx,
-        max_connections=limits.max_connections,
-        max_keepalive_connections=limits.max_keepalive_connections,
-        keepalive_expiry=limits.keepalive_expiry,
-        http1=True,
-        http2=False,
-        socket_options=options,
-        network_backend=LoopBackend(),
-    )
-    return transport
+
+    def __init__(self, ctx: ssl.SSLContext, limits: httpx.Limits) -> None:
+        options = upstream_socket_options()
+        super().__init__(
+            verify=ctx, http2=False, limits=limits, trust_env=False, socket_options=options
+        )
+        self.spares = SpareBackend(
+            ctx,
+            life_s=UPSTREAM_KEEPALIVE_S
+            if limits.keepalive_expiry is None
+            else limits.keepalive_expiry,
+            max_connections=UPSTREAM_MAX_CONNECTIONS
+            if limits.max_connections is None
+            else limits.max_connections,
+            socket_options=options,
+        )
+        self._pool = self.spares.pool = httpcore.AsyncConnectionPool(
+            ssl_context=ctx,
+            max_connections=limits.max_connections,
+            max_keepalive_connections=limits.max_keepalive_connections,
+            keepalive_expiry=limits.keepalive_expiry,
+            http1=True,
+            http2=False,
+            socket_options=options,
+            network_backend=self.spares,
+        )
+
+    async def aclose(self) -> None:
+        await self.spares.aclose()
+        await super().aclose()
+
+
+def pod_transport(ctx: ssl.SSLContext, limits: httpx.Limits) -> PodTransport:
+    return PodTransport(ctx, limits)
 
 
 class _Generation:
-    def __init__(self, version: int, transport: httpx.AsyncHTTPTransport | None) -> None:
+    def __init__(self, version: int, transport: PodTransport | None) -> None:
         self.version = version
         self.transport = transport
         self.active = 0
@@ -306,7 +336,11 @@ class _Generation:
 class ReloadingTransport(httpx.AsyncBaseTransport):
     """An `AsyncHTTPTransport` per TLS context. When the source has a new context, new
     requests use a new transport (so a new connection pool and new handshakes); the old
-    one lives until its open responses have finished and is then closed."""
+    one lives until its open responses have finished and is then closed; its spare
+    connections are closed at once.
+
+    It counts the open requests per pod (`PodLoad`), across TLS contexts, and has the
+    current transport's spares refilled as they start and end."""
 
     def __init__(self, source: TlsSource, limits: httpx.Limits) -> None:
         self._source = source
@@ -314,6 +348,7 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
         self._gen = self._generation()
         self._retired: list[_Generation] = []
         self._tasks: set[asyncio.Task[None]] = set()
+        self._pods: dict[PodKey, PodLoad] = {}
 
     def _generation(self) -> _Generation:
         version, ctx, _ = self._source.state
@@ -324,16 +359,48 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
     def _close_later(self, gen: _Generation) -> None:
         if gen in self._retired:
             self._retired.remove(gen)
-        if gen.transport is None:
-            return
-        task = asyncio.ensure_future(gen.transport.aclose())
+        if gen.transport is not None:
+            self._run(gen.transport.aclose())
+
+    def _run(self, closing: Coroutine[Any, Any, None]) -> None:
+        task = asyncio.ensure_future(closing)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    def _release(self, gen: _Generation) -> None:
+    def _pod(self, request: httpx.Request) -> PodLoad | None:
+        """The pod `request` counts for; None for a request that names none (the trust
+        probe) and for plain http (dev only), which has no handshake to save."""
+        ref = request.extensions.get(POD_EXTENSION)
+        if not isinstance(ref, PodRef) or request.url.scheme != "https":
+            return None
+        url = request.url
+        origin = httpcore.URL(
+            scheme=url.raw_scheme, host=url.raw_host, port=url.port, target=url.raw_path
+        ).origin
+        # The name httpcore checks (its `_connect`).
+        name = request.extensions.get("sni_hostname") or origin.host.decode("ascii")
+        key = (origin.host, origin.port, name)
+        pod = self._pods.get(key)
+        if pod is None:
+            # Pods come and go: forget those with nothing open and no pause running.
+            now = asyncio.get_running_loop().time()
+            self._pods = {k: p for k, p in self._pods.items() if p.open or p.paused_until > now}
+            pod = self._pods[key] = PodLoad(origin, name, ref)
+        pod.ref = ref
+        pod.connect_timeout = request.extensions.get("timeout", {}).get("connect")
+        return pod
+
+    def _refill(self, pod: PodLoad) -> None:
+        if self._gen.transport is not None:
+            self._gen.transport.spares.refill(pod)
+
+    def _release(self, gen: _Generation, pod: PodLoad | None) -> None:
         gen.active -= 1
         if gen.retired and gen.active <= 0:
             self._close_later(gen)
+        if pod is not None:
+            pod.open -= 1
+            self._refill(pod)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         self._source.refresh()
@@ -344,6 +411,8 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
                 self._close_later(old)
             else:
                 self._retired.append(old)
+                if old.transport is not None:
+                    self._run(old.transport.spares.aclose())
         gen = self._gen
         if gen.transport is None:
             # Not a pod's fault, but the same failure as one that cannot be reached: the
@@ -352,14 +421,23 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
                 "no TLS context: the gateway's client certificate or the pod CA has not loaded",
                 request=request,
             )
+        pod = self._pod(request)
         gen.active += 1
+        if pod is not None:
+            pod.open += 1
+            # Once this request has its connection (httpcore assigns it before its first
+            # wait), so that an idle one it takes is not counted as ready.
+            asyncio.get_running_loop().call_soon(self._refill, pod)
+        token = current_pod.set(pod)
         try:
             response = await gen.transport.handle_async_request(request)
         except BaseException:
-            self._release(gen)
+            self._release(gen, pod)
             raise
+        finally:
+            current_pod.reset(token)
         assert isinstance(response.stream, httpx.AsyncByteStream)
-        response.stream = _CountedStream(response.stream, lambda: self._release(gen))
+        response.stream = _CountedStream(response.stream, lambda: self._release(gen, pod))
         return response
 
     async def aclose(self) -> None:
