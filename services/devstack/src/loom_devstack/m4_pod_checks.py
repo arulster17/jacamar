@@ -950,6 +950,64 @@ def engine_throttling(s_docs: Sequence[dict[str, Any]], w0: float, w1: float) ->
     }
 
 
+def _reading(d: Any, key: str) -> float | None:
+    """A number a line holds under `key`; None for none, a bool, a text or NaN."""
+    v = d.get(key) if isinstance(d, dict) else None
+    if isinstance(v, int | float) and not isinstance(v, bool) and v == v:
+        return float(v)
+    return None
+
+
+def _has_gpu_util(line: dict[str, Any]) -> bool:
+    """Whether an `s` line holds a GPU utilisation: at least one GPU row with a number (the
+    stall sign reads the rows that have one)."""
+    rows = line.get("gpu")
+    return isinstance(rows, list) and any(_reading(r, "util") is not None for r in rows)
+
+
+def _has_engine_reading(line: dict[str, Any]) -> bool:
+    """Whether an `s` line holds the two engine metrics the stall sign reads (`vllm`)."""
+    v = line.get("vllm")
+    return all(
+        _reading(v, k) is not None for k in ("num_requests_running", "generation_tokens_total")
+    )
+
+
+def _stall_readable(prev: dict[str, Any] | None, cur: dict[str, Any]) -> bool:
+    """Whether the stall sign (`loom_poolmgr.podlogs._flat_second`) could be read on `cur`:
+    every input it needs is there, whatever its value. `cur` holds a GPU utilisation, the
+    running requests and the generated tokens; the `s` line right before it holds the
+    generated tokens too, from another scrape of the engine (`vllm_t`). On any other line
+    that sign is never raised, stall or not: such a line is not a second without a stall."""
+    if prev is None or not _has_gpu_util(cur) or not _has_engine_reading(cur):
+        return False
+    if _reading(prev.get("vllm"), "generation_tokens_total") is None:
+        return False
+    return prev.get("vllm_t") is None or prev.get("vllm_t") != cur.get("vllm_t")
+
+
+def stall_reading_counts(s_docs: Sequence[dict[str, Any]], w0: float, w1: float) -> dict[str, int]:
+    """How many of the sampler's `s` lines in [w0, w1] hold a GPU utilisation, how many the
+    engine's metrics, and on how many the stall sign could be read (`_stall_readable`): a
+    sampler whose GPU reader ended, or whose engine does not answer, still writes its lines
+    (audit finding F30). `m4_c10_judge._coverage` judges the last count. `s_docs` in the
+    files' order, as `podlogs.compiles_after` walks them: a `start`, `pause` or `stop` line
+    leaves the next line with nothing before it."""
+    out = {"gpu_util_lines": 0, "vllm_lines": 0, "stall_readable_lines": 0}
+    prev: dict[str, Any] | None = None
+    for d in s_docs:
+        if d.get("kind") != "s":
+            prev = None
+            continue
+        t = _t(d)
+        if t is not None and w0 <= t <= w1:
+            out["gpu_util_lines"] += _has_gpu_util(d)
+            out["vllm_lines"] += _has_engine_reading(d)
+            out["stall_readable_lines"] += _stall_readable(prev, d)
+        prev = d
+    return out
+
+
 def bare_window_summary(
     stdout: str,
     w0: float,
@@ -959,7 +1017,8 @@ def bare_window_summary(
     signs_until: float,
 ) -> dict[str, Any]:
     """`BARE_WINDOW_PY`'s lines read: the sampler's `s` lines in [w0, w1] (count, first,
-    last, the largest gap with the window's edges) and its first line after w1; the guard
+    last, the largest gap with the window's edges), on how many of them a stall could be
+    seen (`stall_reading_counts`) and its first line after w1; the guard
     started before w0 and not stopped up to w1, its `summary` lines in the window (count,
     the largest gap between them with the window's edges) and its first one after w1; the
     signs stamped in (w0, signs_until] (`compiles_after`): the guard's `sign` lines, the
@@ -1010,6 +1069,7 @@ def bare_window_summary(
             "last_t": s_in[-1] if s_in else None,
             "max_gap_s": round(max(gaps), 3) if gaps else None,
             "next_after_end_t": min(after) if after else None,
+            **stall_reading_counts(s_docs, w0, w1),
         },
         "guard": {
             "files": files["G"],

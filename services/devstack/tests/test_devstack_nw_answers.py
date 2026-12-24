@@ -83,12 +83,12 @@ def test_the_guards_month_is_the_current_utc_month() -> None:
 
 
 def test_the_last_december_8b_start_is_computed_from_the_constants() -> None:
-    """The session's plan (12,810 s) + the reaper's tail (9000 s) = 21,810 s before the end
+    """The session's plan (19,140 s) + the reaper's tail (9000 s) = 28,140 s before the end
     of December 2026: the last admitted December start, from the constants."""
     span = TIME_BOX_S["8b"] + LEASE + REAPER_TAIL_S
-    assert span == 21_810
+    assert span == 28_140
     last = ENDS[0] - dt.timedelta(seconds=span)
-    assert (last.year, last.month, last.day) == (2026, 12, 31)
+    assert last == dt.datetime(2026, 12, 31, 16, 11, tzinfo=dt.UTC)
     assert m4.guard_month_problems("8b", last, time_box_s=TIME_BOX_S["8b"], lease_ttl_s=LEASE) == []
     assert m4.guard_month_problems(
         "8b", last + SECOND, time_box_s=TIME_BOX_S["8b"], lease_ttl_s=LEASE

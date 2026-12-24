@@ -148,17 +148,20 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert n["rate_req_s"] == pytest.approx(RATE_8B) and n["gpus"] == 1
     assert n["lab"]["ttft_p95_ms"]["hi"] == pytest.approx(360.854)
     # "noise": the noise rule's text (the operator's proposal until the owner's yes).
-    assert set(n["rules"]) == {"a", "b", "c", "c2", "r", "bare", "order", "noise"}
+    assert set(n["rules"]) == {
+        "a", "b", "b_validity", "c", "c2", "r", "bare", "order", "noise",
+    }  # fmt: skip
     attempt = n["attempts"][0]
     # G0 D0 B0 | B1 D1 G1 | B2 D2 G2 (the bare arm B, the package's order): each plan on all
     # three arms, never two gateway repetitions in a row; without B the gateway and direct
     # repetitions keep their order G D | D G | D G (G at mean slot 3.67 of 6, D at 3.33: one
     # slot apart in total, as the sums below show).
+    # After each repetition a shared window, by its trace's number.
     assert attempt["order"] == [
-        "gateway 0", "direct 0", "bare 0", "bare 1", "direct 1", "gateway 1",
-        "bare 2", "direct 2", "gateway 2",
+        "gateway 0", "direct 0", "bare 0", "shared 3", "bare 1", "direct 1", "gateway 1",
+        "shared 4", "bare 2", "direct 2", "gateway 2", "shared 5",
     ]  # fmt: skip
-    every = [o.split()[0] for o in attempt["order"]]
+    every = [o.split()[0] for o in attempt["order"] if not o.startswith("shared")]
     assert all(not (a == b == "gateway") for a, b in itertools.pairwise(every))
     paths = [p for p in every if p != "bare"]
     assert all(not (a == b == "gateway") for a, b in itertools.pairwise(paths))
@@ -262,14 +265,15 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert all("m4canary" in r["payload"]["messages"][0]["content"] for r in pre_req)
     assert box.closed.calls[0]["data"]["api_key"] == KEY
     assert n["preflight"]["direct"]["records_joined"] == 3
-    # C8, C9, C12 read these: both paths' windows for C9; the gateway's RTT and the
-    # direct path's raw samples for C8.
+    # C8, C9, C12 read these: both paths' windows and the shared windows (16 s here) for
+    # C9; the gateway's RTT and the direct path's raw samples for C8.
     windows = ctx.shared["c10_windows"]
-    assert len(windows) == 6 and all(e - s == load.dt.timedelta(seconds=8) for s, e in windows)
+    assert [(e - s).total_seconds() for s, e in windows] == [8, 8, 16] * 3
     assert len(ctx.shared["c10_rtt"]) == 3 and len(ctx.shared["c10_direct_rtt"]) == 3
     assert len(ctx.shared["c10_substrings"]) == 20
-    # docker stats every 5 s over the 8 s measured window: 2 samples per repetition.
-    assert len(box.docker_calls) == 12
+    # docker stats every 5 s over the 8 s measured window: 2 samples per repetition, and 4
+    # over a shared window's 16 s.
+    assert len(box.docker_calls) == 12 + 3 * 4
     # Nothing secret in the report or in any argv.
     text = json.dumps(n, default=str)
     assert KEY not in text and TOKEN not in text
@@ -315,13 +319,17 @@ def test_c10_a_miss_is_a_fail_and_never_re_run(
     ctx, _, fake, box = setup(
         tmp_path, monkeypatch, {"ttft": 0.5}, {"ttft": 0.5}, {"ttft": 0.5}, {"ttft": 0.3}
     )
+    box.shared_profiles = [{"gateway": {"ttft": 0.5}}] * 3 + [{}]
     res = run_c10(ctx)
     assert res.status == "FAIL" and res.numbers["verdict"] == "miss"
     (first,) = res.numbers["attempts"]
     assert first["misses"][0].startswith("TTFT p95 500.0 >")
     assert "likely_causes" not in first
     obs = " ".join(first["observations"])
-    assert "(b): the gateway path's TTFT p95 is 205.0 ms over the direct path's" in obs
+    assert (
+        "(b): the gateway path's TTFT p95 is 205.0 ms over the direct path's in the shared windows"
+    ) in obs
+    assert "the separate windows' gateway TTFT p95 is 205.000 ms over the direct path's" in obs
     assert "not measured causes" in obs
     assert len(fake.calls) == 3 and len(box.direct_calls) == 3
     assert [b["step"] for b in ctx.report.budget] == []  # no re-run, no re-run budget
@@ -498,7 +506,7 @@ def test_c10_invalid_then_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert res.status == "PASS", res.notes
     assert [a["verdict"] for a in res.numbers["attempts"]] == ["invalid", "pass"]
     assert res.numbers["attempts"][1]["reason"] == "re-run after an invalid attempt"
-    assert len(ctx.shared["c10_windows"]) == 12
+    assert len(ctx.shared["c10_windows"]) == 2 * 9
 
 
 def test_c10_invalid_then_miss_fails_on_the_miss(
@@ -800,7 +808,9 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     ctx, _, fake, box = setup(
         tmp_path, monkeypatch, phase="rehearse", lab_root=str(tmp_path / "no")
     )
-    box.direct_profiles = [{"ttft": 0.1}]  # (b) misses by far, but is recorded only
+    # (b) misses by far, but is recorded only; its old form, from the pair, is shown beside.
+    box.shared_profiles = [{"direct": {"ttft": 0.1}}]
+    box.direct_profiles = [{"ttft": 0.2}]
     res = run_c10(ctx)
     assert res.status == "PASS", res.notes
     assert res.numbers["lab"] is None and res.numbers["rate_req_s"] == pytest.approx(RATE_8B)
@@ -809,7 +819,9 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     }  # fmt: skip
     assert len(fake.calls) == 1 and len(box.direct_calls) == 1
     attempt = res.numbers["attempts"][0]
-    assert attempt["order"] == [f"gateway {load.REHEARSAL_REP}", f"direct {load.REHEARSAL_REP}"]
+    assert attempt["order"] == [
+        f"gateway {load.REHEARSAL_REP}", f"direct {load.REHEARSAL_REP}", "shared 3",
+    ]  # fmt: skip
     assert attempt["gates"]["b"]["gated"] is False and attempt["gates"]["b"]["pass"] is False
     # The report never says "pass" for a check the rehearsal did not make or gate.
     assert attempt["rules"] == {
@@ -838,6 +850,11 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     assert forms["b"]["gateway_ttft_p95_ms"] == pytest.approx(300.0)
     assert forms["b"]["direct_ttft_p95_ms"] == pytest.approx(100.0)
     assert forms["b"]["diff_ms"] == pytest.approx(200.0) and forms["b"]["label"] == judge.NOT_GATED
+    assert forms["b"]["separate_windows"] == {
+        "judged": False, "gateway_ttft_p95_ms": pytest.approx(300.0),
+        "direct_ttft_p95_ms": pytest.approx(200.0), "diff_ms": pytest.approx(100.0),
+    }  # fmt: skip
+    assert any(n.startswith("C10 pass; the separate windows'") for n in res.notes)
     assert forms["c2"]["gateway_out_of_pod_p95_ms"] == pytest.approx(5.0)
     assert forms["c2"]["direct_out_of_pod_p95_ms"] == pytest.approx(3.5)
     assert forms["c2"]["diff_ms"] == pytest.approx(1.5) and forms["c2"]["label"] == judge.NOT_GATED
@@ -854,13 +871,17 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     # Each repetition's like-for-like inputs, and what the paid guards would have said.
     assert g_rep["loop_lag_p99_ms"] is not None and "cached_prompt_fraction" in g_rep
     lfl = forms["like_for_like"]
-    assert lfl["applied"] is False and [p["rep"] for p in lfl["pairs"]] == [load.REHEARSAL_REP]
-    assert lfl["pairs"][0]["b_easier"] == lfl["pairs"][0]["b_invalid"] == []
+    # An entry for the pair and one, with the same fields, for the shared window.
+    assert lfl["applied"] is False
+    assert [p["rep"] for p in lfl["pairs"]] == [load.REHEARSAL_REP, "shared 3"]
+    assert set(lfl["pairs"][0]) == set(lfl["pairs"][1])
+    assert all(p["b_easier"] == p["b_invalid"] == [] for p in lfl["pairs"])
     # The mock engine: the 8B's C10 shape before the preflights, again at each
     # repetition's start (its step clock per repetition), read at each one's end, back as
     # it was after.
     shape, read = ("pod1", load.C10_MOCK_SHAPE), ("pod1", None)
-    assert box.mock.calls == [shape, shape, read, shape, read, ("pod1", MOCK_DEFAULT_TIMING)]
+    restore = ("pod1", MOCK_DEFAULT_TIMING)
+    assert box.mock.calls == [shape, *[shape, read] * 3, restore]
     assert box.mock.timing == MOCK_DEFAULT_TIMING
     assert g_rep["mock_clock"] == d_rep["mock_clock"] == {"shape_held": True, "clock": MOCK_CLOCK}
     me = res.numbers["mock_engine"]

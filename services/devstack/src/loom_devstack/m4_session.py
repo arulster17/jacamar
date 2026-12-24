@@ -163,16 +163,22 @@ TRACK_OF: dict[str, str] = {
 # Who needs it: the driver, to admit a step only while new-work-to-date plus the step's
 # plan stays within it (C0's plan, the probe's money check, the budget before each step).
 # Where it comes from (the option's own text): the trial pod at its cap 2.50 + one 8B
-# session at full plan 4.13 + one retry at full plan 4.13 = 10.76, rounded up; an 8B
-# session's plan is `TIME_BOX_S["8b"]` 11610 s + `lease_ttl_s` 1200 s = 12810 s at
-# $1.16/h = 4.127667 (test_devstack_nw_money.py recomputes it). No FP8 smoke money is held
-# out of it: the smoke belongs to the 70B track.
+# session at full plan 4.13 + one retry at full plan 4.13 = 10.76, rounded up; the plan was
+# then 12810 s at $1.16/h = 4.127667. Since C10's shared windows (the owner's yes of
+# 2026-12-24 to the new time box and plan; the cap did not move) an 8B session's plan is
+# `TIME_BOX_S["8b"]` 17940 s + `lease_ttl_s` 1200 s = 19140 s at $1.16/h = 6.167334. After
+# a trial pod at its cap one full plan fits (8.667334) and a second does not (14.834668): a
+# later start is admitted only while the money counted so far plus its plan is at most the
+# cap (test_devstack_nw_money.py recomputes all of it). No FP8 smoke money is held out of
+# it: the smoke belongs to the 70B track.
 TRACK_CAP_USD: dict[str, Decimal] = {"8b": Decimal("11")}
 TRACK_CAP_REASON: dict[str, str] = {
     "8b": (
         'the owner\'s answer of 2026-12-20 in the question form, "$11 (Recommended)": the'
-        " new work's 8B track cap, one number for the trial pod and the 8B sessions (2.50 +"
-        " 4.13 + 4.13 = 10.76, rounded up); no FP8 smoke money held out"
+        " new work's 8B track cap, one number for the trial pod and the 8B sessions (set as"
+        " 2.50 + 4.13 + 4.13 = 10.76, rounded up, at the session plan of that day; since"
+        " 2026-12-24 a full plan is 6.17: one fits after a trial pod at its cap, a second"
+        " does not); no FP8 smoke money held out"
     )
 }
 # The 8B serving file's monthly spend guard (`spend.monthly_cap_usd` in
@@ -189,13 +195,13 @@ TRACK_CAP_REASON: dict[str, str] = {
 # it):
 # - The wake is admitted, in December too. The manager counts every priced `serving_pods`
 #   row of the UTC month, so December already holds M4's spend ($20.84, read on
-#   2026-12-22). C0 admits a session only when new-work-to-date + its plan (4.127667) <=
-#   11, so the month-to-date before the wake is at most 20.84 + 11 - 4.127667 = 27.712333;
+#   2026-12-22). C0 admits a session only when new-work-to-date + its plan (6.167334) <=
+#   11, so the month-to-date before the wake is at most 20.84 + 11 - 6.167334 = 25.672666;
 #   the manager reserves the listed price x `lease_ttl_s` for the create
 #   (`loom_poolmgr.spend.guard_allows`, called by `manager._try_create` with the price
 #   book's listed price, no disk): 1.09 x 1200 s / 3600 = 0.363333 at bench/prices.yaml's
 #   l40s-x1 $1.09/h, and at most 1.16 x 1200 s / 3600 = 0.386667 at the price ceiling:
-#   27.712333 + 0.386667 = 28.099 <= 50. ($11 would refuse even December's first wake.)
+#   25.672666 + 0.386667 = 26.059 <= 50. ($11 would refuse even December's first wake.)
 # - The guard no longer keeps a lost manager inside the serving balance. The manager's own
 #   create passes at a month-to-date of at most 50 - 0.363333 = 49.636667, and the
 #   reaper's tail adds 1.16 x 9000 s / 3600 = 2.90: 52.536667 counted, 52.80 with RunPod
@@ -352,18 +358,23 @@ PRICE_CEILING_USD_PER_H: dict[str, Decimal] = {
 # + 450 s). With C10's same-pod bare arm (the owner's decision of 2026-12-12T18:42Z; the
 # package of 2026-12-12's §6 arithmetic, approved 2026-12-13; C10 runs each repetition
 # on three arms): 8B 8235 + 3255 + 120 = 11610 s (193.5 min), 70B 6720 + 2850 + 450 =
-# 10020 s (167 min); before it 8B 7140 + 2160 + 120 = 9420 s and 70B 5760 + 1890 + 450 = 8100 s
+# 10020 s (167 min); before it 8B 7140 + 2160 + 120 = 9420 s and 70B 5760 + 1890 + 450 = 8100 s.
+# With C10's 3 shared windows (8B only; C10 6420 s, `m4_acceptance.Step`): 8B 11400 + 6420 +
+# 120 = 17940 s (299 min). Who needs it: C0's plan and the session's bound; the owner's yes of
+# 2026-12-24, "Yes to the new time box and plan"
 # (test_devstack_m4_driver_budget.py derives them from `STEPS`). The 70B's 450 s covers
 # its cold start's spread (C7 is planned at the worst, 13.5 min, and still varies). Both
 # boxes and a 1200 s lease are above the reaper's tail (9000 s), so `plan`'s estimate is
-# the box's: 8B 12810 s at $1.16/h, $4.127667 ($3.422 before the bare arm); 70B 11220 s at
+# the box's: 8B 19140 s at $1.16/h, $6.167334 ($4.127667 before the shared windows, $3.422
+# before the bare arm); 70B 11220 s at
 # $9.24/h, $28.798 ($23.87 before it; $21.75 at $8.42/h before 2026-12-11). The
 # rehearsal is free (no bare arm); its box only bounds a hung run, and holds its steps
-# (1760 s with C10's one pair at the 8B's window, 740 s) and two C10 re-runs (3240 s).
+# (2815 s with C10's one pair and one shared window, 1795 s), two C10 re-runs (6405 s) and
+# the 360 s of slack it had before the shared window (3600 = 1760 + 2 x 740 + 360 s).
 TIME_BOX_S: dict[str, float] = {
-    "8b": 11610,
+    "8b": 17940,
     "70b": 10020,
-    "rehearse": 3600,
+    "rehearse": 6765,
     "teardown": 3600,
     "teardown-money": 3600,
 }
@@ -1858,13 +1869,16 @@ class SessionCtx:
       "c1_stream_usage": per streamed call, chunk counts with and without usage (C1 -> C4)
       "c10_substrings": list[str], 20 distinctive 40-character substrings (C10 -> C12)
       "c10_windows": list of (start, end) aware UTC datetimes of C10's measured windows,
-                     both paths' (C10 -> C8, C9); never the bare arm's
+                     both paths' and the shared windows' (C10 -> C8, C9); never the bare
+                     arm's
       "c10_bare_windows": list of (start, end) ISO times of the bare arm's measured
                           windows, the pod's clock (C10's record only)
       "c10_rtt": per gateway window, the gateway's RTT histogram deltas by replica
                  (C10 -> C8)
       "c10_direct_rtt": per direct window, {"start", "end", "ms": per-request min_rtt,
                         "per_connection": per-connection min_rtt}, raw (C10 -> C8)
+                        (neither RTT list holds a shared window)
+      "c10_gateway_load_end": when the last gateway load request ended, unix s (C10 only)
       "pod_engine_log_bytes": {"pod_id", "bytes"} of engine.log (C13 -> C12)
       "c1_window", "c10_window": (start, end) of the item (driver, from `windows`)
       "c6_replacement": PodRow of the replacement (C6 -> C15, 8B)

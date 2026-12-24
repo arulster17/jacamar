@@ -237,8 +237,8 @@ def test_wait_ready_for_a_replacement_skips_the_old_pod(tmp_path: Path) -> None:
 
 
 # With C10's bare arm (the package of 2026-12-12's §6, approved 2026-12-13): 9420 s and
-# 8100 s before.
-@pytest.mark.parametrize(("phase", "box"), [("8b", 11610), ("70b", 10020)])
+# 8100 s before. The 8B with its shared windows (the owner's yes of 2026-12-24): 11610 s before.
+@pytest.mark.parametrize(("phase", "box"), [("8b", 17940), ("70b", 10020)])
 def test_the_time_box_from_the_first_create(tmp_path: Path, phase: str, box: int) -> None:
     ctx, k = make_ctx(tmp_path, phase=phase)
     ctx.first_create_at = T0

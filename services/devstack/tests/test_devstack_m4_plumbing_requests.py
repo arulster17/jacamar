@@ -4,7 +4,8 @@ are the Lab's own requests at the Lab's own times.
 Offline: a generated ShareGPT-format file stands in for the 673 MB dataset and the bench's
 `SimpleTokenizer` for the models' tokenizers (`build_set`'s `tokenizer`, tests only). The
 experiment specs, the registry and the Lab leaderboards are the repository's. The `network`
-test builds the 70B set with the real tokenizer at its registry revision.
+tests build the 70B set, and the 8B's with its shared traces, with the real tokenizers at
+their registry revisions. The shared traces' own tests: test_devstack_m4_shared_requests.py.
 
 What ties a set to the Lab run: the load value is the leaderboard row's `goodput_load`; the
 seed of repetition r is `derive_seed(exp.seed, workload, value, r)` (what `bench reproduce`
@@ -43,9 +44,9 @@ SIMPLE = TokenizerSpec(kind="simple")
 PHASES = ("8b", "70b")
 
 
-def sharegpt(n: int = 800) -> bytes:
-    """A ShareGPT-format file with `n` usable conversations of varied lengths (the 8B needs
-    about 600 per repetition: its rate times 255 s)."""
+def sharegpt(n: int = 1061) -> bytes:
+    """A ShareGPT-format file with `n` usable conversations of varied lengths (the longest
+    trace, one of the 8B's shared ones, needs 1061: `m4_local.STANDIN_CONVERSATIONS`)."""
     convs = []
     for k in range(n):
         convs.append(
@@ -93,6 +94,7 @@ def test_the_manifest_names_each_set_with_its_sha256_and_sources(
 ) -> None:
     out, manifest = built
     assert sorted(p.name for p in out.iterdir()) == [
+        "chat-sharegpt-8b-shared.jsonl",
         "chat-sharegpt-8b.jsonl",
         "fixed-1k-1k-70b.jsonl",
         "manifest.json",
@@ -199,6 +201,48 @@ def test_a_build_is_a_function_of_its_inputs(
     assert (tmp_path / "again" / mr.set_file("70b")).read_bytes() == (
         out / mr.set_file("70b")
     ).read_bytes()
+
+
+def test_the_two_sets_files_did_not_change_with_the_shared_traces(
+    built: tuple[Path, dict[str, Any]],
+) -> None:
+    """Read from the builder as it was before it built shared traces (commit 6fdd335), on
+    this same `sharegpt(1061)`."""
+    out, manifest = built
+    want = {
+        "8b": "5aad367c508585c3e293c785d3cede03bc276a7d778e014edf23b7c5bd5e3cc6",
+        "70b": "f0228104d52ce6d4b4d5d6b6a49c209924e8e5d2b31766a4c6ffbe026aadcdc8",
+    }
+    assert {p: mr.sha256_file(out / mr.set_file(p)) for p in PHASES} == want
+    assert list(manifest["sets"]) == list(PHASES) and list(manifest["shared"]) == ["8b"]
+
+
+def test_the_command_builds_every_file_with_no_phase_and_verifies_them(
+    tmp_path: Path,
+    dataset: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The images workflow's two commands: `build` with no `--phase`, then `verify`. The
+    pinned dataset and tokenizers are replaced, as in `build` above."""
+    real = mr.build_set
+
+    def offline(repo: Path, target: mr.Target, **kw: Any) -> tuple[bytes, dict[str, Any]]:
+        kw |= {"tokenizer": SIMPLE, "dataset_sha256": mr.sha256_file(dataset)}
+        return real(repo, target, **kw)
+
+    monkeypatch.setattr(mr, "build_set", offline)
+    out = tmp_path / "sets"
+    argv = ["build", "--repo", str(REPO), "--out", str(out), "--dataset", str(dataset)]
+    assert mr.main([*argv, "--source-commit", "ab" * 20]) == 0
+    printed = capsys.readouterr().out
+    assert "8b shared: chat-sharegpt-8b-shared.jsonl 3049 requests" in printed
+    assert "loom-m4-c10-shared/1 (information only)" in printed and "26932932 gateway" in printed
+    names = {"chat-sharegpt-8b-shared.jsonl", "chat-sharegpt-8b.jsonl", "fixed-1k-1k-70b.jsonl"}
+    assert {p.name for p in out.iterdir()} == {*names, "sets.json", "manifest.json"}
+    assert set(json.loads((out / "manifest.json").read_text())) == {*names, "sets.json"}
+    assert mr.main(["verify", "--dir", str(out)]) == 0
+    assert "8b shared: chat-sharegpt-8b-shared.jsonl" in capsys.readouterr().out
 
 
 def test_verify_and_load_set(built: tuple[Path, dict[str, Any]]) -> None:
@@ -443,3 +487,19 @@ def test_the_70b_set_with_its_real_tokenizer(tmp_path: Path) -> None:
     assert all(r["expected_prompt_tokens"] == 1024 for r in rows)
     sample = rows[:: max(1, len(rows) // 20)]
     assert all(tok.count(r["body"]["prompt"]) == 1024 for r in sample)
+
+
+@pytest.mark.network
+@pytest.mark.timeout(1800)  # 673 MB in the suite's 120 s would need 5.6 MB/s; a pick, no limit
+def test_the_8b_sets_with_the_real_dataset_and_tokenizer(tmp_path: Path) -> None:
+    """The pinned ShareGPT file (673 MB) and the 8B's tokenizer: the file has enough usable
+    conversations for the shared traces too, and both sets read back."""
+    pin_8b = mr.pinned_download(REPO, ["8b"])
+    assert pin_8b is not None
+    dataset = mr.fetch_dataset(pin_8b, tmp_path / "data")
+    mr.build(REPO, tmp_path / "out", ["8b"], dataset=dataset)
+    mr.verify(tmp_path / "out")
+    shared = mr.load_shared_set(tmp_path / "out", "8b")
+    assert shared is not None and shared.info["tokenizer"]["kind"] == "hf"
+    assert [len(t.trace.requests) for t in shared.traces] == [1009, 1061, 979]
+    print(mr.balance_table(shared))

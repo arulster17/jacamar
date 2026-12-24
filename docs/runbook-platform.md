@@ -673,7 +673,8 @@ that is not a list of item names; `rehearse` outside serving mode m3, `run --pha
 outside mode m4-P and `teardown-money` outside the m4 modes; an m4 mode with
 no `elastic_ip` in the site parameter; a driver container still running; `--p4-release`
 (m3's). The prepared request sets C10 sends (P13) are in `/var/lib/loom/acceptance/requests/`
-(`chat-sharegpt-8b.jsonl`, `fixed-1k-1k-70b.jsonl`, `sets.json` with their provenance, and
+(`chat-sharegpt-8b.jsonl`, `chat-sharegpt-8b-shared.jsonl` for C10's shared windows (spec §9
+item 37), `fixed-1k-1k-70b.jsonl`, `sets.json` with their provenance, and
 `manifest.json`, a flat `{file name: sha256}` of the others): every full apply places the
 release's (built by the `images` workflow with `loom-m4-requests build`, each file checked
 against the sha256 the release manifest's `acceptance_requests` records) and removes them
@@ -693,7 +694,9 @@ up its 3 streams' request ids in that log before any load and fails C10 there if
 cannot be read or lacks `upstream_first_byte_ms`; a log that stops being readable later
 ends C10 NOT RUN, never a pass. The gateway client must start within 0.5 s of its planned
 start (10 s after the driver starts it), else C10 fails: on a slow box, check the
-rehearsal's `start_late_s` in each gateway repetition's record. Next to the report, the driver writes
+rehearsal's `start_late_s` in each gateway repetition's record. The client of a shared window
+(spec §9 item 37; `c10-shared`, one process for both paths, in the poolmgr container) has the
+same limit; its `start_late_s` is in `attempts[].shared[]`. Next to the report, the driver writes
 `/var/lib/loom/acceptance/c10/c10-<phase>-<UTC>.json.gz` (0600, gzipped JSON: every
 request's client times on both paths and a time-stamped `docker stats` timeline of every
 container over the whole of C10, except inside each repetition, where only the window
@@ -704,8 +707,9 @@ key or token.
 
 The rehearsal's C10 (`rehearse`, mode m3; docs/phase1-m4-spec.md §5, "The rehearsal's
 C10") runs one pair, gateway then direct, of the 8B set's rep 2 at the 8B's rate and
-window (2.213 req/s, 255 s with 45 s of warm-up, 60 s of drain): about 12 minutes of C10,
-planned at 740 s; the whole rehearsal is planned at 1760 s inside its 3600 s box. Before
+window (2.213 req/s, 255 s with 45 s of warm-up, 60 s of drain), then one shared window with
+both paths at once (885 s, 60 s of drain; spec §9 item 37). C10 is planned at 1,795 s and the
+whole rehearsal at 2,815 s, inside its 6,765 s box. Before
 C10's preflights the driver sets the rehearsal pod's mock engine (inside the poolmgr
 container) to the 8B's C10 shape: one 37.75 ms step for all streams, each first token
 after 59.85 ms + 0.076 ms per uncached prompt token. After C10 it reads the step clock's
@@ -717,14 +721,20 @@ them at the repetition's end. In `m4-rehearse.json`:
   start). Each repetition's own are in `rehearsal.c10_forms.reps.<path>.<rep>.mock_clock`.
   Slips, or a `late_mean_ms` of several ms, mean the mock could not hold its step on the
   box during that repetition: read the forms below with that in mind. A repetition whose
-  `mock_clock.shape_held` is false made the attempt invalid.
-- C10's `rehearsal.c10_forms`: the (b) form and the c2 form with their inputs, per
-  repetition and combined, "recorded, not gated"; the attempt they come from
-  (`attempt`, `verdict`, `invalid_reasons`: read them before the numbers); each
-  repetition's loop-lag p99 and prefix-cache share; and `like_for_like.pairs`, what the
-  paid C10's like-for-like guards on (b) and c2 would have said (not applied in the
-  rehearsal; a non-empty `b_easier` or `b_invalid` means the pair was not like-for-like
-  by the paid rule).
+  `mock_clock.shape_held` is false made the attempt invalid. The shared window's own is in
+  `rehearsal.c10_forms.shared[0].mock_clock`, with the same effect.
+- C10's `rehearsal.c10_forms`: the (b) form and the c2 form with their inputs, "recorded,
+  not gated"; the attempt they come from (`attempt`, `verdict`, `invalid_reasons`: read them
+  before the numbers); each repetition's loop-lag p99 and prefix-cache share. `b` comes from
+  the shared window (`source`; `errors` and `not_run` beside the figures), and its old form,
+  from the pair, is in `b.separate_windows`, judged by nothing; `c2` comes from the pair.
+  `shared[0]` has the shared window's figures and which of its checks held (`checks_ok`).
+  `like_for_like.pairs` has two entries. The first is the pair's: what the paid C10's
+  loop-lag and cache guards on c2 would have said (not applied in the rehearsal). The second,
+  `rep` "shared 3", is the shared window's: every reason its checks found, those the
+  rehearsal does not apply (V7 cache, V10 loop lag) included. A non-empty `b_easier` or
+  `b_invalid` in either means that c2 (the first) or (b) (the second) was not measured as the
+  paid rule asks.
 - A C10 that fails with "the 8B's C10 shape was not set" found no mock engine (or two)
   for the pod in the poolmgr container, or one without `/mock/timing` (an older image).
   Nothing was sent: rehearse again on a release whose poolmgr image has this mock.

@@ -213,8 +213,8 @@ def test_b_records_what_its_validity_needs_apart_from_the_verdicts_inputs(
     assert lab["bare"]["ttft_p95_ms"]["lab_hi"] == pytest.approx(360.854)
     assert lab["bare"]["ttft_p95_ms"]["minus_lab_mean"] == pytest.approx(290.0 - 338.9468, abs=0.01)
     assert bare["estimates"]["ttft_p95_ms"]["n"] == 3
-    # B's windows are kept apart from C8's and C9's.
-    assert len(ctx.shared["c10_windows"]) == 6 and len(ctx.shared["c10_bare_windows"]) == 3
+    # B's windows are kept apart from C8's and C9's (6 and the 3 shared windows).
+    assert len(ctx.shared["c10_windows"]) == 9 and len(ctx.shared["c10_bare_windows"]) == 3
 
 
 def test_a_lost_session_is_b_s_test_client_fault_and_buys_the_one_re_run(
@@ -873,6 +873,7 @@ def test_b_s_presence_absence_and_faults_change_the_verdict_only_as_the_package_
         sub = tmp_path / kw.pop("name")
         bare_on = kw.pop("bare_on", True)
         ctx, _, _, box = setup(sub, monkeypatch, *kw.pop("profiles", ()))
+        box.shared_profiles = kw.pop("shared", [{}])
         box.bare_profiles = kw.pop("bare", [{}])
         if not bare_on:
             monkeypatch.setattr(load, "bare_arm", lambda ctx: False)
@@ -891,8 +892,10 @@ def test_b_s_presence_absence_and_faults_change_the_verdict_only_as_the_package_
     )  # fmt: skip
     assert view(name="pass-none", bare_on=False) == ("NOT RUN", judge.NOT_RUN, [judge.NOT_RUN])
     miss = ({"ttft": 0.5},)
+    slow = [{"gateway": {"ttft": 0.5}}]  # rule (b)'s miss, from the shared windows
     for name, kw in (("b", {}), ("lost", {"bare": lost}), ("none", {"bare_on": False})):
-        assert view(name=f"miss-{name}", profiles=miss, **kw) == ("FAIL", "miss", ["miss"]), name
+        got = view(name=f"miss-{name}", profiles=miss, shared=slow, **kw)
+        assert got == ("FAIL", "miss", ["miss"]), name
     invalid = ({"saturated": 1}, {}, {}, {})
     assert view(name="inv-b", profiles=invalid) == ("PASS", "pass", ["invalid", "pass"])
     assert view(name="inv-lost", profiles=invalid, bare=lost) == (
@@ -921,10 +924,12 @@ def test_an_invalid_attempts_re_run_budget_holds_b(
     # The step's whole length: the attempt plus the preflights' 30 s (the package's re-run
     # row), though the preflights run once: no money check below that row.
     assert load.C10_PREFLIGHTS_S == 30.0
-    assert asked == [
-        ("c10 re-run", load.attempt_planned_s(plans, bare=True) + load.C10_PREFLIGHTS_S)
-    ]
-    assert asked[0][1] == 3 * (3 * (10 + 2 + 30) + 2 * 20) + 30
+    sset = m4_requests.load_shared_set(Path(ctx.args.requests_dir), "8b")
+    shared = load.shared_plans(sset, rehearsal=False)
+    planned = load.attempt_planned_s(plans, bare=True, shared=shared) + load.C10_PREFLIGHTS_S
+    assert asked == [("c10 re-run", planned)]
+    # The shared windows too: each its lead, the planned wait, the window, the drain and 30 s.
+    assert planned == 3 * (3 * (10 + 2 + 30) + 2 * 20) + 30 + 3 * (20 + 60 + (2 + 8 + 8) + 2 + 30)
     assert len(_rep_calls(box)) == 6  # B ran in both attempts
 
 
@@ -947,7 +952,9 @@ def test_the_rehearsal_has_no_bare_arm_and_tries_no_ssh(
     rec = res.numbers["records_file"]
     doc = json.loads(gzip.decompress((ctx.acceptance_dir / rec["file"]).read_bytes()))
     assert doc["bare_arm"] == load.NO_BARE_ARM
-    assert {r["path"] for r in doc["repetitions"]} == {"gateway", "direct"}
+    assert {r["path"] for r in doc["repetitions"]} == {
+        "gateway", "direct", "shared-gateway", "shared-direct",
+    }  # fmt: skip
 
 
 def test_a_paid_c10_s_records_say_the_arm_ran(
@@ -1085,7 +1092,8 @@ def test_rule_a_reads_d_prime_through_the_driver_when_a_request_had_to_open(
     so D' differs from D. Each direct repetition's `a_ttft` is read from the rows with
     the summary's p95 (never its p50), and its figure is the rows' p95 after the cut;
     (a) compares the mean of those figures; the beside block's D' is that figure, apart
-    from D; (b) still reads D as measured."""
+    from D; the separate windows' form reads D as measured (as (b) does, in its own
+    windows)."""
     ctx, _, _, box = setup(tmp_path, monkeypatch)
     box.direct_profiles = [{"row_newconn_rank": True}]
     res = run_c10(ctx)
@@ -1127,7 +1135,6 @@ def test_rule_a_reads_d_prime_through_the_driver_when_a_request_had_to_open(
     beside = attempt["bare"]["beside_rules"]["a"]["ttft_p95_ms"]
     assert beside["direct_a"] == pair["rule_a"]["mean"]
     assert beside["direct"] == pair["as_measured"]["mean"] != beside["direct_a"]
-    # (b) reads D as measured, every handshake in.
-    assert attempt["gates"]["b"]["bound"] == pytest.approx(
-        pair["as_measured"]["mean"] + judge.GATEWAY_BUDGET_MS
-    )
+    # The separate windows' form reads D as measured, every handshake in.
+    separate = attempt["gates"]["b_separate_windows"]
+    assert separate["direct"] == pytest.approx(pair["as_measured"]["mean"])

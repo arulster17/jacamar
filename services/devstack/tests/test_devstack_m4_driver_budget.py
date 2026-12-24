@@ -25,6 +25,7 @@ from loom_bench.prices import load_prices
 from loom_bench.registry import load_registry
 from loom_devstack import m4_acceptance as m4
 from loom_devstack import m4_items_load as load
+from loom_devstack import m4_requests
 from loom_devstack.m4_session import (
     FP8_SMOKE_CAP_USD,
     M4_CAP_REASON,
@@ -269,12 +270,13 @@ def test_the_ratio_price_70b_stops_near_the_spec_point(
 def test_plan_fits_both_sessions_from_a_clean_start(monkeypatch: pytest.MonkeyPatch) -> None:
     v8 = m4.plan_verdict("8b", m4.run_order("8b"), [], M4Start(), T0, lease_ttl_s=1200)
     assert v8.ok
-    # 8B: its steps and two C10 re-runs exceed the 193.5 min box (C10 with its bare arm,
-    # the package's §6), so the box bounds it.
-    assert v8.session_s == 11610
-    # Its box and a lease (12810 s) are longer than the reaper's tail (9000 s): $4.127667
-    # ($3.422 before the bare arm).
-    assert v8.estimate_micros == usd_micros("4.127667")
+    # 8B: its steps and two C10 re-runs exceed the 299 min box (C10 with its bare arm and
+    # its shared windows), so the box bounds it.
+    assert v8.session_s == 17940
+    # Its box and a lease (19140 s) are longer than the reaper's tail (9000 s): $6.167334
+    # ($4.127667 before the shared windows, $3.422 before the bare arm).
+    assert v8.estimate_micros == usd_micros("6.167334")
+    assert v8.to_json()["estimate_usd"] == "6.1673"
     # The new work's 8B track: $11, no FP8 smoke money held out.
     assert v8.open_cap_micros == 11_000_000 and v8.smoke_runs_left == 0
     hypothetical_70b_track(monkeypatch)
@@ -332,7 +334,7 @@ def test_plan_refuses_with_exit_3_when_m4_to_date_is_high(
 @pytest.mark.parametrize(
     ("phase", "full", "short", "edge_full", "edge_short"),
     [
-        ("8b", "4.127667", "2.90", "6.872333", "8.10"),
+        ("8b", "6.167334", "2.90", "4.832666", "8.10"),
         ("70b", "28.798", "23.10", "21.522", "27.22"),
     ],
 )
@@ -345,9 +347,10 @@ def test_the_plan_is_the_box_or_the_reaper_tail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # §6 "Bounds": every session wakes a pod and counts at least the reaper's tail. Both
-    # boxes and a lease (8B 12810 s, 70B 11220 s; C10 with its bare arm, the
-    # package's §6) are above the tail (9000 s), so a full session costs more than a short
-    # one, which counts the tail. The open cap at the edge: the 8B track's $11 less the
+    # boxes and a lease (8B 19140 s, 70B 11220 s; C10 with its bare arm, the
+    # package's §6, and the 8B's shared windows) are above the tail (9000 s), so a full
+    # session costs more than a short one, which counts the tail. The open cap at the edge:
+    # the 8B track's $11 less the
     # estimate (the new work, 2026-12-20); before the 70B (M4's old figures, test only)
     # the smoke passed at $0.93 and one counted run is still allowed for a new release (§9
     # answer 21), so r is 1 and the pods' edge is $52.50 - $0.93 - $1.25 - the estimate
@@ -379,39 +382,74 @@ def test_each_time_box_holds_the_steps_and_one_c10_rerun(phase: str, slack: int)
     assert TIME_BOX_S[phase] + 1200 > REAPER_TAIL_S
 
 
+def shared_plan() -> load.SharedPlan:
+    """One shared window at the 8B set's pinned lengths (`SHARED_TARGETS`) and the Lab's
+    drain."""
+    target = m4_requests.SHARED_TARGETS["8b"]
+    _, warmup, drain = load.LAB_WINDOW["8b"]
+    assert target.warmup_s == warmup
+    trace = m4_requests.SharedTrace(
+        m4_requests.Repetition(3, 0, [], [], []),
+        m4_requests.Assignment((), ()),
+        "",
+        target.pass_s,
+    )
+    info = {"duration_s": target.duration_s, "warmup_s": warmup, "rate_req_s": target.rate_req_s,
+            "drain_timeout_s": drain}  # fmt: skip
+    (plan,) = load.shared_plans(m4_requests.SharedSet("8b", info, [trace]), rehearsal=False)
+    return plan
+
+
+def test_a_shared_windows_planned_length() -> None:
+    """45 s of warm-up and two passes of 420 s; the lead, the planned wait, the drain and the
+    overhead of a repetition around it: 20 + 60 + 885 + 60 + 30 s."""
+    plan = shared_plan()
+    assert (plan.window.duration_s, plan.pass_split_s) == (885.0, 465.0)
+    assert load.attempt_planned_s([], bare=False, shared=[plan]) == 20 + 60 + 885 + 60 + 30 == 1055
+
+
 @pytest.mark.parametrize(
-    ("phase", "planned", "two_paths", "bare_each"),
-    [("8b", 3255, 2160, 365), ("70b", 2850, 1890, 320)],
+    ("phase", "planned", "two_paths", "bare_each", "shared"),
+    [("8b", 6420, 2160, 365, 3), ("70b", 2850, 1890, 320, 0)],
 )
 def test_c10s_step_is_every_arm_at_the_labs_window(
-    phase: str, planned: float, two_paths: float, bare_each: float
+    phase: str, planned: float, two_paths: float, bare_each: float, shared: int
 ) -> None:
     """C10's planned length: `attempt_planned_s` of 3 repetitions at §5's window on the
     three arms, plus its preflights (30 s): the two paths' as before and the bare arm's
-    3 x (window + drain + 30 s + 20 s), the package's §6 (8B 3 x 365, 70B 3 x 320)."""
+    3 x (window + drain + 30 s + 20 s), the package's §6 (8B 3 x 365, 70B 3 x 320); and
+    the 8B's 3 shared windows (one per trace of its shared set; the 70B has no set)."""
+    target = m4_requests.SHARED_TARGETS.get(phase)
+    assert shared == (0 if target is None else len(target.reps))
     duration, warmup, drain = load.LAB_WINDOW[phase]
     plans = [
         load.RepPlan(i, i, [], [], duration, warmup, drain, 600.0, 4096, 2.0) for i in range(3)
     ]
     assert load.attempt_planned_s(plans, bare=False) + 30 == two_paths
-    assert load.attempt_planned_s(plans, bare=True) + 30 == planned == two_paths + 3 * bare_each
+    nine = two_paths + 3 * bare_each
+    assert load.attempt_planned_s(plans, bare=True) + 30 == nine
+    windows = [shared_plan()] * shared
+    assert load.attempt_planned_s(plans, bare=True, shared=windows) + 30 == planned
+    assert planned == nine + shared * 1055
     assert bare_each == duration + drain + load.C10_REP_OVERHEAD_S + load.BARE_START_LEAD_S
     step = next(s for s in m4.STEPS[phase] if s.key == "c10")
     assert step.planned_s == planned
 
 
-def test_the_rehearsals_c10_step_is_one_pair_at_the_8bs_window_and_fits_its_box() -> None:
+def test_the_rehearsals_c10_step_is_one_pair_and_one_shared_window_and_fits_its_box() -> None:
     """§3 step 1, §5 "The rehearsal's C10": one pair (gateway, direct) of the 8B set's rep 2
-    at the 8B's window, plus its preflights (30 s); the rehearsal's box holds its steps and
-    the plan's two C10 re-runs."""
+    at the 8B's window, one shared window, and the preflights (30 s); the rehearsal's box
+    holds its steps, the plan's two C10 re-runs and 360 s of slack."""
     duration, warmup, drain = load.LAB_WINDOW["8b"]
     plan = [load.RepPlan(load.REHEARSAL_REP, 0, [], [], duration, warmup, drain, 600.0, 4096, 2.2)]
     step = next(s for s in m4.STEPS["rehearse"] if s.key == "c10")
-    assert load.attempt_planned_s(plan, bare=False) + 30 == step.planned_s == 740
+    assert load.attempt_planned_s(plan, bare=False) + 30 == 740
+    planned = load.attempt_planned_s(plan, bare=False, shared=[shared_plan()]) + 30
+    assert planned == step.planned_s == 1795
     steps = m4.session_steps("rehearse", m4.run_order("rehearse"))
     total = sum(s.planned_s for s in steps)
-    assert total == 1760
-    assert total + m4.C10_PLAN_RERUNS * step.planned_s <= TIME_BOX_S["rehearse"]
+    assert total == 2815
+    assert total + m4.C10_PLAN_RERUNS * step.planned_s + 360 == TIME_BOX_S["rehearse"] == 6765
 
 
 def test_start_file_round_trip(tmp_path: Path) -> None:

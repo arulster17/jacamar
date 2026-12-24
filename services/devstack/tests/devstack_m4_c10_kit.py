@@ -1,8 +1,9 @@
 """Fakes for C10's tests (docs/phase1-m4-spec.md §4 C10, §5, §9 Q10, Q14): a prepared request
 set in the `loom-m4-requests/1` format, fakes of both paths' client program
 (`m4_c10_direct`: a repetition with its per-request rows, the preflight, the stop; the
-gateway path's as the driver's local process, the direct path's piped into the poolmgr
-container; records built from a profile, no network, no clock), a fake of the bare arm B
+gateway path's as the driver's local process, the direct path's and the shared window's
+piped into the poolmgr container; records built from a profile, no network, no clock), a
+fake of the bare arm B
 (`m4_pod_checks pod-bare`, `pod-bare-stop` and `bare-window` in the poolmgr container: it
 reads the launch lines and the frame the driver sends, checks the program's sha256 and
 answers as `m4_c10_bare` would, from a profile), a fake gateway metrics page (RTT,
@@ -27,6 +28,7 @@ from typing import Any
 import numpy as np
 import pytest
 from devstack_m4_driver_kit import T0, Kit, make_ctx
+from devstack_m4_shared_kit import add_shared_set
 
 from loom_bench.client.openai_stream import PreparedRequest
 from loom_bench.loadgen.arrivals import poisson
@@ -37,6 +39,7 @@ from loom_devstack import m4_c10_bare as bare_client
 from loom_devstack import m4_c10_direct as client
 from loom_devstack import m4_items_load as load
 from loom_devstack.acceptance import AcceptanceError, ItemResult
+from loom_devstack.m4_requests import SHARED_TARGETS, SharedTarget
 from loom_devstack.m4_session import (
     INCONCLUSIVE,
     MODEL_OF,
@@ -74,6 +77,16 @@ DIRECT = {**PROFILE, "ttft": 0.295, "rtt_ms": [20.0, 21.0, 22.0, 24.0], "cpu": [
 BARE = {**PROFILE, "ttft": 0.290, "rtt_ms": [], "cpu": [15.0] * 3, "oop_ms": 0.5,
         "throttle_rise": 0, "session": "end", "start_late_s": 0.0}  # fmt: skip
 BARE_PYTHON = "3.12.3"
+# The shared set's window in these tests (`setup` puts it in `SHARED_TARGETS`): a 2 s warmup
+# and passes of 8 s, as `write_set`'s windows; the pinned traces, seeds and rate.
+SHORT_SHARED = SharedTarget(
+    reps=SHARED_TARGETS["8b"].reps,
+    seeds=SHARED_TARGETS["8b"].seeds,
+    rate_req_s=SHARED_TARGETS["8b"].rate_req_s,
+    warmup_s=2.0,
+    pass_s=8.0,
+)
+SHARED_LIMITS = {"drain_timeout_s": 2.0, "request_timeout_s": 30.0, "max_inflight": 64}
 
 
 def prompt(rep: int, i: int) -> str:
@@ -85,7 +98,8 @@ def prompt(rep: int, i: int) -> str:
 def write_set(
     d: Path, phase: str = "8b", *, rate: float = RATE_8B, reps: int = 3, duration: float = 10.0
 ) -> None:
-    """A `loom-m4-requests/1` set: `duration` s windows, 2 s warmup, Poisson arrivals."""
+    """A `loom-m4-requests/1` set: `duration` s windows, 2 s warmup, Poisson arrivals; the
+    8B's with a small shared set, which C0 asks for."""
     d.mkdir(parents=True, exist_ok=True)
     lines, meta = [], []
     for rep in range(reps):
@@ -132,6 +146,8 @@ def write_set(
     (d / "sets.json").write_bytes(doc)
     manifest = {name: info["sha256"], "sets.json": hashlib.sha256(doc).hexdigest()}
     (d / "manifest.json").write_text(json.dumps(manifest))
+    if phase in SHARED_TARGETS:
+        add_shared_set(d, phase, edit=lambda info: info.update(SHARED_LIMITS))
 
 
 def records(
@@ -431,6 +447,28 @@ def direct_output(data: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
     return client_output(data, p, "direct")
 
 
+def shared_output(
+    data: dict[str, Any], gateway: dict[str, Any], direct: dict[str, Any], call: int
+) -> dict[str, Any]:
+    """What `m4_c10_direct run_shared` prints, from a profile per path: each block as that
+    path's single run and the client's own `shared_extras`."""
+    common = {k: v for k, v in data.items() if k not in ("gateway", "direct")}
+    out: dict[str, Any] = {"shared": True}
+    for path, p in (("gateway", gateway), ("direct", direct)):
+        block = {**data[path], **common}
+        recs = records(block["requests"], block["arrivals"], block["warmup_s"], p)
+        out[path] = {
+            **client_output(block, p, path, call),
+            **client.shared_extras(recs, data["pass_split_s"]),
+        }
+    return {
+        **out,
+        "t0_ms": {"gateway": 0.01, "direct": 0.08},
+        "t0_gap_ms": 0.07,
+        **{k: out["gateway"][k] for k in ("t0_unix", "start_late_s", "cpu_pct", "cpu_t")},
+    }
+
+
 def parse_bare_stdin(raw: bytes) -> tuple[str, str, bytes, Any]:
     """What the pod's `bash -s` would read from the driver (`m4_items_load.bare_stdin`):
     the launch lines' mode and run id, then the frame's program bytes (checked against
@@ -496,8 +534,9 @@ BARE_PREFLIGHT_OK = {
 BARE_CLOCK_OK = {"measured": True, "rounds": 6, "theta_lo": -0.004, "theta_hi": 0.004,
                  "rtt_ms": 8.0}  # fmt: skip
 # `m4_pod_checks bare-window`'s read of a window both records cover: "per-second" stands
-# for one sampler line a second of the window, "per-minute" for one guard summary a minute
-# (the fake fills them in from the window it is asked for).
+# for one sampler line a second of the window (a stall could be seen on each of them),
+# "per-minute" for one guard summary a minute (the fake fills them in from the window it is
+# asked for).
 BARE_WINDOW_OK = {
     "clock": "pod",
     "sampler": {"files": 1, "s_lines": "per-second", "first_t": 0.0, "last_t": 0.0,
@@ -524,6 +563,13 @@ PREFLIGHT_OK = {
     "bench_keepalive": True, "cached_read": 3, "bench_records": True, "records_joined": 3,
     "request_id_read": 3, "path": "direct",
 }  # fmt: skip
+
+
+SHARED_PREFLIGHT_OK = {
+    "shared": True,
+    "gateway": {"statuses": [200], "ok": 1, "requests": 1, "path": "gateway"},
+    "direct": {"statuses": [200], "ok": 1, "requests": 1, "path": "direct"},
+}
 
 
 # The mock engine's timing before the rehearsal sets C10's shape (`loom_bench.mock`'s
@@ -607,6 +653,14 @@ class Box:
         self.closed = FakeGatewayPreflight()
         self.local_calls: list[list[str]] = []
         self.mock = FakeMockEngine()
+        # The shared window's client: each call's args and data, its profiles per path in
+        # turn (the last repeats), changes to what it prints, its preflight's answer.
+        self.shared_calls: list[dict[str, Any]] = []
+        self.shared_profiles: list[dict[str, dict[str, Any]]] = [{}]
+        self.shared_hook: Callable[[dict[str, Any]], None] | None = None
+        self.shared_edit: Callable[[dict[str, Any]], Any] | None = None
+        self.shared_preflight: dict[str, Any] = json.loads(json.dumps(SHARED_PREFLIGHT_OK))
+        self.shared_preflight_calls: list[dict[str, Any]] = []
         # The bare arm (`pod-bare` in the poolmgr container): each call's mode, run id,
         # data and the sha256 the frame carried; its profiles in turn (the last repeats);
         # its preflight's result; its stops by run id; its windows' reads.
@@ -668,6 +722,29 @@ class Box:
         def preflight(args: list[str], stdin: str) -> str:
             self.preflight_calls.append({"args": args, "data": _data(stdin)})
             return json.dumps(self.preflight) + "\n"
+
+        def shared(args: list[str], stdin: str) -> str:
+            data = _data(stdin)
+            self.shared_calls.append({"args": args, "data": data})
+            if self.shared_hook is not None:
+                self.shared_hook(data)
+            n = len(self.shared_calls)
+            p = self.shared_profiles[min(n, len(self.shared_profiles)) - 1]
+            gw = {**PROFILE, **p.get("gateway", {})}
+            # One new connection for its 5 measured requests: V8 allows 0.25 per request.
+            dr = {**DIRECT, "new_in_window": 1, **p.get("direct", {})}
+            out = shared_output(data, gw, dr, 1000 + n)
+            fake.log_lines += gateway_log_lines(
+                {**data["gateway"], "start_at_unix": data["start_at_unix"]},
+                out["gateway"]["requests"], gw["oop_ms"],
+            )  # fmt: skip
+            if self.shared_edit is not None:
+                self.shared_edit(out)
+            return json.dumps(out) + "\n"
+
+        def shared_preflight(args: list[str], stdin: str) -> str:
+            self.shared_preflight_calls.append({"args": args, "data": _data(stdin)})
+            return json.dumps(self.shared_preflight) + "\n"
 
         def stop(args: list[str], stdin: str) -> str:
             self.stops.append(args[1])
@@ -744,6 +821,8 @@ class Box:
             w = float(data["window"][1]) - float(data["window"][0])
             if (doc.get("sampler") or {}).get("s_lines") == "per-second":
                 doc["sampler"]["s_lines"] = math.ceil(w)
+                for key in ("gpu_util_lines", "vllm_lines", "stall_readable_lines"):
+                    doc["sampler"].setdefault(key, math.ceil(w))
             if (doc.get("guard") or {}).get("summaries_in_window") == "per-minute":
                 doc["guard"]["summaries_in_window"] = math.floor(w / 60.0)
             if (doc.get("guard") or {}).get("max_gap_s") == "per-minute":
@@ -753,6 +832,8 @@ class Box:
         k.runner.scripts["c10-direct"] = direct
         k.runner.scripts["c10-direct-preflight"] = preflight
         k.runner.scripts["c10-direct-stop"] = stop
+        k.runner.scripts["c10-shared"] = shared
+        k.runner.scripts["c10-shared-preflight"] = shared_preflight
         k.runner.scripts["pod-bare"] = pod_bare
         k.runner.scripts["pod-bare-stop"] = pod_bare_stop
 
@@ -786,6 +867,8 @@ def setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *profiles: dict[str, Any], **kw: Any
 ) -> tuple[SessionCtx, Kit, FakeLoad, Box]:
     phase = kw.pop("phase", "8b")
+    if "8b" in SHARED_TARGETS:  # a test may have taken the shared set away (the 70B's case)
+        monkeypatch.setitem(SHARED_TARGETS, "8b", SHORT_SHARED)
     kw.setdefault("lab_root", str(REPO))
     ctx, k = make_ctx(tmp_path, phase=phase, start=M4Start(started_at=T0), **kw)
     write_set(Path(ctx.args.requests_dir), "8b")
