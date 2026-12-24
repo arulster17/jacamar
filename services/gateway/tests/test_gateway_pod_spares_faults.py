@@ -8,7 +8,9 @@ another pod or an old certificate, or leave a socket or a task behind.
 - A refused handshake, a stalled one (the connect timeout), and a pod that refuses the
   client certificate after the handshake: requests go on, one log line, the pause.
 - An untrusted pod certificate met only by an opening is found by the trust scan's filter.
-- A new client certificate: the old spares are closed at once, new ones carry it.
+- A new client certificate: the next request closes the old spares at once and new ones
+  carry it; until then none is opened on the old one.
+- An ended spare below 8 open requests: logged by a request that tries it, else not.
 - The gateway stops during an opening: no task, no socket, no warning left.
 - The load falls below 8 during an opening: the connection is closed when it completes.
 
@@ -25,7 +27,7 @@ from pathlib import Path
 
 import pytest
 from gateway_m3_cert_kit import new_ca
-from gateway_spares_kit import Rig, Where, front, pki, rig, spare_lines, stub_pod, until
+from gateway_spares_kit import Rig, StubPod, Where, front, pki, rig, spare_lines, stub_pod, until
 from gateway_testkit import SERVER_NAME
 from test_gateway_b20_tls_reason import SPARE_MSG, runbook_filter
 
@@ -83,6 +85,44 @@ async def test_when_every_spare_was_closed_the_request_opens_its_own(
         await paused_then_refilled(r, pod.port, caplog)
 
 
+async def test_a_request_below_8_that_finds_an_ended_spare_logs_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With 6 open no refill looks at the stock: only the request that tries a spare sees
+    that the pod ended it. That request opens its own connection."""
+    p = pki(tmp_path)
+    async with stub_pod(p) as pod, rig(p) as r:
+        await _spares_ended_by_the_pod_with_6_open(r, pod)
+        assert spare_lines(caplog) == []
+        assert (await r.send(pod.port)).kind == "new"
+        assert len(spare_lines(caplog)) == 1
+        r.end_pause()  # one was running
+        assert (r.ready(), r.opening()) == (0, 0)
+
+
+async def test_an_ended_spare_nobody_looked_at_expires_with_no_line(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    p = pki(tmp_path)
+    async with stub_pod(p) as pod, rig(p) as r:
+        await _spares_ended_by_the_pod_with_6_open(r, pod)
+        r.expire()
+        assert (r.ready(), r.opening(), r.pod().paused_until) == (0, 0, 0.0)
+        assert spare_lines(caplog) == []
+
+
+async def _spares_ended_by_the_pod_with_6_open(r: Rig, pod: StubPod) -> None:
+    held = await r.hold(pod.port, 8)
+    await r.full()
+    await until(lambda: len(pod.unused()) == 3, "the pod's side of the spares")
+    for h in held[:2]:
+        await h.hang_up()
+    streams = [s.stream for s in r.spares._ready[r.pod().key]]
+    for conn in pod.unused():
+        conn.writer.close()
+    await until(lambda: all(s.ended() is not None for s in streams), "the closes seen")
+
+
 async def test_a_new_pod_at_the_same_address_never_gets_the_old_pods_spare(
     tmp_path: Path,
 ) -> None:
@@ -96,6 +136,22 @@ async def test_a_new_pod_at_the_same_address_never_gets_the_old_pods_spare(
             assert (await r.send(f.port, OTHER_NAME)).kind == "new"
             assert (new.requests, old.requests) == (1, 8)
             assert r.ready() == 3 and r.ready(OTHER_NAME) == 0
+
+
+async def test_nothing_is_opened_on_a_replaced_certificate(tmp_path: Path) -> None:
+    """The gateway reloads (as a metrics scrape makes it) and no request comes: spares that
+    expire are not replaced on the old certificate. The next request starts a new stock."""
+    p = pki(tmp_path)
+    async with stub_pod(p) as pod, rig(p) as r:
+        await r.hold(pod.port, 8)
+        await r.full()
+        p.new_gateway_cert()
+        r.source._next_check = 0.0
+        r.source.refresh()
+        r.expire()
+        assert (r.pod().open, r.ready(), r.opening(), r.connects()) == (8, 0, 0, 11)
+        assert (await r.send(pod.port)).kind == "new"
+        await r.full()
 
 
 @pytest.mark.parametrize("how", ["close", "hold"])

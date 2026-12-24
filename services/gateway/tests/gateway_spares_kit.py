@@ -370,6 +370,12 @@ class Rig:
         )
         return int(v or 0)
 
+    def expire(self, name: str = SERVER_NAME) -> None:
+        """As if every ready spare had reached the end of its life."""
+        pod = self.pod(name)
+        for spare in list(self.spares._ready.get(pod.key, ())):
+            self.spares._expire(pod, spare)
+
     def end_pause(self, name: str = SERVER_NAME) -> None:
         """As if the pause after a failed opening had passed."""
         pod = self.pod(name)

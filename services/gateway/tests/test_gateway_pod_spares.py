@@ -10,7 +10,9 @@ loom_gateway.upstream_warm).
   is followed by exactly one new connection (C11's rotation), and after an idle time over
   the connections' life the next request opens its own (C19's recipe, rule (b)'s cold
   start).
-- An unused spare is closed at the end of its life and replaced only under load.
+- An unused spare is closed at the end of its life and replaced only under load. Those a
+  load leaves behind serve the next requests until then.
+- A request that takes an idle pooled connection leaves the stock full.
 - The trust probe's request (no pod named) gets no spare and is not counted.
 
 These run again on uvloop, production's loop (tests/uvloop/test_gateway_uvloop_stack.py).
@@ -85,6 +87,53 @@ async def test_idle_pooled_connections_count_as_ready(tmp_path: Path) -> None:
         assert [h.kind for h in await r.hold(pod.port, 3)] == ["pooled"] * 3
         # The refill counted the 3 spares, so the idle ones opened nothing more.
         assert (r.ready(), r.opening(), r.connects()) == (3, 0, 14)
+
+
+async def test_a_request_that_takes_an_idle_connection_leaves_the_stock_full(
+    tmp_path: Path,
+) -> None:
+    """8 held, 3 idle, no spare. One request takes an idle connection, so 2 idle ones are
+    left and a spare must be opened: a burst of 3 then finds every connection ready. (The
+    connection a request was just given still reads as idle for a loop turn; counting it
+    left the stock one short until the next request started or ended.)"""
+    p = pki(tmp_path)
+    async with stub_pod(p) as pod, rig(p) as r:
+        await r.hold(pod.port, 8)
+        await r.full()
+        extra = await r.hold(pod.port, 3)
+        await r.full()
+        pod.gate.set()
+        for h in extra:
+            await h.finish()
+        pod.gate.clear()
+        r.expire()
+        assert (r.pod().open, r.ready(), r.opening()) == (8, 0, 0)
+        assert r.spares._idle(r.pod(), 99) == 3
+
+        assert (await r.send(pod.port)).kind == "pooled"
+        # The refill ran before the request's headers came back: nothing to wait for.
+        assert r.ready() + r.opening() == 1
+        await r.full(n=1)
+        kinds = Counter(h.kind for h in await r.hold(pod.port, 3))
+        assert kinds == {"pooled": 2, "ahead": 1}
+
+
+async def test_left_over_spares_serve_the_first_requests_after_a_load(tmp_path: Path) -> None:
+    """For up to a spare's life after a load, a request below 8 can still take one: C11's
+    hang-ups use them up first, then each is followed by one new connection."""
+    p = pki(tmp_path)
+    async with stub_pod(p) as pod, rig(p) as r:
+        held = await r.hold(pod.port, 8)
+        await r.full()
+        for h in held:
+            await h.hang_up()
+        kinds = []
+        for _ in range(5):
+            one = await r.send(pod.port)
+            kinds.append(one.kind)
+            await one.hang_up()
+        assert kinds == ["ahead"] * 3 + ["new"] * 2
+        assert (r.ready(), r.opening()) == (0, 0)
 
 
 async def test_below_8_open_requests_nothing_is_opened_ahead(tmp_path: Path) -> None:

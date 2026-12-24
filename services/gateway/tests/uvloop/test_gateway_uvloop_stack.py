@@ -64,10 +64,12 @@ from test_gateway_m4_conn_reuse import (  # noqa: F401
 from test_gateway_pod_spares import (  # noqa: F401
     test_a_fourth_request_at_once_opens_its_own,
     test_a_hang_up_is_followed_by_exactly_one_new_connection,
+    test_a_request_that_takes_an_idle_connection_leaves_the_stock_full,
     test_after_an_idle_life_nothing_is_left_and_the_next_request_connects,
     test_below_8_open_requests_nothing_is_opened_ahead,
     test_bursts_at_a_new_peak_find_their_connections_open,
     test_bursts_through_the_gateway_and_the_real_pod_proxy,
+    test_left_over_spares_serve_the_first_requests_after_a_load,
     test_the_trust_probe_gets_no_spare_and_is_not_counted,
 )
 from test_gateway_pod_spares_faults import (  # noqa: F401
@@ -75,10 +77,13 @@ from test_gateway_pod_spares_faults import (  # noqa: F401
     test_a_new_client_certificate_closes_the_old_spares_at_once,
     test_a_new_pod_at_the_same_address_never_gets_the_old_pods_spare,
     test_a_pod_that_refuses_the_client_certificate_pauses_the_openings,
+    test_a_request_below_8_that_finds_an_ended_spare_logs_it,
     test_a_spare_the_pod_closed_is_dropped_and_the_next_is_used,
     test_a_stop_during_an_opening_leaves_nothing,
     test_a_stop_with_spares_ready_closes_them,
+    test_an_ended_spare_nobody_looked_at_expires_with_no_line,
     test_an_untrusted_pod_certificate_is_found_by_the_runbooks_filter,
+    test_nothing_is_opened_on_a_replaced_certificate,
     test_the_load_falls_during_an_opening,
     test_when_every_spare_was_closed_the_request_opens_its_own,
 )

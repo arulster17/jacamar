@@ -10,20 +10,25 @@ handshake steps return at once. No private httpcore state is touched (only
 
 - While `UPSTREAM_SPARE_START` requests to a replica are open (`PodLoad.open`, counted by
   `routing.ReloadingTransport`), `UPSTREAM_SPARES` connections to it are kept ready: idle
-  pooled ones count, and so do openings in progress. `refill` runs when a request starts or
-  ends, when a spare expires, and inside `connect_tcp` at the moment a spare is taken (from
-  `call_soon` alone the stock was one short for the next request of a burst).
+  pooled ones count, and so do openings in progress. `refill` runs inside `connect_tcp`, at
+  the moment a spare is taken (any later and the next request of a burst finds one less);
+  when a request starts to be written, which is when a pooled connection it was given stops
+  being idle; when a request ends; and when a spare expires.
 - An opening is a TCP connect, the socket options and the TLS handshake. No request and no
   pod token is sent. Each step has the connect timeout of the pod's latest request
   (`LOOM_UPSTREAM_CONNECT_TIMEOUT_S`, as httpcore applies it to a request's own connect).
 - A spare is used only by a request to the same address and server name, on the TLS context
-  it was opened with (one backend per context). A request without the `POD_EXTENSION`
+  it was opened with (one backend per context; once the context is replaced, `outdated`,
+  nothing more is opened on it). A request without the `POD_EXTENSION`
   extension (the trust probe) is never counted and never gets one.
-- A spare that no request used is closed `UPSTREAM_KEEPALIVE_S` after it was opened.
+- A spare that no request used is closed `UPSTREAM_KEEPALIVE_S` after it was opened, also
+  when the load has fallen below `UPSTREAM_SPARE_START`: until then a request can take it.
 - A failed opening fails no request. It logs one `upstream spare connection failed` line and
   pauses openings to that replica for `SPARE_PAUSE_S`. A spare the pod ended before it was
   used counts as one: under TLS 1.3 a pod that refuses the client certificate does so after
-  the gateway's side of the handshake is done, so a spare to it opens and then ends.
+  the gateway's side of the handshake is done, so a spare to it opens and then ends. That
+  is seen by a refill under load or by a request that tries to take the spare; one that
+  ends unseen (the load fell, or its life was over first) is closed with no line.
 - Every opening counts in the connect metrics like a request's own (`count_connect`).
 
 Everything runs on one event loop, and the stock changes only between awaits.
@@ -36,7 +41,7 @@ import logging
 import ssl
 import time
 import typing
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -157,6 +162,8 @@ class SpareBackend(LoopBackend):
         self._max = max_connections
         self._options = list(socket_options)
         self.pool: httpcore.AsyncConnectionPool | None = None  # set once it is built
+        # Whether a newer TLS context has replaced this one (`ReloadingTransport` sets it).
+        self.outdated: Callable[[], bool] = lambda: False
         self._ready: dict[PodKey, list[_Spare]] = {}
         self._opening: dict[asyncio.Task[None], PodKey] = {}
         self._closing: set[asyncio.Task[None]] = set()
@@ -231,7 +238,7 @@ class SpareBackend(LoopBackend):
 
     def refill(self, pod: PodLoad) -> None:
         """Open what is missing for `UPSTREAM_SPARES` ready connections to the pod."""
-        if self._closed or pod.open < UPSTREAM_SPARE_START:
+        if self._closed or self.outdated() or pod.open < UPSTREAM_SPARE_START:
             return
         for spare in list(self._ready.get(pod.key, ())):
             if (why := spare.stream.ended()) is not None:

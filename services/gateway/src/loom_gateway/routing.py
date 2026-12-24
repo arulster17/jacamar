@@ -20,7 +20,7 @@ import ssl
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
@@ -325,6 +325,12 @@ def pod_transport(ctx: ssl.SSLContext, limits: httpx.Limits) -> PodTransport:
     return PodTransport(ctx, limits)
 
 
+Trace = Callable[[str, dict[str, Any]], Awaitable[None]]
+# httpcore's trace event (HTTP/1.1, the only protocol offered) at which a request's
+# connection is in use: it is marked active just before (httpcore/_async/http11.py).
+REQUEST_ON_CONNECTION = "http11.send_request_headers.started"
+
+
 class _Generation:
     def __init__(self, version: int, transport: PodTransport | None) -> None:
         self.version = version
@@ -354,7 +360,11 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
         version, ctx, _ = self._source.state
         if ctx is None:  # no context has loaded yet: requests fail, see handle_async_request
             return _Generation(version, None)
-        return _Generation(version, pod_transport(ctx, self._limits))
+        transport = pod_transport(ctx, self._limits)
+        # From the reload on, not only from the request that swaps the generations: no
+        # spare is opened with a certificate that has been replaced.
+        transport.spares.outdated = lambda: self._source.state[0] != version
+        return _Generation(version, transport)
 
     def _close_later(self, gen: _Generation) -> None:
         if gen in self._retired:
@@ -389,6 +399,21 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
         pod.ref = ref
         pod.connect_timeout = request.extensions.get("timeout", {}).get("connect")
         return pod
+
+    def _sending(self, request: httpx.Request, pod: PodLoad) -> Trace:
+        """`request`'s trace, plus a refill once httpcore starts writing the request. Only
+        then does a pooled connection it was given stop reading as idle (httpcore assigns
+        it a loop turn or more earlier), so only then is it not counted as ready. A request
+        with no idle connection has its refill in `SpareBackend.connect_tcp` too."""
+        inner = request.extensions.get("trace")
+
+        async def trace(name: str, info: dict[str, Any]) -> None:
+            if name == REQUEST_ON_CONNECTION:
+                self._refill(pod)
+            if inner is not None:
+                await inner(name, info)
+
+        return trace
 
     def _refill(self, pod: PodLoad) -> None:
         if self._gen.transport is not None:
@@ -425,9 +450,7 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
         gen.active += 1
         if pod is not None:
             pod.open += 1
-            # Once this request has its connection (httpcore assigns it before its first
-            # wait), so that an idle one it takes is not counted as ready.
-            asyncio.get_running_loop().call_soon(self._refill, pod)
+            request.extensions = {**request.extensions, "trace": self._sending(request, pod)}
         token = current_pod.set(pod)
         try:
             response = await gen.transport.handle_async_request(request)
