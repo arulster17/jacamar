@@ -40,9 +40,12 @@ pytestmark = pytest.mark.perf
 
 ADDED_S = 0.015  # the approved design's 15 ms, over (b)'s 10; it judges no run
 ENGINE_S = 0.010  # the engine's own time, any: it is on both paths
-# This test's own sizes, for a p95 that a few slow requests do not move within a few seconds:
-# 60 requests a pass, 16 ms apart, so 60 per path in a window.
-WARMUP, MEASURED, GAP_S = 6, 60, 0.016
+# This test's own sizes. It judges real milliseconds, so one stall of the machine must not
+# decide a window: 240 requests a pass, 16 ms apart, so 240 per path in a window, whose p95
+# takes 13 slow requests of one path to move by a stall's length (with 60 it took 4, and
+# one window read 10.7 ms off). A window is about 8 s and a test about 25 s, inside
+# flake-check's 4 minutes for two runs of both tests (`ci.yml`, the `perf` run).
+WARMUP, MEASURED, GAP_S = 6, 240, 0.016
 PASS_S = MEASURED * GAP_S
 
 
@@ -151,7 +154,9 @@ def one_window(t: mr.SharedTrace, gateway: Gateway, engine: Engine, pid_dir: Pat
 def rule_b(tmp_path: Path, *, in_gateway: float = 0.0, in_engine: float = 0.0) -> judge.RuleB:
     """Rule (b) over three real windows on the pinned seeds."""
     seeds = mr.SHARED_TARGETS["8b"].seeds
-    with Engine(ENGINE_S + in_engine) as engine, Gateway(in_gateway, engine) as gateway:
+    engine = Engine(ENGINE_S + in_engine)
+    gateway = Gateway(in_gateway, engine)
+    with engine, gateway:
         outs = [one_window(trace(i, s), gateway, engine, tmp_path) for i, s in enumerate(seeds)]
     b = judge.judge_shared(
         [shared.window(i) for i in range(3)],
