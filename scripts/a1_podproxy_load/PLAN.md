@@ -5,8 +5,8 @@ numbers are in `plan.json`, which the code reads; this file says what they are f
 
 ## 1. The counted run
 
-Started only by a commit that sets `"mode": "counted"` in `plan.json`; the next commit sets it back
-to `smoke`. One workflow run, three identical jobs (runner CPUs differ), each on its own
+Started only by a commit that sets `"mode": "counted"` in `plan.json`; a later commit sets it back
+to `smoke` (pushed only after the counted run has ended: a second waiting push would cancel the first). One workflow run, three identical jobs (runner CPUs differ), each on its own
 `ubuntu-24.04` x86_64 runner, limit 170 minutes. The order in each job:
 
 1. Idle baseline: 100 single requests, one at a time (1025 tokens in, 4 out), direct, then bare.
@@ -56,11 +56,12 @@ the bare arm's `wire_to_stub` + `stub_first_to_client`, i.e. "hop, same engine t
 How to read it, known before the run:
 
 - The client needs time per chunk too. In "burst" the bare arm's first chunk waits in the client
-  behind the step's other chunks (smoke: 3-4 ms on the 70B shape), while in the direct arm most of
+  behind the step's other chunks (smoke: 3-5 ms on the 70B shape), while in the direct arm most of
   that wait is in the proxy (seg4) and the client keeps pace. So in "burst" the hop is much
   smaller than the proxy's own delay of the first chunk (seg4). Both are reported.
-- "Spread" is a race of the proxy's time per chunk against 160 us. The smoke runners' proxy
-  (about 77-142 us a chunk) wins it; a pod's (ESTIMATE 141-226 us) might not. A small seg4 in
+- "Spread" is a race of the proxy's time per chunk against 160 us. On two of the three smoke
+  runners the proxy (115-142 us a chunk in "spread") won it; on the third (163-188 us) it did not,
+  and the client fell behind there too (seg5 1.4 ms). A pod's (ESTIMATE 141-226 us) might not. A small seg4 in
   "spread" on CI is no proof of a small one on a pod.
 - In a step the newest request is written last, as vLLM v0.30.0's scheduler orders a step's
   outputs (running requests first, then the new ones: read in its source, not measured on a pod).
@@ -78,12 +79,12 @@ section 4, every load repetition of either arm.
 | Limit | Value | Smoke | Who needs it, and where the number comes from |
 |---|---|---|---|
 | requests not ok | 0 | 0 | every figure: a lost request is a hole in the load. C10 counts errors too |
-| host steal, all CPUs, window | 0.5% | 0.000 | every time: if it all hit the proxy's CPU it would be 2% of it, about 0.5 ms of a 27 ms step |
-| stub, a step's first write late, p99 | 1.0 ms | 0.09 | seg4 and the TTFT: a late step looks like engine time; 1 ms is a quarter of the smoke's 70B burst seg4 (3.7-4.4 ms) |
-| stub, a step's last write late, p99, burst | 2.5 ms | 1.04 | "burst" must stay a burst: well under the time the proxy needs for the same chunks (about 4-5 ms on the 70B shape); the counted windows hold up to 69 streams, the smoke's 58 |
-| the same, spread | 0.5 ms | 0.06 | "spread" must keep its 160 us gaps: 0.5 ms is 3 gaps |
-| client loop lag, p99 | 7.5 ms | 3.69 | seg5 and all bare times. Twice the smoke's worst; that worst is the client's own work on a 70B burst, part of what is measured |
-| proxy, stub, client: ready but waiting for a CPU | 1% each | 0.13 | the pinning: 1% is 0.27 ms of a 27 ms step |
+| host steal, all CPUs, window | 0.5% | 0 | every time: if it all hit the proxy's CPU it would be 2% of it, about 0.5 ms of a 27 ms step |
+| stub, a step's first write late, p99 | 1.0 ms | 0.09 | seg4 and the TTFT: a late step looks like engine time; 1 ms is a quarter of the smoke's 70B burst seg4 (3.7-5.8 ms) |
+| stub, a step's last write late, p99, burst | 2.5 ms | 1.11 | "burst" must stay a burst: well under the time the proxy needs for the same chunks (about 4-6 ms on the 70B shape); the counted windows hold up to 69 streams, the smoke's 58 |
+| the same, spread | 0.5 ms | 0.07 | "spread" must keep its 160 us gaps: 0.5 ms is 3 gaps |
+| client loop lag, p99 | 7.5 ms | 4.09 | seg5 and all bare times. Under twice the smoke's worst; that worst is the client's own work on a 70B burst, part of what is measured |
+| proxy, stub, client: ready but waiting for a CPU | 1% each | 0.15 | the pinning: 1% is 0.27 ms of a 27 ms step |
 | tokens/s at the client | within 3% of the shape's | 0.1% | the load is the pod's |
 | open streams, mean | within 5% of the shape's | under 1% | the same |
 | open streams, max | within 4 of the shape's | 0 | the same |
@@ -105,7 +106,21 @@ repetition, a pod's was longer at the peaks.
 
 Windows of 20 s, 35-41 requests: for debugging, never a result.
 
-SMOKE_RUNS
+| Workflow run | Runner CPU | Proxy us/chunk, 70B burst / spread, 8B burst / spread | seg4 mean, 70B burst | Stamps off to on, us/chunk, 70B / 8B |
+|---|---|---|---|---|
+| 51516869196 | Intel Xeon Platinum 8573C | 97 / 122, 125 / 142 | 4.35 ms | 96.5 to 96.9 / 122.0 to 124.6 |
+| 51519407872 | AMD EPYC 9V74 | 85 / 115, 123 / 140 | 3.67 ms | 76.6 to 84.8 / 106.4 to 122.6 |
+| 51522241829 | AMD EPYC 7763 | 129 / 163, 171 / 188 | 5.84 ms | 121.9 to 128.9 / 162.0 to 170.9 |
+
+The first run had no limits yet; the second had them with 1.5 ms for the last write in burst
+(2.5 since, before the third); every repetition of the second and third was valid.
+
+The stamps are not free: 0 to 15% more proxy CPU per chunk in these six comparisons, each of one
+repetition with and one without. A part is a fixed 0.4-0.9% of one CPU (the proxy with stamps and no
+request: the lag sampler), which weighs more per chunk on the 8B shape; the rest is either the
+per-turn stamp or the difference between two repetitions (NOT KNOWN which). So the CPU per chunk is
+quoted from the stamps-off repetitions, with the stamps-on figure beside it. Stamps-off runs exist
+in "burst" only; "spread" has about ten times the loop turns, so its per-turn cost is not controlled.
 
 ## 5. What it cannot say
 
