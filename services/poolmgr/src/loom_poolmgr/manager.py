@@ -768,6 +768,8 @@ class PoolManager:
             except RedisError as e:
                 # The rest of the tick keeps pods leased and ends those that must end.
                 log.warning("reading the admin commands failed: %s", _describe(e))
+            except Exception:  # a bug: the queue keeps its commands, so it may last
+                log.exception("the admin commands failed")
             if now >= self._gateway_cert_next:
                 try:
                     self._gateway_cert(now, at_start=False)
@@ -803,7 +805,8 @@ class PoolManager:
         memory (`_update` with `defer`) and not run again, but stays queued until its rows
         are written: a manager that restarts before then finds the pods `ready` in their
         rows, and the command still there. It has taken effect, so it holds back none of
-        those behind it but an equal one, which could not be told from it."""
+        those behind it but an equal one, which could not be told from it. An entry that
+        cannot be read as a command is dropped: it would fail the same way on every tick."""
         if self._admin_applied is not None:
             await self._admin_done(self._admin_applied)
         kept = 0  # commands left in the queue, all before the next one read
@@ -814,14 +817,18 @@ class PoolManager:
             if raw is None:
                 self._admin_unsaved = unsaved  # drops one that left the queue otherwise
                 return
-            model = self._admin_model(raw)
+            read = self._admin_read(raw)
+            if read is None:
+                await self._admin_done(raw)
+                continue
+            cmd, model = read
             if model in failed or raw in unsaved:
                 kept += 1
                 continue
             try:
                 pods = self._admin_unsaved.pop(raw, None)
                 if pods is None:
-                    pods = await self._admin_command(raw, now)
+                    pods = await self._admin_command(cmd, now)
             except Exception as e:
                 log.error(
                     "admin command %r not applied (kept, retried next tick): %s", raw, _describe(e)
@@ -844,27 +851,29 @@ class PoolManager:
         await self.redis.lrem(self.admin_queue, 1, raw)
         self._admin_applied = None
 
-    def _admin_model(self, raw: Any) -> str | None:
-        """The model a queued command is for (a `drain`: its pod's), or None."""
-        try:
-            cmd = json.loads(raw)
-            if cmd["op"] == "drain":
-                pod_id = str(cmd.get("pod_id"))
-                return next((p.model for p in self._pods.values() if p.pod_id == pod_id), None)
-            model = cmd.get("model")
-        except (ValueError, KeyError, TypeError):
-            return None
-        return None if model is None else str(model)
-
-    async def _admin_command(self, raw: Any, now: float) -> list[_Pod]:
-        """Apply one command; a malformed or unknown one is logged and ignored. Returns the
-        pods a `stop` or `drain` was for."""
+    def _admin_read(self, raw: Any) -> tuple[dict[str, Any], str | None] | None:
+        """A queued command and the model it is for (a `drain`: its pod's; None: no one
+        model). None, and logged, for an entry that is not a command, whatever error reading
+        it raises (JSON nested too deep is a RecursionError)."""
         try:
             cmd = json.loads(raw)
             op = cmd["op"]
-        except (ValueError, KeyError, TypeError):
-            log.error("ignoring a malformed admin command")
-            return []
+            if not isinstance(op, str):
+                raise TypeError(f"op is a {type(op).__name__}")
+            if op == "drain":
+                pod_id = str(cmd.get("pod_id"))
+                model = next((p.model for p in self._pods.values() if p.pod_id == pod_id), None)
+            else:
+                model = None if cmd.get("model") is None else str(cmd["model"])
+        except Exception as e:
+            log.error("dropping a malformed admin command: %s", _describe(e))
+            return None
+        return cmd, model
+
+    async def _admin_command(self, cmd: dict[str, Any], now: float) -> list[_Pod]:
+        """Apply one command; an unknown one is logged and ignored. Returns the pods a
+        `stop` or `drain` was for."""
+        op = cmd["op"]
         if op == "reset":
             model = str(cmd.get("model"))
             hold = self._holds.pop(model, None)

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,6 +22,7 @@ from poolmgr_memory_kit import MemoryServing
 from poolmgr_offline import Offline, offline_fixture  # noqa: F401
 
 from loom_platform.pool import wake_key
+from loom_poolmgr import manager as manager_module
 from loom_poolmgr import store
 from loom_poolmgr.manager import ADMIN_QUEUE
 
@@ -316,6 +319,77 @@ async def test_malformed_and_unknown_commands_are_dropped(env: MemoryServing) ->
     await env.admin(STOP)
     await env.step(advance=5)
     assert env.queued() == [] and pod.state == "draining"
+
+
+# More nested than CPython's C recursion limit (10,000 in 3.12); stopped there in under 1 ms.
+NESTED = "[" * 20_000
+
+
+@pytest.mark.parametrize(
+    "raw", [NESTED, '{"op": "stop", "model": ' + NESTED, "boom"], ids=["nested", "field", "any"]
+)
+async def test_an_entry_that_cannot_be_read_is_dropped(
+    env: MemoryServing,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    raw: str,
+) -> None:
+    """Whatever reading it raises (`boom`: an error json.loads has no name for): it leaves the
+    queue on the first tick, the command behind it is applied and the rest of the tick runs.
+    Kept, it would stop every tick for good."""
+
+    def loads(value: Any) -> Any:
+        if value == b"boom":
+            raise RuntimeError("injected: json.loads failed")
+        return json.loads(value)
+
+    fake_json = SimpleNamespace(loads=loads, dumps=json.dumps)
+    monkeypatch.setattr(manager_module, "json", fake_json)
+    with pytest.raises(RuntimeError):  # RecursionError is one: no ValueError, KeyError, TypeError
+        loads(raw.encode())
+    pod = env.ready_pod(MODEL)
+    failed = env.ready_pod(MODEL, "pod2", state="failed")
+    env.running = 1
+    await env.redis.rpush(ADMIN_QUEUE, raw)
+    await env.admin(STOP)
+    raised: list[str] = []
+    for tick_no in range(2):
+        try:
+            await env.step(advance=env.manager.config.lifecycle.lease_renew_every_s)
+        except Exception as e:
+            raised.append(type(e).__name__)
+        if tick_no == 0:
+            first = (len(env.queued()), pod.state)
+    seen = {
+        "raised": raised,
+        "queued, pod after the first tick": first,
+        "listings": env.provider.listings,
+        "leases renewed": len(env.ssh.leases) > 0,
+        "failed pod": failed.state,
+    }
+    assert seen == {
+        "raised": [],
+        "queued, pod after the first tick": (0, "draining"),
+        "listings": 2,
+        "leases renewed": True,
+        "failed pod": "terminated",
+    }
+    assert caplog.text.count("malformed admin command") == 1
+
+
+async def test_any_error_of_the_admin_step_leaves_the_rest_of_the_tick(
+    env: MemoryServing, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Not only a RedisError: reading the queue itself fails with something else."""
+
+    async def broken(*_: Any) -> None:
+        raise RuntimeError("injected: a bug")
+
+    monkeypatch.setattr(env.redis, "lindex", broken)
+    failed = env.ready_pod(MODEL, "pod2", state="failed")
+    await env.step(advance=5)
+    assert env.provider.listings == 1 and failed.state == "terminated"
+    assert "injected: a bug" in caplog.text
 
 
 async def test_an_applied_command_is_not_applied_again_when_its_removal_fails(
