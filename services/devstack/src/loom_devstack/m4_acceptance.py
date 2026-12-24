@@ -80,7 +80,7 @@ length + `lease_ttl_s`) within the open cap, a step that creates a pod counting 
 at least `REAPER_TAIL_S`, 2.5 h), every exit path (an error, SIGINT, SIGTERM, SIGHUP)
 stops the model and waits for no live pod with a 630 s fallback terminate from the poolmgr
 container, a failed or terminated row while waiting for readiness stops the wake, a 30 min
-no-capacity wait, the time boxes from the first create (`TIME_BOX_S`: 8B 193.5 min, 70B
+no-capacity wait, the time boxes from the first create (`TIME_BOX_S`: 8B 299 min, 70B
 167 min), MANUAL steps at most 300 s, and the one-a-minute canaried trickle between
 steps, paused in counter windows.
 
@@ -242,7 +242,10 @@ class Step:
     preflights: 3 repetitions on each of three arms (gateway, direct, bare; the owner's
     decision of 2026-12-12T18:42Z and the package of 2026-12-12's §6, approved
     2026-12-13): 8B 9 x (255 + 60 + 30) + 6 x 20 + 30 = 3255 s (2160 s before the bare
-    arm); 70B 9 x (180 + 90 + 30) + 6 x 20 + 30 = 2850 s (1890 s before). C11's holds its
+    arm); 70B 9 x (180 + 90 + 30) + 6 x 20 + 30 = 2850 s (1890 s before). The 8B's also
+    holds its 3 shared windows (the owner's decision of 2026-12-24), each 20 + 60 + 885 + 60
+    + 30 = 1055 s (start lead, the planned wait, window, drain, overhead): 3255 + 3 x 1055 =
+    6420 s. The 70B has none. C11's holds its
     400 pairs in 20 epochs, each with a rotation and 2 warm pairs (§6)."""
 
     key: str
@@ -269,7 +272,7 @@ STEPS: dict[str, tuple[Step, ...]] = {
         Step("c16", 60),
         Step("c17", 120),
         Step("c11", 180, quiet=True),
-        Step("c10", 3255, companions=C10_COMPANIONS),
+        Step("c10", 6420, companions=C10_COMPANIONS),
         Step("c19", 1200),
         Step("c12", 180),
         Step("c6", 420, creates=True),
@@ -299,9 +302,9 @@ STEPS: dict[str, tuple[Step, ...]] = {
         Step("c5b", 240, quiet=True),
         Step("c11", 180, quiet=True),
         # One pair of the 8B set's rep 2 at its own window (m4_items_load.REHEARSAL_REP):
-        # 2 x (255 + 60 + 30) + 20 + 30 s of preflights (§3 step 1, §5). No bare arm: the
-        # mock pods have no SSH.
-        Step("c10", 740),
+        # 2 x (255 + 60 + 30) + 20 + 30 s of preflights = 740 s (§3 step 1, §5); then one
+        # shared window, 1055 s (`Step`). No bare arm: the mock pods have no SSH.
+        Step("c10", 1795),
     ),
 }
 # §6: the plan and the time boxes keep two C10 re-runs (the box caps the plan's length),
@@ -1071,7 +1074,7 @@ def guard_month_problems(
 ) -> list[str]:
     """A paid start (an 8B C0, the trial pod's preflight) is refused when its session could
     still have a pod after the end of the current UTC month: `now` + the time box +
-    `lease_ttl_s` (the session's plan, 12,810 s for the 8B) + the reaper's tail
+    `lease_ttl_s` (the session's plan, 19,140 s for the 8B) + the reaper's tail
     (`REAPER_TAIL_S`, 9000 s: a manager lost before its pod's container starts, §6 "Lost
     manager") later than `guard_month_end(phase, now)`. Exactly at the end is admitted (no
     pod time falls in the next month). Why: the manager's guard counts the calendar month,
@@ -1079,7 +1082,8 @@ def guard_month_problems(
     session's earlier pods. Who needs it and where it comes from: the owner's answer of
     2026-12-21, "Refuse near month end (Recommended)" (spec §9 item 33), whose option's
     description names "C0" and "now + the session's plan (12,810 s, about 3.6 h) + the
-    reaper's tail", kept for the current month in every month by the owner's answer of
+    reaper's tail" (the plan before the shared windows of 2026-12-24), kept for the current
+    month in every month by the owner's answer of
     2026-12-22, "Keep, for the current month (Recommended)" (spec §9 item 35; until then
     the month was the guard's pinned month, January 2027). Applying it to the trial pod's
     preflight too, with the probe's own time box, is the operator's reading of the 2026-12-21
@@ -1087,8 +1091,9 @@ def guard_month_problems(
     checked (at the start and again right before the start is recorded) and that a horizon
     exactly at the month's end is admitted are the operator's readings too; every figure is
     an existing constant (`TIME_BOX_S`, the serving file's `lease_ttl_s`, `REAPER_TAIL_S`),
-    no new number. For the 8B the last admitted start is 6 h 3 min 30 s before the end of
-    each month (2026-12-31T17:56:30Z in December 2026)."""
+    no new number. For the 8B the last admitted start is 7 h 49 min before the end of each
+    month (2026-12-31T16:11:00Z in December 2026; before the shared windows' longer time
+    box, 6 h 3 min 30 s)."""
     end = guard_month_end(phase, now)
     if end is None:
         return []

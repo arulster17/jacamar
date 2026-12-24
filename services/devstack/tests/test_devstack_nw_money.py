@@ -82,32 +82,44 @@ def ended_row(pod: str, usd_per_h: int, created: dt.datetime, hours: float = 1.0
 
 def test_the_8b_track_cap_is_11_from_the_owners_arithmetic() -> None:
     """The owner's answer of 2026-12-20, "$11 (Recommended)": the trial pod at its cap 2.50
-    + one 8B session at full plan + one retry at full plan, rounded up."""
+    + one 8B session at full plan + one retry at full plan, rounded up, at that day's plan
+    (12810 s). Since 2026-12-24 (C10's shared windows; the owner's yes to the new time box
+    and plan) a plan is 19140 s, $6.167334; the cap did not move."""
     assert {"8b": D("11")} == TRACK_CAP_USD
-    plan_s = TIME_BOX_S["8b"] + 1200  # the box and a lease (12810 s)
-    session = D(PRICE_CEILING_USD_PER_H["8b"]) * D(plan_s) / 3600
-    assert session.quantize(D("0.000001")) == D("4.127667")
-    total = probe.PROBE_CAP_USD + 2 * session
-    assert total.quantize(D("0.01"), rounding=ROUND_CEILING) == D("10.76")
-    assert total.to_integral_value(rounding=ROUND_CEILING) == TRACK_CAP_USD["8b"]
+    price = D(PRICE_CEILING_USD_PER_H["8b"])
+    then = probe.PROBE_CAP_USD + 2 * price * 12_810 / 3600
+    assert then.quantize(D("0.01"), rounding=ROUND_CEILING) == D("10.76")
+    assert then.to_integral_value(rounding=ROUND_CEILING) == TRACK_CAP_USD["8b"]
+    plan_s = TIME_BOX_S["8b"] + 1200  # the box and a lease
+    assert plan_s == 19_140
     # The plan the driver prices is that session's.
     v = m4.plan_verdict("8b", m4.run_order("8b"), [], M4Start(), T0, lease_ttl_s=1200)
-    assert v.estimate_micros == usd_micros("4.127667")
+    assert v.estimate_micros == usd_micros(price * D(plan_s) / 3600) == usd_micros("6.167334")
     assert v.to_json()["cap_usd"] == "11.0000" and v.smoke_runs_left == 0
 
 
 def test_the_8b_plan_is_refused_when_to_date_plus_plan_is_over_11() -> None:
     start = M4Start(started_at=T0 - 5 * HOUR)
-    edge = usd_micros("11") - usd_micros("4.127667")  # 6.872333 already spent: just fits
+    edge = usd_micros("11") - usd_micros("6.167334")  # 4.832666 already spent: just fits
     for spent, ok in ((edge, True), (edge + 1, False)):
         rows = [ended_row("p", spent, T0 - 5 * HOUR)]
         v = m4.plan_verdict("8b", m4.run_order("8b"), rows, start, T0, lease_ttl_s=1200)
         assert v.ok is ok, spent
-    # A first retry is always admitted after one full-plan session and the trial pod at its
-    # cap (the option's own text): 2.50 + 4.127667 + 4.127667 <= 11.
-    spent = usd_micros("2.50") + usd_micros("4.127667")
-    rows = [ended_row("p", spent, T0 - 5 * HOUR)]
-    assert m4.plan_verdict("8b", m4.run_order("8b"), rows, start, T0, lease_ttl_s=1200).ok
+    # After a trial pod at its cap one full-plan session fits (2.50 + 6.167334 <= 11) and
+    # after that session a second does not (14.834668 > 11). Until 2026-12-24 a first retry
+    # always fitted; the owner's yes of that day changed this test. A later start is admitted
+    # only while the money counted so far plus the plan is at most the cap: the trial pod and
+    # a session that cost 2.332666 leave room, a micro-dollar more does not.
+    trial = usd_micros("2.50")
+    for session, ok in (
+        (0, True),
+        (usd_micros("6.167334"), False),
+        (usd_micros("2.332666"), True),
+        (usd_micros("2.332667"), False),
+    ):
+        rows = [ended_row("p", trial + session, T0 - 5 * HOUR)]
+        v = m4.plan_verdict("8b", m4.run_order("8b"), rows, start, T0, lease_ttl_s=1200)
+        assert v.ok is ok, session
 
 
 def test_the_budget_before_each_step_uses_the_8b_track_cap(tmp_path: Path) -> None:
@@ -172,7 +184,7 @@ def test_the_drivers_cap_counts_from_the_start_not_the_month() -> None:
     start_at = dt.datetime(2026, 12, 22, 12, tzinfo=dt.UTC)
     start = M4Start(started_at=start_at)
     plan = m4.plan_verdict("8b", m4.run_order("8b"), [], start, T0, lease_ttl_s=1200)
-    edge = usd_micros(TRACK_CAP_USD["8b"]) - plan.estimate_micros  # 6.872333 may be spent
+    edge = usd_micros(TRACK_CAP_USD["8b"]) - plan.estimate_micros  # 4.832666 may be spent
     m4_pod = ended_row("m4pod", 20_840_000, dt.datetime(2026, 12, 15, tzinfo=dt.UTC))
     for spent, ok in ((edge, True), (edge + 1, False)):
         new_pod = ended_row("trial", spent, start_at + HOUR)  # December, after the start
@@ -194,11 +206,11 @@ def test_the_december_wake_is_admitted_under_the_guard(tmp_path: Path) -> None:
     v = m4.plan_verdict("8b", m4.run_order("8b"), [], M4Start(), T0, lease_ttl_s=1200)
     plan = D(v.estimate_micros) / 1_000_000
     worst_before_wake = M4_DECEMBER_COUNTED + TRACK_CAP_USD["8b"] - plan
-    assert worst_before_wake == D("27.712333")
+    assert worst_before_wake == D("25.672666")
     for price in (listed, ceiling):
-        assert worst_before_wake + price * lease / 3600 <= guard  # 28.099 at most <= 50
+        assert worst_before_wake + price * lease / 3600 <= guard  # 26.059 at most <= 50
     at_ceiling = worst_before_wake + ceiling * lease / 3600
-    assert at_ceiling.quantize(D("0.001")) == D("28.099")
+    assert at_ceiling.quantize(D("0.001")) == D("26.059")
     assert M4_DECEMBER_COUNTED + listed * lease / 3600 > D("11")  # $11 refuses the wake
 
 
