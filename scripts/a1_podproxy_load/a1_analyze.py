@@ -12,6 +12,16 @@ import numpy as np
 
 Json = dict[str, Any]
 BIG_TURN_MS = 5.0
+HERE = Path(__file__).resolve().parent
+# Cuts whose two stamps are in causal order, so a wrong join shows as a large negative value.
+# Not seg2d (the stub may read before the proxy's own stamp after the send) and not the
+# differences of spans (`p_proxy`, `h_proxy`).
+CAUSAL = (
+    "stub", "stub_head", "seg1_wire_to_started", "seg2_started_to_stub", "seg2a_body_read",
+    "seg2b_read_to_send", "seg2c_send", "seg3a_stub_head_to_proxy_read", "seg3_head_relay",
+    "seg4_first_chunk_relay", "seg5_proxy_to_client", "seg6_first_token_after_first_chunk",
+    "wire_to_stub", "stub_first_to_client", "stub_head_to_client",
+)  # fmt: skip
 
 
 def spread(values: Any, scale: float = 1000.0) -> Json:
@@ -76,6 +86,7 @@ def pieces(r: Json) -> Json:
         "seg3a_stub_head_to_proxy_read": p["up_head"] - s["head_out"],
         "seg4_first_chunk_relay": p["chunk_out"] - s["first_out"],
         "seg5_proxy_to_client": r["first_byte"] - p["chunk_out"],
+        "proxy_only_seg2_seg4": (s["recv"] - p["started"]) + (p["chunk_out"] - s["first_out"]),
         # As the split on the pod, but against the stub's own stamps: no other run in it.
         "p_proxy": (p["up_head"] - p["started"]) - (s["head_out"] - s["recv"]),
         "h_proxy": (r["first_byte"] - s["first_out"]) - (r["headers"] - s["head_out"]),
@@ -231,6 +242,12 @@ def analyze_run(raw: Path, client: Json, stub: Json, proxy: Json, samples: list[
         "min_rtt_ms": spread([r["min_rtt_ms"] for r in reqs if r["min_rtt_ms"]], 1.0),
         "new_client_connections": sum(1 for r in reqs if r["new_conn"]),
         "pieces_ms": {k: spread([c[k] for c in cut if k in c]) for k in names},
+        "pieces_min_ms": {
+            k: round(1000 * min(c[k] for c in cut if k in c), 4) for k in names
+        },
+        "pieces_below_minus_0_1_ms": {
+            k: sum(1 for c in cut if k in c and c[k] < -0.0001) for k in names
+        },
         "client": {
             "cpu": cpu_of(samples, "client", lo, hi),
             "loop_lag_ms": client["meta"].get("loop_lag_ms"),
@@ -296,7 +313,13 @@ def check(run: Json, limits: Json | None) -> list[str] | None:
     over("stub last write late p99 ms", run["stub"]["last_write_late_ms"]["p99"],
          limits["stub_last_write_late_p99_ms_max"][run["stub_mode"]])  # fmt: skip
     lag = run["client"]["loop_lag_ms"] or {}
-    over("client loop lag p99 ms", lag.get("p99"), limits["client_loop_lag_p99_ms_max"])
+    lag_max = limits["client_loop_lag_p99_ms_max"]
+    key = f"{run['shape']}-{run['stub_mode']}-{run['arm']}"
+    over("client loop lag p99 ms", lag.get("p99"), lag_max.get(key, lag_max["default"]))
+    for piece in CAUSAL:
+        low = run["pieces_min_ms"].get(piece)
+        if low is not None and low < limits["segment_below_ms_max"]:
+            bad.append(f"{piece} min ms: {low:.4g} (stamps joined wrongly?)")
     for name, limit in limits["wait_pct_max"].items():
         over(f"{name} waiting for a CPU %", (run[name]["cpu"] or {}).get("wait_pct"), limit)
     if run["expected_load"] is not None:
@@ -451,50 +474,117 @@ def markdown(doc: Json) -> str:
     for name, r in doc["runs"].items():
         if r.get("invalid"):
             lines.append(f"- INVALID {name}: " + "; ".join(r["invalid"]))
+    lines += [f"- PAIR FAILED {c}" for c in doc.get("pairs_failed", {})]
     if doc.get("stamps_control"):
         lines += ["", "Stamps on against off, proxy CPU per chunk (us):", ""]
         lines += [f"- {c}" for c in doc["stamps_control"]]
     return "\n".join(lines) + "\n"
 
 
-def side_by_side(files: list[Path]) -> str:
-    docs = sorted((json.loads(f.read_text()) for f in files), key=lambda d: d["replica"])
-    lines = [f"## A1: {len(docs)} job(s) side by side", ""]
-    for d in docs:
-        lines.append(f"- job {d['replica']}: {d['meta']['cpu_model']}, mode {d['mode']}")
+def planned_conditions(plan: Json) -> list[tuple[str, str, str]]:
+    """(condition, shape, stub mode) of every pair the mode plans, in run order."""
+    out = [("idle", "idle", "burst")]
+    for shape in plan["shapes"]:
+        for rep in plan[plan["mode"]]["reps"]:
+            out += [(f"{shape}-{m}-r{rep}", shape, m) for m in plan["stub_gap_us"]]
+    return out
+
+
+def side_by_side(files: list[Path]) -> tuple[str, bool]:
+    """The jobs' tables, and whether everything planned is in them."""
+    plan: Json = json.loads((HERE / "plan.json").read_text())
+    docs = {d["replica"]: d for d in (json.loads(f.read_text()) for f in files)}
+    replicas = plan[plan["mode"]]["replicas"]
+    lines = [f"## A1: {len(docs)} of {len(replicas)} job(s) side by side, mode {plan['mode']}", ""]
+    for n in replicas:
+        lines.append(f"- job {n}: {docs[n]['meta']['cpu_model'] if n in docs else 'MISSING'}")
     lines.append("")
-    conditions = list(dict.fromkeys(p["condition"] for d in docs for p in d["pairs"]))
-    rows = []
-    for c in conditions:
-        for d in docs:
-            for p in d["pairs"]:
-                if p["condition"] != c:
-                    continue
-                r = d["runs"][p["direct"]]
-                segs = r["pieces_ms"]
-                rows.append([
-                    c, str(d["replica"]), mean_p95(p["hop_ms"]), mean_p95(p["hop_reused_ms"]),
-                    mean_p95(p["hop_same_engine_ms"]),
-                    mean_p95(segs["seg1_wire_to_started"]),
-                    mean_p95(segs["seg2_started_to_stub"]),
-                    mean_p95(segs["seg4_first_chunk_relay"]),
-                    mean_p95(segs["seg5_proxy_to_client"]),
-                    num(r["proxy"]["cpu"]["cpu_pct"], 1), num(r["proxy"]["cpu_us_per_chunk"], 1),
-                    num(r["proxy"]["lag_ms"]["p95"]),
-                    {None: "no limits yet", True: "valid", False: "INVALID"}[p["valid"]],
-                ])  # fmt: skip
+    whole = len(docs) == len(replicas)
+    hops, own, reps = [], [], []
+    seen: dict[tuple[str, int], tuple[float | None, float]] = {}
+    for c, shape, mode in planned_conditions(plan):
+        for n in replicas:
+            doc = docs.get(n, {"pairs": [], "runs": {}})
+            p = next((x for x in doc["pairs"] if x["condition"] == c), None)
+            if p is None:
+                whole = False
+                word = "MISSING" if f"{c}-direct" not in doc["runs"] else "FAILED"
+                hops.append([c, str(n), word] + [""] * 7)
+                own.append([c, str(n), word] + [""] * 9)
+                continue
+            r = doc["runs"][p["direct"]]
+            segs, px = r["pieces_ms"], r["proxy"]
+            valid = {None: "no limits yet", True: "valid", False: "INVALID"}[p["valid"]]
+            split = [p["pod_split_ms"][k]["mean"] for k in "APH"]
+            hops.append([
+                c, str(n), num(p["hop_rule_a_ms"]["p95"]), mean_p95(p["hop_ms"]),
+                mean_p95(p["hop_reused_ms"]), mean_p95(p["hop_same_engine_ms"]),
+                " ; ".join(num(v) for v in split), num(sum(split)),
+                mean_p95(doc["runs"][p["bare"]]["pieces_ms"]["stub_first_to_client"]), valid,
+            ])  # fmt: skip
+            us = px.get("cpu_us_per_chunk")
+            off = doc["runs"].get(f"{c}-direct-nostamps", {}).get("proxy", {})
+            both = segs["proxy_only_seg2_seg4"]
+            scaled = "-"
+            if mode == "burst" and us and shape in plan["pod"]:
+                low, high = plan["pod"][shape]["us_per_chunk"]
+                scaled = " ; ".join(
+                    f"{num(both[k] * low / us)} to {num(both[k] * high / us)}"
+                    for k in ("mean", "p95")
+                )
+            own.append([
+                c, str(n), mean_p95(both), scaled, mean_p95(segs["seg2_started_to_stub"]),
+                mean_p95(segs["seg4_first_chunk_relay"]), mean_p95(segs["seg1_wire_to_started"]),
+                mean_p95(segs["seg5_proxy_to_client"]),
+                f"{num(px['cpu']['cpu_pct'], 1)}",
+                f"{num(us, 1)} ({num(off.get('cpu_us_per_chunk'), 1)})",
+                num(px["lag_ms"]["p95"]), valid,
+            ])  # fmt: skip
+            seen[c, n] = (us, segs["seg4_first_chunk_relay"]["mean"])
+    for shape in plan["shapes"]:
+        for mode in plan["stub_gap_us"]:
+            for n in replicas:
+                a, b = (seen.get((f"{shape}-{mode}-r{k}", n)) for k in (0, 1))
+                if a and b:
+                    reps.append([
+                        f"{shape}-{mode}", str(n),
+                        *(f"{num(x)} ; {num(y)} ; {num(None if x is None or y is None else y - x)}"
+                          for x, y in zip(a, b, strict=True)),
+                    ])  # fmt: skip
+    lines += ["Like for like with the pod's hop (direct minus bare, the client's part in it), ms:", ""]
+    lines += [
+        f"- pod, {k}: hop mean rep 0 / 1 {' / '.join(map(str, v['hop_mean_ms']))}, p95 (rule (a), "
+        f"3 repetitions) {v['hop_p95_ms']}" for k, v in plan["pod"].items()
+    ]  # fmt: skip
+    lines += ["", *table(
+        ["condition", "job", "hop p95, rule (a) form", "hop mean / p95", "hop reused",
+         "hop, same engine time", "A ; P ; H means", "A+P+H", "bare stub->client", "validity"],
+        hops,
+    )]  # fmt: skip
+    lines += ["The proxy's own part (seg2 + seg4; seg1 and seg5 are mixed, proxy and client), ms.",
+              "Scaled (INFERRED, burst only): x the pod's 141 to 226 us / this repetition's us.", ""]  # fmt: skip
     lines += table(
-        ["condition", "job", "hop mean / p95 ms", "hop reused", "hop, same engine time",
-         "seg1", "seg2", "seg4", "seg5", "proxy CPU %", "us/chunk", "lag p95", "validity"],
-        rows,
-    )  # fmt: skip
-    return "\n".join(lines) + "\n"
+        ["condition", "job", "seg2 + seg4", "scaled to a pod: mean ; p95", "seg2", "seg4", "seg1",
+         "seg5", "proxy CPU %", "us/chunk (stamps off)", "lag p95", "validity"], own)  # fmt: skip
+    lines += ["Repetition 0 ; 1 ; difference in one job (steal of 0 proves no quiet host):", ""]
+    lines += table(["condition", "job", "proxy us/chunk", "seg4 mean ms"], reps)
+    for n, doc in docs.items():
+        lines += [f"- job {n}, stamps: {t}" for t in doc.get("stamps_control", [])]
+        for name, run in doc["runs"].items():
+            if "failed" in run:
+                whole = False
+                lines.append(f"- job {n}, FAILED {name}")
+            elif run["invalid"]:
+                lines.append(f"- job {n}, INVALID {name}: " + "; ".join(run["invalid"]))
+    return "\n".join(lines) + "\n", whole
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description="the jobs of one workflow run, side by side")
-    p.add_argument("files", type=Path, nargs="+", help="each job's summary.json")
-    print(side_by_side(p.parse_args().files))
+    p.add_argument("files", type=Path, nargs="*", help="each job's summary.json")
+    text, whole = side_by_side(p.parse_args().files)
+    print(text)
+    raise SystemExit(0 if whole else 1)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ to `smoke` (pushed only after the counted run has ended: a second waiting push w
 
 | Repetition | burst | spread |
 |---|---|---|
-| 0 | stamps-off direct, direct, bare | bare, direct |
+| 0 | stamps-off direct, direct, bare | bare, direct, stamps-off direct |
 | 1 | bare, direct | direct, bare |
 
 | Shape | Run | Warm-up | Measured | Drain, at most | Step (rep 0, 1) | Bytes a chunk |
@@ -24,8 +24,9 @@ to `smoke` (pushed only after the counted run has ended: a second waiting push w
 | 70B, `/v1/completions` | 180 s | 30 s | 150 s | 90 s | 27.06, 26.35 ms | 334 |
 | 8B, `/v1/chat/completions` | 255 s | 45 s | 210 s | 60 s | 35.6, 36.0 ms | 327 |
 
-A job: 2 idle and 18 load repetitions. 70B: 9 x about 210 s; 8B: 9 x about 290 s; about 80 minutes with
-starts and stops (an estimate). "Burst": a step's chunks back to back. "Spread": 160 us apart. How
+A job: 2 idle and 20 load repetitions. 70B: 10 x about 210 s; 8B: 10 x about 290 s; about 90 minutes with
+starts and stops (an estimate). The stamps-off control comes before its stamped twin in "burst" and
+after it in "spread", so a drift of the runner does not always favour one side. "Burst": a step's chunks back to back. "Spread": 160 us apart. How
 tightly the real vLLM writes them is NOT KNOWN; neither mode is the answer.
 
 Each repetition has a new stub, a new proxy and a new client process (the client as in C10; on
@@ -50,21 +51,62 @@ Per request, over measured requests (arrived in the window, ended ok); numpy's l
   H = (first byte - headers) direct - (first byte - headers) bare.
 - Proxy CPU per chunk = its CPU time over the window's seconds / chunks the stub wrote in them.
 
-**The proxy's own share of the hop** is read from seg1 + seg2 + seg4 + seg5 of the direct arm against
-the bare arm's `wire_to_stub` + `stub_first_to_client`, i.e. "hop, same engine time".
+### What is quoted, fixed before the run
 
-How to read it, known before the run:
+Three figures, never swapped for one another, each for both stub modes, all three jobs and
+both repetitions (the range, never the best one):
+
+(a) **Like for like with the pod's hop**: direct minus bare, the client's part in it. For p95 the
+rule (a) form, `hop_rule_a_ms`; for means `hop_ms` and A, P, H and their sum, each against the same
+figure of the pod. `hop_same_engine_ms` is the steadier form of the same mean. Not scaled.
+The loopback `min_rtt` (p95 under 0.03 ms in smoke) is the pod rule's RTT term here: left out as zero.
+
+| Pod (docs/phase1-m4-acceptance.md) | hop mean, rep 0 / 1 / 2 | hop p95, rule (a), run |
+|---|---|---|
+| 70B | 16.5 / 20.4 / 17.8 ms | 23.164 ms with B from the send; 24.82 with B from the wire (20 + 4.822) |
+| 8B | 5.4 / 7.0 / 8.5 ms | 11.640 ms with B from the send |
+
+This harness times B from the wire, so on the 70B 24.82 is the match for p95. The pod's run
+figure is a difference of geometric means over three repetitions; here two repetitions run, each
+shown alone. The 8B's wire form and the pod's A, P, H per repetition are in the session's notes,
+not in this public repository; they were written before this run (sha256 of that file:
+`822a41fabea8b13476522e9a418c80ef243c09351d59538a45f881cfaf1ae0b0`).
+
+(b) **The proxy's own part**: seg2 + seg4 per request (`proxy_only_seg2_seg4`). seg1 (the proxy's wait
+before it parses the head, but also the client's send and TLS) and seg5 (the client's read, but also
+the proxy's socket write) are mixed: shown beside it, never added to it as the proxy's. In
+"burst" (b) is not a part of (a) that can be subtracted from it: see the first reading note.
+
+(c) **(b) carried to a pod, INFERRED, "burst" only**: (b) x 141 / u and (b) x 226 / u, where u is the
+stamps-on us per chunk of the same repetition (the stamps ran while (b) was measured; with the
+stamps-off u it would be larger by the stamps' cost, printed beside it). 141-226 us is the pods'
+ESTIMATE, from container CPU counters. Why it may be scaled: in a burst the wait is chunks ahead x time per
+chunk, as long as the loop is done before the next step. "Spread" is a race against
+a fixed 160 us, not proportional to u, so it is never scaled. Neither is (a).
+
+A sentence about the pod's hop must name which of the three it uses, and give both modes.
+
+### How to read it, known before the run
 
 - The client needs time per chunk too. In "burst" the bare arm's first chunk waits in the client
   behind the step's other chunks (smoke: 3-5 ms on the 70B shape), while in the direct arm most of
-  that wait is in the proxy (seg4) and the client keeps pace. So in "burst" the hop is much
-  smaller than the proxy's own delay of the first chunk (seg4). Both are reported.
-- "Spread" is a race of the proxy's time per chunk against 160 us. On two of the three smoke
+  that wait is in the proxy (seg4) and the client keeps pace. So in "burst" the hop (a) is smaller
+  than the proxy's own delay (b). Whether a pod's bare client waited like that is NOT KNOWN.
+- "Spread" is a race of the proxy's time per chunk against 160 us. On two of the first three smoke
   runners the proxy (115-142 us a chunk in "spread") won it; on the third (163-188 us) it did not,
   and the client fell behind there too (seg5 1.4 ms). A pod's (ESTIMATE 141-226 us) might not. A small seg4 in
   "spread" on CI is no proof of a small one on a pod.
 - In a step the newest request is written last, as vLLM v0.30.0's scheduler orders a step's
   outputs (running requests first, then the new ones: read in its source, not measured on a pod).
+  So seg4 in "burst" is an upper case for the write order: with an arbitrary order, on average half the
+  step's chunks would be ahead, and the wait would be about half (computed, not run).
+- The stamps are in every figure but the stamps-off CPU. In "spread" there is more than one loop turn
+  a chunk, so the per-turn stamp is close to a cost per chunk there: spread's us per chunk and seg4
+  with stamps are upper figures; the stamps-off control gives the CPU without them.
+- The two repetitions of a condition in one job are compared (us per chunk, seg4 mean) and the
+  difference is printed beside every condition. Their loads differ a little (table in section 3:
+  about 5% fewer open streams in the 70B's repetition 1). A larger difference is unexplained noise
+  of the runner and is quoted with the figure.
 
 ## 3. Validity limits (per repetition)
 
@@ -79,11 +121,13 @@ section 4, every load repetition of either arm.
 | Limit | Value | Smoke | Who needs it, and where the number comes from |
 |---|---|---|---|
 | requests not ok | 0 | 0 | every figure: a lost request is a hole in the load. C10 counts errors too |
-| host steal, all CPUs, window | 0.5% | 0 | every time: if it all hit the proxy's CPU it would be 2% of it, about 0.5 ms of a 27 ms step |
+| host steal, all CPUs, window | 0.5% | 0 | every time: if it all hit the proxy's CPU it would be 2% of it, about 0.5 ms of a 27 ms step. It read exactly 0 everywhere: whether these runners report steal at all is NOT KNOWN, so a 0 proves nothing; the difference of the two repetitions stands in for it |
 | stub, a step's first write late, p99 | 1.0 ms | 0.09 | seg4 and the TTFT: a late step looks like engine time; 1 ms is a quarter of the smoke's 70B burst seg4 (3.7-5.8 ms) |
 | stub, a step's last write late, p99, burst | 2.5 ms | 1.11 | "burst" must stay a burst: well under the time the proxy needs for the same chunks (about 4-6 ms on the 70B shape); the counted windows hold up to 69 streams, the smoke's 58 |
 | the same, spread | 0.5 ms | 0.07 | "spread" must keep its 160 us gaps: 0.5 ms is 3 gaps |
-| client loop lag, p99 | 7.5 ms | 4.09 | seg5 and all bare times. Under twice the smoke's worst; that worst is the client's own work on a 70B burst, part of what is measured |
+| client loop lag, p99, 70B burst bare | 7.5 ms | 4.09 | all bare times there. Under twice the smoke's worst; that worst is the client's own work on a 70B burst, part of what is measured |
+| client loop lag, p99, every other repetition | 4.0 ms | 2.43 | seg1, seg5 and the other bare times: a slow client would be read as hop. Under twice the smoke's worst |
+| each cut of a request, smallest | -1 ms | -0.04 | the join of the three processes' stamps: a wrong join gives tens of ms below 0; a process held up between its write and its stamp stays under 1 ms. The counts below -0.1 ms are recorded. (The sum of the cuts proves nothing: it is right whatever the stamps in the middle are) |
 | proxy, stub, client: ready but waiting for a CPU | 1% each | 0.15 | the pinning: 1% is 0.27 ms of a 27 ms step |
 | tokens/s at the client | within 3% of the shape's | 0.1% | the load is the pod's |
 | open streams, mean | within 5% of the shape's | under 1% | the same |

@@ -218,7 +218,7 @@ class Job:
         self.doc: Json = {
             "mode": self.mode, "replica": args.replica, "plan": self.plan,
             "meta": meta(args.proxy_python, cores, self.pins), "runs": {}, "pairs": [],
-            "planned_windows": {},
+            "pairs_failed": {}, "planned_windows": {},
         }  # fmt: skip
         self.joined: dict[str, list[Json]] = {}
         os.sched_setaffinity(0, {self.pins["harness"]})
@@ -370,7 +370,12 @@ class Job:
         d, b = self.doc["runs"][direct], self.doc["runs"][bare]
         if "failed" in d or "failed" in b:
             return  # the failed run is in the table
-        found = an.analyze_pair(d, b, self.joined.pop(direct), self.joined.pop(bare))
+        try:
+            found = an.analyze_pair(d, b, self.joined.pop(direct), self.joined.pop(bare))
+        except Exception:  # the next conditions still run; the job ends red
+            self.doc["pairs_failed"][condition] = traceback.format_exc()
+            print(self.doc["pairs_failed"][condition], flush=True)
+            return
         self.doc["pairs"].append(
             {"condition": condition, "direct": direct, "bare": bare, **found}
         )
@@ -409,18 +414,21 @@ class Job:
                     names = {a: f"{condition}-{a}" for a in ("direct", "bare")}
                     # Direct first, then bare first, so neither arm always follows the other.
                     order = ("direct", "bare") if (rep + k) % 2 == 0 else ("bare", "direct")
-                    control = rep == self.m["reps"][0] and stub_mode == "burst"
-                    if control:  # right before the same repetition with stamps
-                        self.one(f"{condition}-direct-nostamps", shape, stub_mode, "direct", rep,
-                                 stamps=False)  # fmt: skip
+                    # The stamps-off control sits next to the same repetition with stamps:
+                    # before it in burst, after it in spread (where direct runs last).
+                    off = f"{condition}-direct-nostamps"
+                    control = rep == self.m["reps"][0]
+                    if control and order[0] == "direct":
+                        self.one(off, shape, stub_mode, "direct", rep, stamps=False)
                     for arm in order:
                         self.one(names[arm], shape, stub_mode, arm, rep)
                     self.pair(condition, names["direct"], names["bare"])
+                    if control and order[0] == "bare":
+                        self.one(off, shape, stub_mode, "direct", rep, stamps=False)
                     if control:
-                        self.control(
-                            f"{condition}-direct-nostamps", names["direct"], names["bare"]
-                        )
+                        self.control(off, names["direct"], names["bare"])
         failed = [name for name, r in self.doc["runs"].items() if "failed" in r]
+        failed += [f"pair {c}" for c in self.doc["pairs_failed"]]
         print((self.out / "summary.md").read_text())
         if failed:
             print(f"FAILED repetitions: {failed}")

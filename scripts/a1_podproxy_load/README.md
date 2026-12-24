@@ -3,7 +3,7 @@
 Measurement only: nothing here ships, nothing here is a test, and it never runs in `ci`.
 The workflow `.github/workflows/a1-podproxy-load.yml` runs on a push to the branch
 `a1-podproxy-load` that changes a file other than a `.md`. `plan.json`'s `mode` picks what runs: `smoke`
-(one short job, to debug the harness) or `counted` (three full jobs). `PLAN.md` fixes the
+(short windows, to debug the harness) or `counted` (three full jobs). `PLAN.md` fixes the
 counted matrix, the formulas and the validity limits.
 
 The question: of the time the direct path (client, pod proxy, engine) takes over the bare
@@ -15,7 +15,7 @@ path (client, engine), how much is the proxy's, at the 70B's load and at the 8B'
 | `a1_stub.py` | the stub engine: replays the engine's measured times, one global step clock |
 | `a1_client.py` | the load client: C10's transport and the bench's open loop |
 | `a1_run.py` | one job: pinning, processes, `/proc` samples, the matrix |
-| `a1_analyze.py` | the figures, the validity check, the tables; run by hand: jobs side by side |
+| `a1_analyze.py` | the figures, the validity check, the tables; run on several `summary.json`: the jobs side by side, every planned condition listed (FAILED or MISSING if not there; exit 1 then) |
 | `shape_70b.json`, `shape_8b.json` | per request: arrival, token counts, the engine's times (numbers only) |
 
 Every process stamps `CLOCK_MONOTONIC`, one clock for the whole host.
@@ -40,7 +40,8 @@ Every process stamps `CLOCK_MONOTONIC`, one clock for the whole host.
 `meta`: CPU model, CPU count, cores with their siblings, which CPU each process got, kernel,
 the proxy's Python and package versions, commit, run id. `planned_windows`: the load of the
 counted windows, by arithmetic from the shapes. `stamps_control`: proxy CPU per chunk with and
-without stamps. `runs`: a repetition each. `pairs`: direct minus bare, a condition each.
+without stamps. `runs`: a repetition each. `pairs`: direct minus bare, a condition each;
+`pairs_failed`: the error of a pair that could not be computed.
 
 A distribution is `n, mean, p50, p95, p99, max`, in ms, over the measured requests (arrived after
 the warm-up, ended ok) or over the measured window.
@@ -63,13 +64,16 @@ A repetition (`runs`):
   - `seg5_proxy_to_client`: to the client's read of it; `seg6_first_token_after_first_chunk`:
     the client parsing it (and, on chat, the role chunk before the first token);
   - seg1 + seg2 + stub + seg4 + seg5 + seg6 = TTFT from the wire; `cut_residual_ms_max` is the
-    largest error of that sum;
+    largest error of that sum (true by construction: no check of the join);
+  - `proxy_only_seg2_seg4`: seg2 + seg4 of each request, the proxy's own part;
   - `seg3_head_relay` (information, not on the first-token path): the response head's way
     through the proxy, in it `seg3a_stub_head_to_proxy_read`;
   - `p_proxy` = (started to engine head read) - (stub's read to its head); `h_proxy` = first
     chunk's way from the stub to the client less the head's way: P and H with the stub's own
     times in place of a second run;
   - on the bare arm: `wire_to_stub`, `stub_first_to_client`, `stub_head_to_client`.
+- `pieces_min_ms`, `pieces_below_minus_0_1_ms`: each cut's smallest value and how many requests
+  are below -0.1 ms: what a wrong join of the stamps would show in.
 - `proxy`: `cpu.cpu_pct` (% of one CPU), `cpu.wait_ms_per_s` and `wait_pct` (ready to run, waiting
   for a CPU), `cpu_us_per_chunk` (CPU over the chunks the stub wrote in the same seconds,
   per-request work included; the pod's ESTIMATE is 141-226), `lag_ms` (a 10 ms sleep's lateness;

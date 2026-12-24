@@ -1,7 +1,7 @@
 # A1: the released pod proxy under C10's load shapes, with a stub engine (measurement only;
 # scripts/a1_podproxy_load, PLAN.md and README.md there). Branch-only: it runs on a push to
 # a1-podproxy-load that changes the harness, is never part of `ci` and never required. What
-# runs is plan.json's `mode`: "smoke" (one short job) or "counted" (three full jobs).
+# runs is plan.json's `mode`: "smoke" (short windows) or "counted" (three full jobs).
 name: a1-podproxy-load
 on:
   push:
@@ -92,6 +92,10 @@ jobs:
         with:
           pattern: a1-${{ needs.plan.outputs.mode }}-*-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/jobs
-      - run: |
-          uv run --no-sync python scripts/a1_podproxy_load/a1_analyze.py \
-            "$RUNNER_TEMP"/jobs/*/summary.json | tee -a "$GITHUB_STEP_SUMMARY"
+      # One artifact is unpacked into jobs/ itself, several into a folder each: `find` takes
+      # both. `shell: bash` sets pipefail, so an error here is not hidden by `tee`.
+      - shell: bash
+        run: |
+          find "$RUNNER_TEMP/jobs" -name summary.json -print0 | sort -z > "$RUNNER_TEMP/files"
+          xargs -0 uv run --no-sync python scripts/a1_podproxy_load/a1_analyze.py \
+            < "$RUNNER_TEMP/files" | tee -a "$GITHUB_STEP_SUMMARY"
