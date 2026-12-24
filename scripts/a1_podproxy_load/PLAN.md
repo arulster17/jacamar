@@ -121,7 +121,7 @@ section 4, every load repetition of either arm.
 | Limit | Value | Smoke | Who needs it, and where the number comes from |
 |---|---|---|---|
 | requests not ok | 0 | 0 | every figure: a lost request is a hole in the load. C10 counts errors too |
-| host steal, all CPUs, window | 0.5% | 0 | every time: if it all hit the proxy's CPU it would be 2% of it, about 0.5 ms of a 27 ms step. It read exactly 0 everywhere: whether these runners report steal at all is NOT KNOWN, so a 0 proves nothing; the difference of the two repetitions stands in for it |
+| host steal, all CPUs, window | 0.5% | 0.013 | every time: if it all hit the proxy's CPU it would be 2% of it, about 0.5 ms of a 27 ms step. It read 0 in all smoke repetitions but two (0.013% each, run 51526017602, job 1), so some of these runners do report steal; whether all do is NOT KNOWN, so a 0 proves nothing; the difference of the two repetitions stands in for it |
 | stub, a step's first write late, p99 | 1.0 ms | 0.09 | seg4 and the TTFT: a late step looks like engine time; 1 ms is a quarter of the smoke's 70B burst seg4 (3.7-5.8 ms) |
 | stub, a step's last write late, p99, burst | 2.5 ms | 1.11 | "burst" must stay a burst: well under the time the proxy needs for the same chunks (about 4-6 ms on the 70B shape); the counted windows hold up to 69 streams, the smoke's 58 |
 | the same, spread | 0.5 ms | 0.07 | "spread" must keep its 160 us gaps: 0.5 ms is 3 gaps |
@@ -129,7 +129,7 @@ section 4, every load repetition of either arm.
 | client loop lag, p99, every other repetition | 4.0 ms | 2.43 | seg1, seg5 and the other bare times: a slow client would be read as hop. Under twice the smoke's worst |
 | each cut of a request, smallest | -1 ms | -0.04 | the join of the three processes' stamps: a wrong join gives tens of ms below 0; a process held up between its write and its stamp stays under 1 ms. The counts below -0.1 ms are recorded. (The sum of the cuts proves nothing: it is right whatever the stamps in the middle are) |
 | proxy, stub, client: ready but waiting for a CPU | 1% each | 0.15 | the pinning: 1% is 0.27 ms of a 27 ms step |
-| tokens/s at the client | within 3% of the shape's | 0.1% | the load is the pod's |
+| tokens/s at the client | within 3% of the shape's | 0.14% | the load is the pod's |
 | open streams, mean | within 5% of the shape's | under 1% | the same |
 | open streams, max | within 4 of the shape's | 0 | the same |
 
@@ -159,12 +159,27 @@ Windows of 20 s, 35-41 requests: for debugging, never a result.
 The first run had no limits yet; the second had them with 1.5 ms for the last write in burst
 (2.5 since, before the third); every repetition of the second and third was valid.
 
-The stamps are not free: 0 to 15% more proxy CPU per chunk in these six comparisons, each of one
+Run 51526017602 ran the harness as the counted run will (three jobs, repetitions 0 and 1, the
+stamps-off control in both modes, the limits of section 3), still with 20 s windows. All 66
+repetitions were valid; in section 3 it set the smoke column's steal and tokens/s, no limit changed for it:
+
+| Job | Runner CPU | Proxy us/chunk rep 0, 70B burst / spread, 8B burst / spread | seg4 mean, 70B burst | Stamps off to on, same order |
+|---|---|---|---|---|
+| 1 | Intel Xeon 6975P-C | 63 / 84, 85 / 103 | 2.98 ms | +3.8 / +5.6, +17.9 / +13.3% |
+| 2 | AMD EPYC 9V45 | 77 / 91, 101 / 114 | 3.34 ms | -1.1 / +3.3, +6.5 / +9.4% |
+| 3 | AMD EPYC 9V74 | 83 / 121, 116 / 137 | 3.54 ms | +0.8 / +7.8, +9.8 / +7.6% |
+
+The stamps are not free: -1 to +18% proxy CPU per chunk in these 18 comparisons, each of one
 repetition with and one without. A part is a fixed 0.4-0.9% of one CPU (the proxy with stamps and no
 request: the lag sampler), which weighs more per chunk on the 8B shape; the rest is either the
 per-turn stamp or the difference between two repetitions (NOT KNOWN which). So the CPU per chunk is
-quoted from the stamps-off repetitions, with the stamps-on figure beside it. Stamps-off runs exist
-in "burst" only; "spread" has 2 to 11 times the loop turns, so its per-turn cost is not controlled.
+quoted from the stamps-off repetitions, with the stamps-on figure beside it.
+
+The p95 of the raw hop (`hop_ms`, `hop_rule_a_ms`) jumps by up to one engine step (27 or 36 ms) when one
+request near the p95 gets its first token a step later in one arm: in this run the 8B spread
+condition read 24.58 and -21.55 ms in two jobs, with a mean hop of 1-3 ms. The counted windows hold about 300 to
+460 requests, not 35 to 45, so less of that is expected, not none. So the rule (a) p95 is always
+quoted with the `hop_same_engine_ms` p95 beside it, and a spread between jobs is reported as noise.
 
 ## 5. What it cannot say
 
