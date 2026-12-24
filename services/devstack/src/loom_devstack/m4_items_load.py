@@ -58,7 +58,7 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   failed request passes only as a 503 `model_unavailable` inside its step's measured
   restart window (the recreated manager's StartedAt to the last pool read before the pod
   showed up re-keyed, plus the gateway's 1 s pool cache) whose `Retry-After` is an integer
-  of seconds from 1 to 240 (user, 2026-12-06). Also the manager's adoption after
+  of seconds from 1 to 120 (§9 items 12 and 34). Also the manager's adoption after
   each restart, the pod's certificate issuer before and after the switch, the trust-failure
   lines (B20's list) in every manager's log (read before the next apply) and the
   gateway's, its `upstream attempt failed` lines outside a window, and the pod proxy's
@@ -390,10 +390,13 @@ C19_MAX_IDLE_S = 30.0  # the loop never stalls longer (it would miss a restart w
 C19_LOG_READS = 5  # a just-recreated container's log, read again (the same evidence)
 C19_LOG_EVERY_S = 2.0
 # User, 2026-12-06: each 503 `model_unavailable` inside a measured restart window carries
-# `Retry-After: <integer seconds>` with 1 <= value <= 240; missing, not an integer, 0 or
-# larger fails C19.
+# `Retry-After: <integer seconds>`; missing, not an integer, 0 or over the maximum fails C19.
 C19_RETRY_AFTER_MIN_S = 1
-C19_RETRY_AFTER_MAX_S = 240
+# Who needs it: a customer's program that waits as long as it is told. Why 120: a restarted
+# manager gives itself 120 s to take a pod back (loom_poolmgr.manager.ADOPTION_DEADLINE_S;
+# a test pins the two), so a longer wait is wrong. From: the owner's decision of 2026-12-22
+# (docs/phase1-m4-spec.md §9 item 34); 240 before.
+C19_RETRY_AFTER_MAX_S = 120
 # B20's trust-failure markers (phase1-m3-spec.md, B20): in the gateway's `upstream attempt
 # failed` lines and the manager's TLS lines. Counted in the logs, never printed.
 TRUST_MARKERS = (
@@ -4988,8 +4991,8 @@ def c19(ctx: SessionCtx, res: ItemResult) -> None:
     window of its step, [S_n, E_n]: S_n the recreated poolmgr container's StartedAt (after
     the step's prompt, a new container), E_n the last pool read that did not yet show the
     pod re-keyed plus the gateway's pool cache (`POOL_CACHE_TTL_S`, 1 s), and its
-    `Retry-After` is an integer of seconds from 1 to 240 (`retry_after_problem`; user,
-    2026-12-06: missing, not an integer, 0 or over 240 fails). Each window holds
+    `Retry-After` is an integer of seconds from 1 to 120 (`retry_after_problem`; §9 items
+    12 and 34: missing, not an integer, 0 or over 120 fails). Each window holds
     a request, the loop never idles over `C19_MAX_IDLE_S`, each apply exits 0 with its gate
     passed, the pod is adopted (no new row), the pod's certificate switches to the new CA,
     the manager trusts one CA after the drop, no trust marker in any manager's or the
