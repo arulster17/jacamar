@@ -18,7 +18,8 @@ phase1-runpod-plan.md §4 and docs/phase1-contracts.md §9. One process per pod:
   engine aborts the request; when the engine goes away mid-response, drops the client
   connection without ending the body, so the client sees an incomplete response, never
   a clean end;
-- logs method, path, status, bytes and time per request; never bodies;
+- logs method, path, status, bytes, time and phase stamps per request, and its own state
+  every 10 s ("The log" below); never bodies;
 - on SIGHUP re-reads its certificate, key, client CA, token file and allowlist file
   (`--allow-ip-file`), all or nothing: when any one fails, the whole old configuration
   stays and the error is logged. New connections use the new files; open ones are kept
@@ -29,6 +30,45 @@ HTTP/1.1 (h11) with keep-alive; ALPN offers only `http/1.1`. Python and two smal
 dependencies (h11, httpx) rather than a reverse-proxy binary: it runs in the test suite
 and in the compose stack as is, and its tests are the behaviour any replacement (e.g. a
 pinned Caddy on RunPod pods) must pass.
+
+The log. One INFO line when a request ends, `<peer> <method> <path> -> <status> <bytes>B
+<total>ms`, then the phase stamps (added for the M4 C10 pod hop: they show where a request's
+time in this proxy went; no check reads them), always all of them and in this order:
+
+    id=<X-Loom-Request-Id> read_ms= sent_ms= head_ms= head_out_ms= chunk_ms= chunk_out_ms=
+    conn=new|reused connect_ms=
+
+- every `_ms` but the last is a moment, in ms after the proxy had the request head (where
+  <total> starts too): request body read; request, body included, written to the engine's
+  connection (httpcore's trace event `http11.send_request_body.complete`); engine's response
+  head received (`http11.receive_response_headers.complete`); response head written to the
+  client; first body chunk received from the engine; that chunk written to the client.
+  "Written" means handed to the connection's transport, not received by the other end, and
+  "received" is when this code ran, so a busy event loop's delay is inside it;
+- `conn`: whether the request went out on a connection opened for it or on an idle one;
+  `connect_ms` is how long that new TCP connect took;
+- `-`: the moment never came (a refusal, an error before it, an empty body), the
+  connection was reused (`connect_ms`), or the id was absent or not 1 to 64 letters,
+  digits, `.`, `_` or `-` (what a client sends is not logged as it is). After a retry
+  the stamps from `sent_ms` on are the second attempt's.
+
+A successful `GET /health` or `GET /metrics` is a DEBUG line without the stamps. A request
+whose client or engine goes away mid-response has no end line, only the line saying so.
+
+Every 10 s one INFO line of the proxy's own state (`_state_loop`):
+
+    proxy state: window_s= cpu_s= tick_late_max_ms= tick_late_mean_ms= open= chunks= bytes=
+
+- `cpu_s`: the process's CPU seconds since it started, user and system (two lines'
+  difference over their time is the CPU use; over their `chunks`, the CPU per chunk);
+- `tick_late_*`: how late a 100 ms sleep ended, the longest and the mean of the window: the
+  time the event loop could not run it. An idle loop shows up to about 1 ms (the timer's
+  own rounding);
+- `open`: requests being handled now; `chunks`, `bytes`: response body chunks and bytes
+  relayed since the last line, all routes.
+
+Relaying a chunk after a response's first costs nothing for this but two integer adds: no
+clock read and no log call (test_podproxy_phase_stamps.py holds that).
 """
 
 from __future__ import annotations
@@ -41,6 +81,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import ssl
@@ -74,6 +115,10 @@ READ_SIZE = 65536
 # httpcore.ReadError -> anyio.BrokenResourceError -> the OSError is 3 steps; the bound only
 # stops a cycle.
 CAUSE_DEPTH = 8
+REQUEST_ID_HEADER = b"x-loom-request-id"
+# What of the request id header may be logged. The gateway and the M4 driver send a uuid
+# (36 characters); 64 leaves room for another id format and bounds the line.
+_LOGGABLE_ID = re.compile(rb"[A-Za-z0-9._-]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -91,6 +136,11 @@ class ProxyConfig:
     # is the real bound; this only stops a hung engine from pinning connections forever).
     upstream_read_timeout_s: float = 660.0
     max_upstream_connections: int = 1024
+    # The `proxy state` line's tick and period (module docstring); fixed at start. Operator-set,
+    # read by no check. 100 ms is the gateway's loop monitor's (loom_gateway.loop_lag); at
+    # 10 s (that monitor's too) a 150 s C10 window holds 15 lines.
+    state_tick_s: float = 0.1
+    state_interval_s: float = 10.0
     _token_bytes: bytes = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -171,6 +221,74 @@ class _UpstreamLost(Exception):
     pass
 
 
+def _since(started: float, at: float | None) -> str:
+    return "-" if at is None else f"{(at - started) * 1000:.2f}"
+
+
+class _Stamps:
+    """One request's moments (`time.monotonic()`), None until they happen; `fields()` is
+    the end of its log line (module docstring, "The log")."""
+
+    __slots__ = (
+        "body_read",
+        "chunk_in",
+        "chunk_out",
+        "connect_started",
+        "connected",
+        "head_in",
+        "head_out",
+        "sending",
+        "sent",
+        "started",
+    )
+
+    def __init__(self, started: float) -> None:
+        self.started = started
+        self.body_read: float | None = None
+        self.head_out: float | None = None
+        self.chunk_in: float | None = None
+        self.chunk_out: float | None = None
+        self.new_attempt()
+
+    def new_attempt(self) -> None:
+        """Forget the upstream moments: the request is about to be sent (again)."""
+        self.connect_started: float | None = None
+        self.connected: float | None = None
+        self.sending = False
+        self.sent: float | None = None
+        self.head_in: float | None = None
+
+    async def trace(self, event: str, info: dict[str, object]) -> None:
+        """httpcore's `trace` request extension: it awaits this at each step of the request.
+        Steps are per request, never per body chunk; this never suspends, so it adds no
+        turn of the event loop."""
+        if event == "http11.send_request_body.complete":
+            self.sent = time.monotonic()
+        elif event == "http11.receive_response_headers.complete":
+            self.head_in = time.monotonic()
+        elif event == "http11.send_request_headers.started":
+            self.sending = True
+        elif event == "connection.connect_tcp.started":
+            self.connect_started = time.monotonic()
+        elif event == "connection.connect_tcp.complete":
+            self.connected = time.monotonic()
+
+    def fields(self, request_id: bytes | None) -> str:
+        start = self.started
+        safe = request_id is not None and _LOGGABLE_ID.fullmatch(request_id)
+        rid = request_id.decode("ascii") if request_id is not None and safe else "-"
+        if self.connect_started is not None and self.connected is not None:
+            conn, connect = "new", _since(self.connect_started, self.connected)
+        else:
+            conn, connect = ("reused" if self.sending else "-"), "-"
+        return (
+            f"id={rid} read_ms={_since(start, self.body_read)} sent_ms={_since(start, self.sent)} "
+            f"head_ms={_since(start, self.head_in)} head_out_ms={_since(start, self.head_out)} "
+            f"chunk_ms={_since(start, self.chunk_in)} chunk_out_ms={_since(start, self.chunk_out)} "
+            f"conn={conn} connect_ms={connect}"
+        )
+
+
 class PodProxy:
     def __init__(
         self,
@@ -221,6 +339,12 @@ class PodProxy:
         self._sockets: list[socket.socket] = []
         self._tasks: set[asyncio.Task[None]] = set()
         self._accepting: list[asyncio.Task[None]] = []
+        # For the `proxy state` line: requests being handled, and the response chunks and
+        # bytes relayed since the start.
+        self._open = 0
+        self._chunks = 0
+        self._bytes = 0
+        self._state_task: asyncio.Task[None] | None = None
 
     def reconfigure(self, config: ProxyConfig, ssl_context: ssl.SSLContext) -> None:
         """Swap in a new token, allowlist and TLS context together. Connections accepted
@@ -243,9 +367,16 @@ class PodProxy:
         sock.setblocking(False)
         self._sockets.append(sock)
         self._accepting.append(asyncio.create_task(self._accept_loop(sock)))
+        if self._state_task is None:
+            self._state_task = asyncio.create_task(
+                self._state_loop(self.config.state_tick_s, self.config.state_interval_s)
+            )
         return int(sock.getsockname()[1])
 
     async def close(self) -> None:
+        if self._state_task is not None:
+            self._state_task.cancel()
+            await asyncio.gather(self._state_task, return_exceptions=True)
         for task in self._accepting:
             task.cancel()
         for sock in self._sockets:
@@ -255,6 +386,35 @@ class PodProxy:
         await asyncio.gather(*self._accepting, *self._tasks, return_exceptions=True)
         await self._http.aclose()
         await self._fresh.aclose()
+
+    async def _state_loop(self, tick_s: float, interval_s: float) -> None:
+        """Log the `proxy state` line every `interval_s` (module docstring, "The log")."""
+        clock = asyncio.get_running_loop().time
+        since, chunks, relayed = clock(), self._chunks, self._bytes
+        ticks, late_sum, late_max = 0, 0.0, 0.0
+        while True:
+            before = clock()
+            await asyncio.sleep(tick_s)
+            now = clock()
+            late = max(0.0, now - before - tick_s)
+            ticks += 1
+            late_sum += late
+            late_max = max(late_max, late)
+            if now - since < interval_s:
+                continue
+            log.info(
+                "proxy state: window_s=%.2f cpu_s=%.3f tick_late_max_ms=%.2f "
+                "tick_late_mean_ms=%.2f open=%d chunks=%d bytes=%d",
+                now - since,
+                time.process_time(),
+                late_max * 1000,
+                late_sum / ticks * 1000,
+                self._open,
+                self._chunks - chunks,
+                self._bytes - relayed,
+            )
+            since, chunks, relayed = now, self._chunks, self._bytes
+            ticks, late_sum, late_max = 0, 0.0, 0.0
 
     async def _accept_loop(self, sock: socket.socket) -> None:
         loop = asyncio.get_running_loop()
@@ -376,17 +536,25 @@ class PodProxy:
         method = bytes(request.method)
         path = bytes(request.target).split(b"?", 1)[0]
         headers = {bytes(k).lower(): bytes(v) for k, v in request.headers}
-        status, sent, pipelined = await self._route(conn, reader, writer, method, path, headers)
+        stamps = _Stamps(started)
+        self._open += 1
+        try:
+            status, sent, pipelined = await self._route(
+                conn, reader, writer, method, path, headers, stamps
+            )
+        finally:
+            self._open -= 1
         quiet = status == 200 and path in (b"/health", b"/metrics")  # probes, every few s
         log.log(
             logging.DEBUG if quiet else logging.INFO,
-            "%s %s %s -> %d %dB %.1fms",
+            "%s %s %s -> %d %dB %.1fms%s",
             peer,
             method.decode(),
             path.decode(errors="replace"),
             status,
             sent,
             (time.monotonic() - started) * 1000,
+            "" if quiet else " " + stamps.fields(headers.get(REQUEST_ID_HEADER)),
         )
         return pipelined
 
@@ -398,6 +566,7 @@ class PodProxy:
         method: bytes,
         path: bytes,
         headers: dict[bytes, bytes],
+        stamps: _Stamps,
     ) -> tuple[int, int, bytearray | None]:
         """(status, body bytes sent, pipelined bytes read from the client meanwhile)."""
         if not self.config.token_ok(headers.get(TOKEN_HEADER)):
@@ -413,13 +582,18 @@ class PodProxy:
         if body is None:
             await self._send_simple(conn, writer, 413, "Request body too large.", "too_large")
             return 413, 0, None
+        stamps.body_read = time.monotonic()
         upstream_headers = {k.decode(): v.decode("latin-1") for k, v in headers.items()}
         upstream_headers = {
             k: v for k, v in upstream_headers.items() if k.encode() in REQUEST_HEADERS
         }
         upstream_headers["accept-encoding"] = "identity"
         upstream = self._http.build_request(
-            method.decode(), path.decode(), content=body or None, headers=upstream_headers
+            method.decode(),
+            path.decode(),
+            content=body or None,
+            headers=upstream_headers,
+            extensions={"trace": stamps.trace},
         )
         try:
             response = await self._http.send(upstream, stream=True)
@@ -440,15 +614,20 @@ class PodProxy:
                 method.decode(),
                 path.decode(errors="replace"),
             )
+            stamps.new_attempt()
             again = self._fresh.build_request(
-                method.decode(), path.decode(), content=body or None, headers=upstream_headers
+                method.decode(),
+                path.decode(),
+                content=body or None,
+                headers=upstream_headers,
+                extensions={"trace": stamps.trace},
             )
             try:
                 response = await self._fresh.send(again, stream=True)
             except httpx.HTTPError as e2:
                 return await self._unreachable(conn, writer, path, e2)
         try:
-            return await self._relay(conn, reader, writer, response)
+            return await self._relay(conn, reader, writer, response, stamps)
         finally:
             await response.aclose()
 
@@ -466,23 +645,40 @@ class PodProxy:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         response: httpx.Response,
+        stamps: _Stamps,
     ) -> tuple[int, int, bytearray | None]:
         out_headers = [(k, v) for k, v in response.headers.raw if k.lower() in RESPONSE_HEADERS]
         if "content-length" in response.headers and "transfer-encoding" not in response.headers:
             out_headers.append((b"content-length", response.headers["content-length"].encode()))
         writer.write(conn.send(h11.Response(status_code=response.status_code, headers=out_headers)))
+        stamps.head_out = time.monotonic()
         await writer.drain()
 
         sent = 0
 
         async def pump() -> None:
             nonlocal sent
+            chunks = response.aiter_raw()
             try:
-                async for chunk in response.aiter_raw():
+                # The first chunk, stamped; the loop after it takes the rest from the same
+                # iterator and stays free of clock reads and log calls.
+                async for chunk in chunks:
+                    if chunk:
+                        stamps.chunk_in = time.monotonic()
+                        writer.write(conn.send(h11.Data(data=chunk)))
+                        stamps.chunk_out = time.monotonic()
+                        await writer.drain()
+                        sent += len(chunk)
+                        self._chunks += 1
+                        self._bytes += len(chunk)
+                        break
+                async for chunk in chunks:
                     if chunk:
                         writer.write(conn.send(h11.Data(data=chunk)))
                         await writer.drain()
                         sent += len(chunk)
+                        self._chunks += 1
+                        self._bytes += len(chunk)
             except httpx.HTTPError as e:
                 # Never end the body cleanly: a chunked terminator would tell the client
                 # the stream completed.
