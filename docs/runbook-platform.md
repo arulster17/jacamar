@@ -243,6 +243,11 @@ count, the compose file's and the bundle's sha256), `<sha>/compose.prod.yml`,
 digests only. The Caddy image is built from `deploy/caddy/` (`go.mod`/`go.sum` pin Caddy
 and the rate-limit module).
 
+**Before deploying any release that carries `charge.dispute.funds_withdrawn` (audit F5, PR
+#202):** subscribe the Stripe webhook endpoint to that type by hand in the Stripe dashboard
+([runbook-stripe.md](runbook-stripe.md), "Inquiries"). First check that editing the endpoint
+does not disturb B7's resend measurement, still running on it ([B7's row](phase1-m3-acceptance.md)).
+
 **Run loom-deploy: in an interactive session.** `apply`, `rollback` and `acceptance` take
 minutes, and `acceptance` stops for operator input (m3-g, m3-s). Run Command shows no
 output until the command ends, and `aws ssm wait command-executed` gives up after about
