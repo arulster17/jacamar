@@ -207,6 +207,7 @@ def new_conns(g: Any, d: Any, requests: int = 930) -> Edit:
     )
 
 
+NAN = float("nan")
 OTHER = {"n": 18, "sha256": "other"}
 FEWER = {"n": 17, "sha256": "gateway-pass1"}
 # Just inside: every rule as with nothing changed.
@@ -243,12 +244,15 @@ BREAKS: list[tuple[str, str, str, Edit]] = [
     ("V5", "slices missing", INVALID, put(["missing generator CPU slices"], "generator",
                                           "missing")),
     ("V5", "no CPU record", INVALID, gone("generator")),
+    ("V5", "a slice not a number", INVALID, put([20.0, NAN, 20.0, 20.0], "generator", "cpu_pct")),
     ("V7", "gateway over 0.01 above", EASIER, put(0.0101, "gateway", "cached_prompt_fraction")),
     ("V7", "gateway over 0.02", EASIER, both(put(0.0201, "gateway", "cached_prompt_fraction"),
                                              put(0.02, "direct", "cached_prompt_fraction"))),
     ("V7", "direct over 0.02", INVALID, put(0.0201, "direct", "cached_prompt_fraction")),
     ("V7", "gateway missing", INVALID, put(None, "gateway", "cached_prompt_fraction")),
     ("V7", "direct missing", INVALID, put(None, "direct", "cached_prompt_fraction")),
+    ("V7", "gateway not a number", INVALID, put(NAN, "gateway", "cached_prompt_fraction")),
+    ("V7", "direct not a number", INVALID, put(NAN, "direct", "cached_prompt_fraction")),
     ("V8", "one more than 2% over", EASIER, new_conns(2, 22)),
     ("V8", "6 over", EASIER, new_conns(2, 8, 36)),
     ("V8", "over 0.25 a request", EASIER, new_conns(10, 10, 36)),
@@ -350,9 +354,9 @@ def test_a_path_over_one_percent_not_ok_misses_cancelled_requests_included(statu
 
 
 def test_a_path_with_no_ok_request_misses_although_it_has_no_ttft() -> None:
-    def all_failed(w: dict[str, Any]) -> None:
-        failing(36, "aborted", 36)(w)
-
+    """The record as the driver makes it: bench's summary has no cached share when no request
+    ended ok, so V7 is missing too, and does not cancel the miss."""
+    all_failed = both(failing(36, "aborted", 36), put(None, "gateway", "cached_prompt_fraction"))
     a: dict[str, Any] = {"reps": [path_rep(p, i) for i in range(3) for p in ("direct", "gateway")]}
     sums = shared.mirrored(a, [summary(300.0)] * 3, [summary(295.0)] * 3)
     all_failed(a["shared"][1])
@@ -363,7 +367,34 @@ def test_a_path_with_no_ok_request_misses_although_it_has_no_ttft() -> None:
         shared_summaries=sums,
     )  # fmt: skip
     assert a["gates"]["b"]["value"] is None and a["gates"]["b"]["not_run"]
+    assert a["shared"][1]["checks"]["V7"]["ok"] is False
     assert a["rules"]["b"] == "miss" and a["verdict"] == "miss"
+
+
+@pytest.mark.parametrize(
+    ("v", "name", "edit"),
+    [(v, n, e) for v, n, effect, e in BREAKS if effect == INVALID],
+    ids=[f"{v} {n}" for v, n, effect, _ in BREAKS if effect == INVALID],
+)
+def test_an_error_miss_is_cancelled_only_by_what_an_error_count_depends_on(
+    v: str, name: str, edit: Edit
+) -> None:
+    """V5 (the client) and V11 (the gateway container's CPU record), as in (a) and (c); never
+    the TTFT comparison's guards, V7, V8 and V10. A TTFT miss beside it is still cancelled
+    by any of them, and is then not named among the misses."""
+    want = "invalid" if v in ("V5", "V11") else "miss"
+    assert want == "invalid" or v in ("V7", "V8", "V10")
+    for g_s in ((300.0,) * 3, OVER):
+        a = judged(g_s, edit=both(failing(200, "aborted"), edit))
+        assert a["shared"][1]["checks"][v]["ok"] is False
+        assert a["rules"]["b"] == want == a["verdict"]
+        assert a["misses"] == (
+            ["(b) gateway requests not ok in the shared windows 200 of 1072 > 0.01"]
+            if want == "miss"
+            else []
+        )
+    # On valid inputs both are named.
+    assert len(judged(OVER, edit=failing(200, "aborted"))["misses"]) == 2
 
 
 # -- V12 and the product events

@@ -92,8 +92,9 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
   path's measured requests of both passes, combined as G and D are. No gateway timer
   enters it. On each path, measured requests that did not end ok, those cancelled at the
   drain's end included, <= 1% over the 3 windows. Fewer than 3 windows with figures: "not
-  run". The separate windows' G - D (this rule until 2026-12-24) is recorded and named in
-  C10's result line when it is over 10 ms, never judged (`separate_form`).
+  run" (a path over the 1% misses without a TTFT figure when every window ran and sent
+  what it was given). The separate windows' G - D (this rule until 2026-12-24) is recorded
+  and named in C10's result line when it is over 10 ms, never judged (`separate_form`).
 - (c2) next to (b), never instead of it (the user's decision D3, 2026-12-09): per request,
   the time outside the pod round trip (client TTFT minus the pod round trip's first byte:
   on the gateway path the gateway log's `upstream_first_byte_ms` joined by the request
@@ -109,7 +110,9 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
 A shared window's validity (V1 to V12 of the design of item 37; `shared_checks`): its own
 list, none of which can make a pass. A window that did not send what it was given makes (b)
 "not run"; one input that only makes (b) easier keeps a miss a miss and makes a would-be
-pass invalid; an unknown input makes (b) invalid. A shared client that failed, printed no
+pass invalid; an unknown input makes (b) invalid, but a path over the 1% stays a miss
+unless the client or the gateway container's CPU record is the unknown one (V5, V11: what
+an error count depends on, as in (a) and (c)). A shared client that failed, printed no
 figure or started late fails C10 before this module (`m4_items_load.shared_rep`).
 
 B's validity, in the package's three classes (approved 2026-12-13, §9 item 28; `bare_validity`):
@@ -865,7 +868,9 @@ RULES = {
     " its measured requests, combined as the geometric mean of the windows; no gateway"
     " timer enters it; on each path, measured requests that did not end ok, those cancelled"
     f" at the drain's end included, <= {MAX_ERROR_RATE:.0%} over the windows; fewer windows"
-    " with figures, or one that did not send what it was given = not run, never a pass; the"
+    " with figures, or one that did not send what it was given = not run, never a pass (when"
+    " every window ran and sent what it was given, a path over that limit is a miss without"
+    " a TTFT figure too); the"
     " separate windows' gateway less direct TTFT p95 (this rule until 2026-12-24) is"
     f" recorded, and named in C10's result line when over {GATEWAY_BUDGET_MS:g} ms, never"
     f" judged (the owner's decision by name, {RULE_B_DECIDED_ON}, §9 item 37)",
@@ -883,7 +888,8 @@ RULES = {
     f" CPU at {GEN_CPU_AT_LIMIT_PCT:g}% for {GEN_CPU_RUN} slices of 5 s in a row or not"
     f" covering the window (V5), the direct path's cached share over {CACHE_FRACTION_MAX:g}"
     " (V7), a figure of V5, V7, V8 or V10 missing, the gateway container's CPU record"
-    f" incomplete (V11); a path over the {MAX_ERROR_RATE:.0%} limit = a miss (V6); a window"
+    f" incomplete (V11); a path over the {MAX_ERROR_RATE:.0%} limit = a miss (V6),"
+    " invalid only for a reason of V5 or V11; a window"
     " that did not run = a product event (V12); a client that started late, failed or"
     " printed no figure fails C10 (V3, V4); in the rehearsal V7 and V10 are recorded, not"
     " applied",
@@ -1668,14 +1674,16 @@ def shared_checks(
         add("V5", INVALID, ["no record of the client's CPU"])
     else:
         add("V5", INVALID, missing)
-        if gen_cpu_at_limit(cpu):
+        if not all(_fin(v) for v in cpu):
+            add("V5", INVALID, ["a slice of the client's CPU is not a finite number"])
+        if gen_cpu_at_limit([v for v in cpu if _num(v)]):
             add("V5", INVALID, ["the client sat at its CPU limit"])
 
     rates = {name: not_ok_counts(block) for name, block in paths}
 
-    easier, invalid = cache_guards(
-        tag, g.get("cached_prompt_fraction"), d.get("cached_prompt_fraction")
-    )
+    shares = [block.get("cached_prompt_fraction") for _, block in paths]
+    # A share that is not a finite number is a missing one, never one within the limits.
+    easier, invalid = cache_guards(tag, *(v if _fin(v) else None for v in shares))
     found["V7"] += [{"effect": EASIER, "why": w} for w in easier]
     found["V7"] += [{"effect": INVALID, "why": w} for w in invalid]
 
@@ -1736,13 +1744,22 @@ def shared_checks(
     return out
 
 
-def _found(checks: Mapping[str, Mapping[str, Any]], effect: str) -> list[str]:
-    """The reasons with one effect in a window's checks, without those the rehearsal only
-    records."""
+# The checks whose "invalid" inputs an error count depends on: the client, and the gateway
+# container's CPU record. As in (a) and (c), whose error misses only their own path's client
+# or missing measurements make invalid: the cache, connection and loop-lag guards (V7, V8,
+# V10) are the TTFT comparison's.
+ERROR_COUNT_CHECKS = ("V5", "V11")
+
+
+def _found(
+    checks: Mapping[str, Mapping[str, Any]], effect: str, only: Sequence[str] | None = None
+) -> list[str]:
+    """The reasons with one effect in a window's checks (`only`: in these of them), without
+    those the rehearsal only records."""
     return [
         f["why"]
-        for c in checks.values()
-        if c.get("applied") is not False
+        for v, c in checks.items()
+        if c.get("applied") is not False and (only is None or v in only)
         for f in c["found"]
         if f["effect"] == effect
     ]
@@ -1761,6 +1778,7 @@ class RuleB:
     not_run: list[str]
     sent_as_planned: bool
     invalid: list[str]
+    errors_invalid: list[str]  # those of `invalid` an error count depends on
     easier: list[str]
     product: list[str]
     d_ms: list[float | None]  # G_S,i - D_S,i, unrounded (the noise rule)
@@ -1769,11 +1787,21 @@ class RuleB:
     def state(self) -> str:
         """(b)'s state before the noise rule. Without its three figures it is not run, but
         the error limit stands alone: a path over it (none of its requests ended ok, say)
-        misses although it has no TTFT, when every window ran and sent what it was given."""
-        misses = [*([self.ttft_miss] if self.ttft_miss else []), *self.error_misses]
+        misses although it has no TTFT, when every window ran and sent what it was given.
+        And a miss of it stands on its own inputs (`ERROR_COUNT_CHECKS`), whatever makes
+        the TTFT comparison invalid."""
         if self.not_run and not (self.error_misses and self.sent_as_planned):
             return NOT_RUN
-        return judged(misses, self.invalid, self.easier)
+        if self.error_misses and not self.errors_invalid:
+            return "miss"
+        return judged([*self._ttft(), *self.error_misses], self.invalid, self.easier)
+
+    def _ttft(self) -> list[str]:
+        return [self.ttft_miss] if self.ttft_miss else []
+
+    def standing(self) -> list[str]:
+        """The misses a "miss" state stands on: the TTFT one only on valid inputs."""
+        return [*([] if self.invalid else self._ttft()), *self.error_misses]
 
 
 def judge_shared(
@@ -1799,6 +1827,7 @@ def judge_shared(
     p95s: dict[str, list[float | None]] = {"gateway": [], "direct": []}
     product: list[str] = []
     invalid: list[str] = []
+    errors_invalid: list[str] = []
     easier: list[str] = []
     sent_as_planned = len(windows) == want
     for doc, by_path in zip(windows, by_window, strict=True):
@@ -1812,6 +1841,7 @@ def judge_shared(
         unsent = _found(checks, NOT_RUN)
         not_run += unsent
         invalid += _found(checks, INVALID)
+        errors_invalid += _found(checks, INVALID, ERROR_COUNT_CHECKS)
         easier += _found(checks, EASIER)
         ran = doc.get("ran") is True
         sent_as_planned = sent_as_planned and ran and not unsent
@@ -1861,6 +1891,7 @@ def judge_shared(
         not_run=not_run,
         sent_as_planned=sent_as_planned,
         invalid=invalid,
+        errors_invalid=errors_invalid,
         easier=easier,
         product=product,
         d_ms=[_minus(x, y) for x, y in zip(p95s["gateway"], p95s["direct"], strict=True)],
@@ -2713,7 +2744,7 @@ def judge_attempt(
     a_misses: list[str] = []
     # The rehearsal records (b), it does not gate it.
     b_ttft_miss = None if rehearsal else rule_b.ttft_miss
-    b_misses = [] if rehearsal else [*([b_ttft_miss] if b_ttft_miss else []), *rule_b.error_misses]
+    b_misses = [] if rehearsal else rule_b.standing()
     r_misses: list[str] = []
     if g["error_rate"] > MAX_ERROR_RATE:
         c_misses.append(f"error rate {g['error_rate']:.4f} > {MAX_ERROR_RATE}")
