@@ -105,8 +105,10 @@ def new_ca(cn: str = "loom-m3-test-ca", *, days: float = 30) -> Issued:
     return Issued(cert.sign(key, hashes.SHA256()), key)
 
 
-def issue(ca: Issued, *, server: bool, days: float = 1, cn: str | None = None) -> Issued:
-    """A leaf from `ca`: a pod server certificate (SAN `mock-pod-1` and 127.0.0.1,
+def issue(
+    ca: Issued, *, server: bool, days: float = 1, cn: str | None = None, dns: str = SERVER_NAME
+) -> Issued:
+    """A leaf from `ca`: a pod server certificate (SAN `dns` and 127.0.0.1,
     serverAuth) or a gateway client certificate (clientAuth), valid `days`."""
     key = ec.generate_private_key(ec.SECP256R1())
     now = dt.datetime.now(dt.UTC)
@@ -127,7 +129,7 @@ def issue(ca: Issued, *, server: bool, days: float = 1, cn: str | None = None) -
     if server:
         b = b.add_extension(
             x509.SubjectAlternativeName(
-                [x509.DNSName(SERVER_NAME), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+                [x509.DNSName(dns), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
             ),
             critical=False,
         ).add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)

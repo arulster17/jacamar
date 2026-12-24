@@ -939,7 +939,9 @@ request paid a new connection; it now reads the body to its end (at most 3 s), a
 Lab's future runs keep idle connections 4 s (below uvicorn's 5 s). C10 records each
 path's new connections in each window, the gateway's upstream ones from its connection
 counter, and (r) compares them per pair: both pools start cold, see the same arrivals and
-keep idle connections 60 s. The direct generator is a new process each repetition; the
+keep idle connections 60 s. (Since the gateway's spare connections, contracts §9
+"Transport", the gateway's count includes those it opened ahead, used or not: a model of the
+stored sessions gives up to 6 more per window. (r)'s text and slack are unchanged.) The direct generator is a new process each repetition; the
 gateway's pool idles out (60 s) during the direct repetition before each gateway one
 (255 + 60 s or 180 + 90 s), and the first gateway repetition follows only the preflight's
 3 streams, one connection. Before the review of 2026-12-05 the order was direct, gateway;
@@ -1135,6 +1137,13 @@ data must be complete there too. Applied to the 8B session of 2026-12-09 (releas
 records, so c2's p95 form cannot be computed; the mean form (client TTFT mean minus pod
 first-byte mean, gateway minus direct) is 12.15 / 11.13 / 11.16 ms against 10, which is
 not c2's verdict. The FAIL of 24324b4 stands.
+
+*c2 and the gateway's spare connections* (contracts §9 "Transport"). Under load a gateway
+request no longer waits for a pod handshake, while the direct test client still pays its
+own, so c2 reads lower than before for the same gateway. On the 70B those handshakes sit at
+the p95 of c2's direct figure (78.8 ms on the stored session, attempt 2 on ac675c6), so
+there c2 can no longer see a gateway fault smaller than tens of ms. No rule, number or
+verdict changes here; whether c2 should is the owner's decision, not made here.
 
 **What C10 stores.** Beside the report, `c10/c10-<phase>-<UTC>.json.gz` in the
 acceptance directory (mode 0600; not `m4-*.json`, which the verdict reads as reports):
@@ -3638,6 +3647,12 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | V10 | The client's loop lag p99 (the larger of the figures reported for its two paths) at most 1 ms above the same repetition's separate direct window's | Over: easier. Missing: invalid | Rule (b): a gateway that starves the box slows both paths and hides itself. A guard, not a proof | Copied from the loop-lag check |
     | V11 | The gateway container's CPU record is complete (the window's docker-stats record, by the gateway windows' rule) | Else, or not recorded: invalid | The product event "the gateway at its CPU limit" | Copied from the gateway windows |
     | V12 | All 3 shared windows ran | A window that did not run (no ready pod): a product event, a miss. A client fault: V4. A count of windows other than 3: (b) not run | Rule (b) needs 3 figures | The existing rule for the other windows |
+
+    *V9 and the gateway's spare connections* (contracts §9 "Transport"). Both pools still
+    start cold. But once 8 gateway requests are open inside the window, a gateway request no
+    longer waits for a pod handshake, while the direct client still pays its own, so (b)
+    reads lower than before for the same gateway. V9 does not see this. No rule, number or
+    verdict changes here; whether (b) should is the owner's decision, not made here.
 
     V3 and V4 keep the hard side the gateway client has today. The price: a crash of the
     test client costs the session, about $2.55 (ESTIMATE).

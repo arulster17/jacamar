@@ -51,12 +51,13 @@ from loom_gateway.upstream_error import REASON_MAX, TRUST_MARKERS, describe, pla
 from loom_platform.testing_ports import refused_port
 
 MSG = "upstream attempt failed"
+SPARE_MSG = "upstream spare connection failed"  # loom_gateway.upstream_warm
 
 
 def runbook_filter(doc: dict[str, Any]) -> bool:
-    """The runbook's CloudWatch filter, `{ $.msg = "upstream attempt failed" && $.trust IS
-    TRUE }`, on one parsed line."""
-    return doc.get("msg") == MSG and doc.get("trust") is True
+    """The runbook's CloudWatch filter, `{ ($.msg = "upstream attempt failed" || $.msg =
+    "upstream spare connection failed") && $.trust IS TRUE }`, on one parsed line."""
+    return doc.get("msg") in (MSG, SPARE_MSG) and doc.get("trust") is True
 
 
 def lines(caplog: pytest.LogCaptureFixture) -> list[str]:
