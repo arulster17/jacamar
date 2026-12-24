@@ -20,7 +20,8 @@ chunk, `model_dump_json`, the f-string. Prompt 1025 / output 1024 tokens for the
   compiled unchanged. Only `self`, the request object and the engine's outputs are stand-ins.
 - **8b, `/v1/chat/completions`**: vLLM's own classes, but the per-chunk statements are
   **replayed by hand** (`chat_generator`), without a tool or reasoning parser. Weaker
-  evidence than the 70B's.
+  evidence than the 70B's. Statements the real loop runs in every form (parser, reasoning
+  token count, tool call filter) are missing, so the absolute figures are a lower bound.
 
 | form | `stream_options` | who sends it |
 |---|---|---|
@@ -36,6 +37,10 @@ streams per form, the three forms in a new random order for each stream.
 - ZMQ receive, detokenizer, tokenizer, metrics and statistics, HTTP middleware, access log:
   the same work in every form, so they cancel in the difference.
 - The socket write. It is not quite the same: a `continuous` chunk has about 75 more bytes.
+  On the pod the receiver differs too: vLLM writes over loopback to the pod proxy in the
+  direct and gateway arms, but to the load client itself in the bare arm. Linux may do part of
+  the receiver's work inside the sender's send call, so the API thread's CPU per chunk could
+  differ between the arms with no usage code involved. By how much is not known.
 - The one final usage chunk of `end` and `continuous`: once per stream, not per chunk; its
   size is recorded, its time is not.
 - Many open streams, a colder CPU cache, threads sharing the GIL, and so any effect on time
@@ -46,6 +51,25 @@ streams per form, the three forms in a new random order for each stream.
 The exact pydantic version in the vLLM image is not known: 2.13.5 with pydantic-core 2.46.5 is
 what its unpinned requirement resolves to at the image's build time. Python is the runner's
 own 3.12. The pod's CPU model is not the runner's.
+
+## How to read the result
+
+- It is the cost of the usage code alone, in a tight loop on a warm cache on the runner's CPU.
+  If a pod's API server shows a larger extra cost per chunk, this does not say why: the same
+  code running slower there, or something else that differs between the arms, are both open.
+- So a small figure here does **not** clear per-chunk usage as the trigger of a pod's extra
+  CPU. A difference between the pod's arms is not a clean "usage on or off" comparison either.
+- The byte check is evidence from the pod for `continuous` only. The `none` and `end` sizes
+  come from an earlier run of the same vLLM code, so a match there shows only that the code
+  repeats itself; that the bare arm's chunks have that size rests on reading the code. The
+  pod's 333.5 is a whole response's bytes over its tokens, final chunks included.
+
+## Which run counts
+
+The first run of the final script in which all three jobs finish. The script and the workflow
+have not changed since run 51516076051, the first run on this branch, so that run counts.
+Later runs of the same script, such as the one the push of this text starts, are repeats:
+reported beside it, never instead of it.
 
 ## Output (`a2.json`)
 
@@ -62,6 +86,7 @@ own 3.12. The pod's CPU model is not the runner's.
   - `cpu_points_at_shape_rate`: that mean x `rate_chunks_per_s`, in percent of one CPU.
   - `continuous_wall_p50_ns_first_tenth_vs_last_tenth`: equal if nothing grows with length.
   - `bytes_check`: `ok`, or the forms whose chunk size is more than 2 bytes from what is
-    expected; then the job fails, since the timed code would not be what the pod ran.
+    expected; then the job fails, since the timed code would not be what the pod ran. What
+    `ok` does and does not show: "How to read the result".
   - `passes`: every pass's own figures; `..._of_medians` uses the median stream, not the mean.
   - `cpu_ns_per_chunk_of_every_stream`: every timed stream, by pass and form.
