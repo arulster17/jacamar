@@ -39,6 +39,8 @@ async def ticks(env: MemoryServing, n: int, *, advance: float = 5) -> None:
 # "*": Redis is down; "exists": only the wake key's read fails.
 @pytest.mark.parametrize("failing", ["*", "exists"])
 async def test_failed_and_draining_pods_are_terminated(env: MemoryServing, failing: str) -> None:
+    """Only `*` shows F7. `exists` is a guard: with that read alone failing, a tick already
+    listed and checked the pods before it raised."""
     failed = env.ready_pod(MODEL, "pod-failed", state="failed")
     draining = env.ready_pod(MODEL, "pod-draining", state="draining")
     draining.drain_started = env.clock()

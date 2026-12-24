@@ -561,7 +561,9 @@ def poolmgr_applied(stack: Stack, r: redis.Redis, *args: str, deadline: float | 
         if not queued:
             break
         if time.monotonic() >= end:
-            raise AcceptanceError(f"{what}: {queued} command(s) still queued (not applied)")
+            raise AcceptanceError(
+                f"{what}: {queued} command(s) still queued (not applied, or their rows not written)"
+            )
         time.sleep(0.2)
     seen = poolmgr_ticks(stack)
     while True:

@@ -802,7 +802,8 @@ class PoolManager:
         as it is. A `stop` or `drain` whose row writes Postgres refused is applied from
         memory (`_update` with `defer`) and not run again, but stays queued until its rows
         are written: a manager that restarts before then finds the pods `ready` in their
-        rows, and the command still there."""
+        rows, and the command still there. It has taken effect, so it holds back none of
+        those behind it but an equal one, which could not be told from it."""
         if self._admin_applied is not None:
             await self._admin_done(self._admin_applied)
         kept = 0  # commands left in the queue, all before the next one read
@@ -814,7 +815,7 @@ class PoolManager:
                 self._admin_unsaved = unsaved  # drops one that left the queue otherwise
                 return
             model = self._admin_model(raw)
-            if model in failed:
+            if model in failed or raw in unsaved:
                 kept += 1
                 continue
             try:
@@ -830,7 +831,6 @@ class PoolManager:
                 continue
             if any("state" in p.unsaved for p in pods):
                 self._admin_unsaved[raw] = unsaved[raw] = pods
-                failed.add(model)
                 kept += 1
                 continue
             await self._admin_done(raw)
@@ -838,8 +838,8 @@ class PoolManager:
     async def _admin_done(self, raw: Any) -> None:
         """Remove an applied command; if that fails, the next tick only removes it. LREM, not
         LPOP: sent twice (the client retries a lost answer), it never takes a different
-        command. An equal one kept earlier in the queue cannot be hit: it is for the same
-        model, so this one would have been kept too."""
+        command. An equal one kept earlier in the queue cannot be hit: this one would have
+        been kept behind it."""
         self._admin_applied = raw
         await self.redis.lrem(self.admin_queue, 1, raw)
         self._admin_applied = None

@@ -143,6 +143,56 @@ async def test_a_command_waiting_for_its_row_is_not_applied_again(
     assert again.state == "draining" and env.queued() == []
 
 
+@pytest.mark.parametrize("later", [STOP, {"op": "drain", "pod_id": "pod2"}], ids=["stop", "drain"])
+async def test_a_command_waiting_for_its_row_does_not_hold_back_the_next_one(
+    env: MemoryServing, later: dict[str, str]
+) -> None:
+    """Two pods of one model, Postgres refusing writes: pod1's drain has taken effect and
+    waits only for its row, so a command for pod2 is applied at once."""
+    first, second = env.ready_pod(MODEL), env.ready_pod(MODEL, "pod2")
+    env.running = 1
+    env.manager.updates_fail = 1_000
+    await env.admin({"op": "drain", "pod_id": "pod1"})
+    await env.step(advance=5)
+    assert first.state == "draining" and second.state == "ready"
+    await env.admin(later)
+    await env.step(advance=5)
+    assert second.state == "draining", "it waited for the first command's row"
+    assert len(env.queued()) == 2
+    env.manager.updates_fail = 0
+    for _ in range(2):
+        await env.step(advance=5)
+    assert env.queued() == [] and not first.unsaved and not second.unsaved
+
+
+async def test_an_equal_command_behind_a_waiting_one_is_applied_itself(
+    env: MemoryServing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second `stop`, sent for a pod that came up after the first one was applied. The
+    first one's row is written while the queue is read, between the two: the second is not
+    taken for the first, and drains the new pod. A guard on the queue's bookkeeping."""
+    first = env.ready_pod(MODEL)
+    env.running = 1
+    env.manager.updates_fail = 1_000
+    await env.admin(STOP)
+    await env.step(advance=5)
+    second = env.ready_pod(MODEL, "pod2")
+    await env.admin(STOP)
+    lindex = env.redis.lindex
+
+    async def written_before_the_second_read(key: str, index: int) -> bytes | None:
+        if index == 1 and first.unsaved:
+            env.manager.updates_fail = 0
+            await env.manager._save(first)
+        return await lindex(key, index)
+
+    monkeypatch.setattr(env.redis, "lindex", written_before_the_second_read)
+    for _ in range(3):
+        await env.step(advance=5)
+    assert first.state == second.state == "draining", "the second stop was lost"
+    assert env.queued() == []
+
+
 async def test_a_retried_stop_leaves_the_pods_it_already_drained(env: MemoryServing) -> None:
     """Two pods: the first is drained from memory (its UPDATE refused), the second fails. The
     retry drains the second; the first goes on with its own drain and ends once."""
