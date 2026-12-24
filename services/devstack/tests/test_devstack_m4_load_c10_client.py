@@ -229,7 +229,8 @@ def test_c2_reads_the_gateways_log_again_when_a_request_is_not_in_it(
     assert gw[0]["out_of_pod"]["log_read_again"] is True
     assert gw[0]["out_of_pod"]["missing"] == 0
     assert all("log_read_again" not in r["out_of_pod"] for r in gw[1:])
-    assert box.log_reads == 1 + 3 + 1  # the preflight's, one per repetition, one again
+    # The preflight's, one per gateway and shared window, one again.
+    assert box.log_reads == 1 + 3 + 3 + 1
 
 
 def test_the_direct_preflight_needs_its_records_joined(
@@ -278,7 +279,8 @@ def test_c10_writes_its_records_file_beside_the_report(
     assert res.status == "PASS", res.notes
     rec = res.numbers["records_file"]
     assert rec["file"].startswith("c10/c10-8b-") and rec["file"].endswith(".json.gz")
-    assert rec["repetitions"] == 9 and rec["request_rows"] > 0
+    # 9 repetitions and 2 entries per shared window (test_devstack_m4_load_c10_shared.py).
+    assert rec["repetitions"] == 15 and rec["request_rows"] > 0
     path = ctx.acceptance_dir / rec["file"]
     data = path.read_bytes()
     assert len(data) == rec["bytes"]
@@ -286,7 +288,7 @@ def test_c10_writes_its_records_file_beside_the_report(
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     doc = json.loads(gzip.decompress(data))
     assert doc["format"] == load.RECORDS_FORMAT and doc["phase"] == "8b"
-    reps = doc["repetitions"]
+    reps = [r for r in doc["repetitions"] if not r["path"].startswith("shared-")]
     assert sorted((r["path"], r["rep"]) for r in reps) == sorted(
         (p, n) for n in range(3) for p in ("gateway", "direct", "bare")
     )
@@ -307,12 +309,12 @@ def test_c10_writes_its_records_file_beside_the_report(
     # The window observers' samples are the timeline's (every container, the other
     # project's too), time-stamped.
     tl = doc["stats_timeline"]
-    assert len(tl["rows"]) == len(box.docker_calls) == 12
+    assert len(tl["rows"]) == len(box.docker_calls) == 12 + 3 * 4  # 4 a shared window
     assert all(r["source"] == "window" and r["t"] for r in tl["rows"])
     assert "other-web-1" in tl["rows"][0]["containers"]
-    # Each gateway and direct repetition held the gap sampler from before its client
-    # started to its end; the bare arm's (its load on the pod) does not.
-    assert len(tl["held"]) == 6 and all(a <= b for a, b in tl["held"])
+    # Each gateway and direct repetition and each shared window held the gap sampler from
+    # before its client started to its end; the bare arm's (its load on the pod) does not.
+    assert len(tl["held"]) == 9 and all(a <= b for a, b in tl["held"])
     text = gzip.decompress(data).decode()
     assert KEY not in text and TOKEN not in text and prompt(0, 0) not in text
     assert not list(ctx.acceptance_dir.glob("m4-*.json"))
@@ -323,7 +325,7 @@ def test_the_records_file_is_written_when_c10_fails(
 ) -> None:
     ctx, _, _, _ = setup(tmp_path, monkeypatch, {"tpot": 0.050})
     res = run_c10(ctx)
-    assert res.status == "FAIL" and res.numbers["records_file"]["repetitions"] == 9
+    assert res.status == "FAIL" and res.numbers["records_file"]["repetitions"] == 15
 
 
 def test_the_timeline_samples_between_windows_and_never_during_one(

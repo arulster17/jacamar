@@ -154,11 +154,12 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     # three arms, never two gateway repetitions in a row; without B the gateway and direct
     # repetitions keep their order G D | D G | D G (G at mean slot 3.67 of 6, D at 3.33: one
     # slot apart in total, as the sums below show).
+    # After each repetition a shared window, by its trace's number.
     assert attempt["order"] == [
-        "gateway 0", "direct 0", "bare 0", "bare 1", "direct 1", "gateway 1",
-        "bare 2", "direct 2", "gateway 2",
+        "gateway 0", "direct 0", "bare 0", "shared 3", "bare 1", "direct 1", "gateway 1",
+        "shared 4", "bare 2", "direct 2", "gateway 2", "shared 5",
     ]  # fmt: skip
-    every = [o.split()[0] for o in attempt["order"]]
+    every = [o.split()[0] for o in attempt["order"] if not o.startswith("shared")]
     assert all(not (a == b == "gateway") for a, b in itertools.pairwise(every))
     paths = [p for p in every if p != "bare"]
     assert all(not (a == b == "gateway") for a, b in itertools.pairwise(paths))
@@ -262,14 +263,15 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert all("m4canary" in r["payload"]["messages"][0]["content"] for r in pre_req)
     assert box.closed.calls[0]["data"]["api_key"] == KEY
     assert n["preflight"]["direct"]["records_joined"] == 3
-    # C8, C9, C12 read these: both paths' windows for C9; the gateway's RTT and the
-    # direct path's raw samples for C8.
+    # C8, C9, C12 read these: both paths' windows and the shared windows (16 s here) for
+    # C9; the gateway's RTT and the direct path's raw samples for C8.
     windows = ctx.shared["c10_windows"]
-    assert len(windows) == 6 and all(e - s == load.dt.timedelta(seconds=8) for s, e in windows)
+    assert [(e - s).total_seconds() for s, e in windows] == [8, 8, 16] * 3
     assert len(ctx.shared["c10_rtt"]) == 3 and len(ctx.shared["c10_direct_rtt"]) == 3
     assert len(ctx.shared["c10_substrings"]) == 20
-    # docker stats every 5 s over the 8 s measured window: 2 samples per repetition.
-    assert len(box.docker_calls) == 12
+    # docker stats every 5 s over the 8 s measured window: 2 samples per repetition, and 4
+    # over a shared window's 16 s.
+    assert len(box.docker_calls) == 12 + 3 * 4
     # Nothing secret in the report or in any argv.
     text = json.dumps(n, default=str)
     assert KEY not in text and TOKEN not in text
@@ -498,7 +500,7 @@ def test_c10_invalid_then_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert res.status == "PASS", res.notes
     assert [a["verdict"] for a in res.numbers["attempts"]] == ["invalid", "pass"]
     assert res.numbers["attempts"][1]["reason"] == "re-run after an invalid attempt"
-    assert len(ctx.shared["c10_windows"]) == 12
+    assert len(ctx.shared["c10_windows"]) == 2 * 9
 
 
 def test_c10_invalid_then_miss_fails_on_the_miss(
@@ -809,7 +811,9 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     }  # fmt: skip
     assert len(fake.calls) == 1 and len(box.direct_calls) == 1
     attempt = res.numbers["attempts"][0]
-    assert attempt["order"] == [f"gateway {load.REHEARSAL_REP}", f"direct {load.REHEARSAL_REP}"]
+    assert attempt["order"] == [
+        f"gateway {load.REHEARSAL_REP}", f"direct {load.REHEARSAL_REP}", "shared 3",
+    ]  # fmt: skip
     assert attempt["gates"]["b"]["gated"] is False and attempt["gates"]["b"]["pass"] is False
     # The report never says "pass" for a check the rehearsal did not make or gate.
     assert attempt["rules"] == {
@@ -860,7 +864,8 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     # repetition's start (its step clock per repetition), read at each one's end, back as
     # it was after.
     shape, read = ("pod1", load.C10_MOCK_SHAPE), ("pod1", None)
-    assert box.mock.calls == [shape, shape, read, shape, read, ("pod1", MOCK_DEFAULT_TIMING)]
+    restore = ("pod1", MOCK_DEFAULT_TIMING)
+    assert box.mock.calls == [shape, *[shape, read] * 3, restore]
     assert box.mock.timing == MOCK_DEFAULT_TIMING
     assert g_rep["mock_clock"] == d_rep["mock_clock"] == {"shape_held": True, "clock": MOCK_CLOCK}
     me = res.numbers["mock_engine"]

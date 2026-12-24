@@ -1858,13 +1858,16 @@ class SessionCtx:
       "c1_stream_usage": per streamed call, chunk counts with and without usage (C1 -> C4)
       "c10_substrings": list[str], 20 distinctive 40-character substrings (C10 -> C12)
       "c10_windows": list of (start, end) aware UTC datetimes of C10's measured windows,
-                     both paths' (C10 -> C8, C9); never the bare arm's
+                     both paths' and the shared windows' (C10 -> C8, C9); never the bare
+                     arm's
       "c10_bare_windows": list of (start, end) ISO times of the bare arm's measured
                           windows, the pod's clock (C10's record only)
       "c10_rtt": per gateway window, the gateway's RTT histogram deltas by replica
                  (C10 -> C8)
       "c10_direct_rtt": per direct window, {"start", "end", "ms": per-request min_rtt,
                         "per_connection": per-connection min_rtt}, raw (C10 -> C8)
+                        (neither RTT list holds a shared window)
+      "c10_gateway_load_end": when the last gateway load request ended, unix s (C10 only)
       "pod_engine_log_bytes": {"pod_id", "bytes"} of engine.log (C13 -> C12)
       "c1_window", "c10_window": (start, end) of the item (driver, from `windows`)
       "c6_replacement": PodRow of the replacement (C6 -> C15, 8B)

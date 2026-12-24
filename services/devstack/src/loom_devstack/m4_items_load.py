@@ -34,10 +34,19 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   2026-12-13T03:39:01Z (§9 item 28). A paid C10 without B is NOT
   RUN, never a pass. The rehearsal has no bare arm (`NO_BARE_ARM`): its (a) and (c) check
   only their error rates.
+  After each repetition's three windows runs one shared window (`shared_rep`; the owner's
+  decision of 2026-12-24): one client process in the poolmgr container (`m4_c10_direct`,
+  mode `c10-shared`) sends a trace of its own to both paths at once, twice, and in the
+  second pass each measured request takes the other path. Its facts are recorded
+  (`attempt["shared"]`, the records file's paths `shared-gateway` and `shared-direct`) and
+  not judged yet: rule (b) still reads the separate windows. The 70B has no shared set, so
+  no shared window. A shared client that failed, printed no figure or started late fails
+  C10, as the gateway path's client does. The rehearsal runs one, after its pair.
 - C8 (§5 "RTT"): `loom_gateway_upstream_rtt_seconds` per replica over C10's gateway
   windows (C10 snapshots the histogram at each window's start and end and hands the deltas
   over in `ctx.shared["c10_rtt"]`), the direct path's raw min_rtt samples
-  (`ctx.shared["c10_direct_rtt"]`), plus 20 TCP connects from the poolmgr container.
+  (`ctx.shared["c10_direct_rtt"]`), plus 20 TCP connects from the poolmgr container. The
+  shared windows' RTTs are in neither list.
 - C11: M1 item d's `overhead_probe.py` piped into the poolmgr container against the real
   pod, 400 pairs in epochs on new connections on both paths; the tenant key and the pod
   token travel on stdin (`M4_DATA`), never in argv (§7 "Secrets"; item d passes
@@ -101,7 +110,21 @@ from loom_devstack import m4_c10_judge as judge
 from loom_devstack import m4_items_pod as items_pod
 from loom_devstack import m4_items_tls, m4_lab
 from loom_devstack.acceptance import AcceptanceError, ItemResult, check, say
-from loom_devstack.m4_requests import RequestSet, RequestSetError, load_set
+from loom_devstack.m4_requests import (
+    ASSIGNMENT,
+    DIRECT,
+    GATEWAY,
+    Part,
+    RequestSet,
+    RequestSetError,
+    SendPath,
+    SharedSend,
+    SharedSet,
+    SharedTrace,
+    load_set,
+    load_shared_set,
+    shared_sends,
+)
 from loom_devstack.m4_session import (
     SERVING_MODE,
     Inconclusive,
@@ -240,10 +263,37 @@ STOP_JOIN_S = 15.0  # after stopping a repetition's generator, wait this long fo
 C10_REP_OVERHEAD_S = 30.0  # per repetition, snapshots and setup (§6)
 # The C10 step's time for every arm's preflight (§6; the 30 s in `m4_acceptance.STEPS`'
 # c10 step beside `attempt_planned_s`). A re-run's budget check asks for the step's whole
-# length, the attempt plus these 30 s (8B 3255 s, 70B 2850 s, the package's re-run row),
+# length, the attempt plus these 30 s (8B 6420 s with its shared windows, 3255 s before
+# them; 70B 2850 s; the package's re-run row),
 # though the preflights run once: no money check below the package's row (review of
 # 2026-12-12; the stricter of the two readings, in the package, approved 2026-12-13).
 C10_PREFLIGHTS_S = 30.0
+# C10's shared windows (the owner's decision of 2026-12-24): the client's mode
+# (`c10-shared`), started as the direct path's is, in the same container with the same start
+# lead (`DIRECT_START_LEAD_S`). Their lengths and rate are the shared set's
+# (`m4_requests.SHARED_TARGETS`), not constants here.
+SHARED_PATH = "shared"
+# The two records entries of a shared window. Not "gateway" and "direct": a reader of those
+# must never take a shared window's rows for a repetition's.
+SHARED_RECORD_PATHS: dict[SendPath, str] = {GATEWAY: "shared-gateway", DIRECT: "shared-direct"}
+# No gateway load for this long before a shared window's start, nor before the first gateway
+# repetition of a re-run (which follows a shared window). Who needs it: rule (b), whose two
+# connection pools must both start cold; a gateway pool still warm would flatter the
+# gateway. Where it comes from: the gateway's own 60 s idle expiry
+# (`loom_gateway.routing.UPSTREAM_KEEPALIVE_S`; a test holds the two together) plus 5 s,
+# the 5 s being the operator's pick. The one-a-minute trickle does not count: it runs
+# through all of C10.
+GATEWAY_IDLE_S = 65.0
+# What the plan counts for that wait. Who needs it: C0's plan and the re-run's budget check.
+# Where it comes from: an estimate, the wait less the time already planned (the window's
+# start lead and the overhead before it cover the rest). The owner's yes of 2026-12-24 to
+# the new time box and plan rests on it.
+SHARED_WAIT_PLANNED_S = 60.0
+# What the report says of the shared windows until the judge reads them.
+SHARED_NOT_JUDGED = (
+    "recorded, not judged: rule (b) is judged from the separate gateway and direct windows"
+)
+NO_SHARED_WINDOW = "no shared window: this phase has no shared request set"
 # C10's same-pod bare arm B (`m4_c10_bare`, the owner's decision of 2026-12-12T18:42Z; its
 # allowances and validity numbers, approved 2026-12-13, are `m4_c10_judge`'s only).
 # Its client runs on the pod over the manager's SSH (`m4_pod_checks pod-bare`), from the
@@ -670,6 +720,48 @@ def plan_reps(rset: RequestSet, *, rehearsal: bool) -> list[RepPlan]:
             rate_req_s=float(info["rate_req_s"]),
         )
         for r in reps
+    ]
+
+
+@dataclass(frozen=True)
+class SharedPlan:
+    """One shared window as C10 runs it: a trace, played twice."""
+
+    trace: SharedTrace
+    # The whole window (warm-up and both passes), for the observer and the records. It holds
+    # no requests: each path has its own (`m4_requests.shared_sends`).
+    window: RepPlan
+
+    @property
+    def pass_split_s(self) -> float:
+        """Where pass 2 begins, from the window's start."""
+        return self.window.warmup_s + self.trace.pass_s
+
+
+def shared_plans(sset: SharedSet | None, *, rehearsal: bool) -> list[SharedPlan]:
+    """The shared windows C10 runs, one per trace in the set's order (the rehearsal: the
+    first only); none without a shared set (the 70B)."""
+    if sset is None:
+        return []
+    info = sset.info
+    return [
+        SharedPlan(
+            trace=t,
+            window=RepPlan(
+                rep=t.trace.rep,
+                seed=t.trace.seed,
+                arrivals=[],
+                requests=[],
+                duration_s=float(info["duration_s"]) + t.pass_s,
+                warmup_s=float(info["warmup_s"]),
+                # Absent from the entry: `plan_reps`' own defaults.
+                drain_timeout_s=float(info.get("drain_timeout_s") or 60.0),
+                request_timeout_s=float(info.get("request_timeout_s") or 600.0),
+                max_inflight=int(info.get("max_inflight") or 4096),
+                rate_req_s=float(info["rate_req_s"]),
+            ),
+        )
+        for t in sset.traces[: 1 if rehearsal else None]
     ]
 
 
@@ -1594,6 +1686,64 @@ def reread_first_bytes(
     have.update(first_bytes_of(ctx, since, until) or {})
 
 
+def gateway_log_join(
+    ctx: SessionCtx,
+    obs: Observation,
+    window: tuple[dt.datetime, dt.datetime],
+    drain_s: float,
+    table: Any,
+) -> tuple[dict[str, Any], list[float], list[float], dict[str, Any]]:
+    """A gateway-path window against the gateway's log: `upstream_timing`, the log's raw RTT
+    samples, and rule c2's per-request values with their record (`m4_c10_judge.out_of_pod`),
+    the log read once more when a request is not in it yet."""
+    raw_rtt: list[float] = []
+    first_bytes: dict[str, float] = {}
+    timing = upstream_timing(
+        ctx,
+        obs,
+        window,
+        stream=True,
+        rtt_sink=raw_rtt,
+        first_byte_sink=first_bytes,
+        drain_s=drain_s,
+    )
+    values, oop = judge.out_of_pod(table, first_bytes, path="gateway")
+    if (oop.get("missing_by_reason") or {}).get("not in the gateway's log"):
+        until = window[1] + dt.timedelta(seconds=LOG_SLACK_S + drain_s)
+        reread_first_bytes(ctx, first_bytes, window[0], until)
+        values, oop = judge.out_of_pod(table, first_bytes, path="gateway")
+        oop["log_read_again"] = True
+    return timing, raw_rtt, values, oop
+
+
+# -- how long the gateway had no load
+
+
+def note_gateway_load_end(ctx: SessionCtx, table: dict[str, Any], t0_unix: float) -> None:
+    """Keep when the gateway load just run ended: its last request's end, from the client's
+    rows, or, when a request's end is not in them, now (its client has ended, so no request
+    of it can end later)."""
+    ends: list[Any] = []
+    with contextlib.suppress(KeyError, IndexError, TypeError, ValueError):
+        at = table["fields"].index("done_ms")
+        ends = [row[at] for row in table["rows"]]
+    known = bool(ends) and all(judge._fin(v) for v in ends)
+    ctx.shared["c10_gateway_load_end"] = (
+        t0_unix + max(ends) / 1000 if known else ctx.clock.now().timestamp()
+    )
+
+
+def wait_gateway_idle(ctx: SessionCtx, lead_s: float) -> None:
+    """Wait until a client started now, with a start lead of `lead_s`, begins its load at
+    least `GATEWAY_IDLE_S` after the last gateway load request ended, in the slices the bare
+    arm's window read waits in (each through the session's checkpoint)."""
+    end = ctx.shared.get("c10_gateway_load_end")
+    if end is None:
+        return
+    while (left := end + GATEWAY_IDLE_S - lead_s - ctx.clock.now().timestamp()) > 0:
+        ctx.sleep(min(left, judge.BARE_WINDOW_WAIT_SLICE_S))
+
+
 # -- both paths' generator: one program (`m4_c10_direct`), a process per repetition
 
 
@@ -1625,9 +1775,10 @@ def run_generator(
 ) -> tuple[str, str, Observation]:
     """A repetition of any arm: the client program (`m4_c10_direct`, mode `c10-<path>`)
     in a thread (a cancelled run never blocks the loop's shutdown), in the poolmgr
-    container for the direct path and as the driver's own child process for the gateway
-    path; for the bare arm (path "bare") the caller's `execute` (the SSH session from the
-    poolmgr container to the pod, `bare_rep`) and `halt` (its stop by run id). The
+    container for the direct path and a shared window (path "shared") and as the driver's
+    own child process for the gateway path; for the bare arm (path "bare") the caller's
+    `execute` (the SSH session from the poolmgr container to the pod, `bare_rep`) and
+    `halt` (its stop by run id). The
     observer from the planned start, `ctx.checkpoint()` every second. On any exit but its
     end (a signal, the time box, a failed exec) the generator is stopped (killing `docker
     exec` alone would leave it running in the container or on the pod) before the
@@ -1900,6 +2051,7 @@ def gateway_rep(
             f" {GATEWAY_START_LATE_MAX_S:g} s): the window's observer, anchored to the planned"
             " start, did not cover the end of its load"
         )
+    note_gateway_load_end(ctx, parsed["requests"], float(parsed["t0_unix"]))
     summary = RunSummary.model_validate(parsed["summary"])
     cpu = [float(v) for v in parsed.get("cpu_pct") or []]
     cpu_t = [float(v) for v in parsed.get("cpu_t") or []]
@@ -1927,23 +2079,9 @@ def gateway_rep(
         requests_in_window=parsed.get("requests_in_window"),
         peak_inflight_window=parsed.get("peak_inflight_window"),
     )
-    raw_rtt: list[float] = []
-    first_bytes: dict[str, float] = {}
-    timing = upstream_timing(
-        ctx,
-        obs,
-        (start, end),
-        stream=True,
-        rtt_sink=raw_rtt,
-        first_byte_sink=first_bytes,
-        drain_s=rp.drain_timeout_s,
+    timing, raw_rtt, oop_values, oop = gateway_log_join(
+        ctx, obs, (start, end), rp.drain_timeout_s, parsed["requests"]
     )
-    oop_values, oop = judge.out_of_pod(parsed["requests"], first_bytes, path="gateway")
-    if (oop.get("missing_by_reason") or {}).get("not in the gateway's log"):
-        until = end + dt.timedelta(seconds=LOG_SLACK_S + rp.drain_timeout_s)
-        reread_first_bytes(ctx, first_bytes, start, until)
-        oop_values, oop = judge.out_of_pod(parsed["requests"], first_bytes, path="gateway")
-        oop["log_read_again"] = True
     doc.update(
         path="gateway",
         window=[start.isoformat(), end.isoformat()],
@@ -2065,6 +2203,319 @@ def direct_rep(
     _keep_requests(ctx, "direct", rp, run_id, parsed)
     ctx.shared.setdefault("c10_oop_values", {}).setdefault("direct", []).append(oop_values)
     return summary, doc, raw
+
+
+# -- the shared window (`m4_c10_direct` mode `c10-shared`: both paths, one client)
+
+# What the shared client must print, by path and for the window, with the types. Missing, or
+# of another type, fails C10 (as `GATEWAY_REQUIRED`: without it there is no gateway
+# measurement). A figure that may be None is one the client could not measure (no sample):
+# it is recorded as it is, for the judge.
+SHARED_REQUIRED: dict[str, Any] = {
+    "summary": dict,
+    "client_saturated_count": int,
+    "requests_in_window": int,
+    "connections": dict,
+    "requests": dict,
+    "failed_by_status": dict,
+    "not_ok_by_status": dict,
+    "pass_ttft_p95_ms": list,
+    "send_lag_p99_ms": int | float | None,
+    "loop_lag_ms": dict | None,
+    "cached_prompt_fraction": int | float | None,
+}
+SHARED_WINDOW_REQUIRED: dict[str, Any] = {
+    "t0_unix": int | float,
+    "start_late_s": int | float,
+    "t0_ms": dict,
+    "t0_gap_ms": int | float | None,
+    "cpu_pct": list,
+    "cpu_t": list,
+}
+# A records row's `pass`: 0 in the warm-up, else the pass its scheduled time falls in.
+PART_OF_PASS: dict[int, Part] = {0: "warmup", 1: "pass1", 2: "pass2"}
+
+
+def shared_data(
+    ctx: SessionCtx,
+    sp: SharedPlan,
+    sends: dict[SendPath, list[SharedSend]],
+    key: str,
+    rep: dict[str, Any],
+    gpus: int,
+    start_at: dt.datetime,
+) -> dict[str, Any]:
+    """The shared client's `M4_DATA`: a block per path and the fields both loops share. The
+    tenant's key is in the gateway's block only, the pod's token and a fresh `cache_salt` in
+    the direct one only. The gateway's address is the compose-internal one always, never
+    `load_url`: the client runs in the poolmgr container, where a local rehearsal's
+    published port is not the gateway."""
+    w = sp.window
+
+    def load_of(path: SendPath) -> dict[str, Any]:
+        return {
+            "model": ctx.model,
+            "requests": [dataclasses.asdict(s.request) for s in sends[path]],
+            "arrivals": [s.arrival_s for s in sends[path]],
+            "max_inflight": w.max_inflight,
+            "rate_req_s": w.rate_req_s,  # both paths' together; a loop only notes it
+        }
+
+    return {
+        "gateway": {"base_url": GATEWAY_INTERNAL, "api_key": key, **load_of(GATEWAY)},
+        "direct": {
+            "url": rep["url"],
+            "server_name": rep["server_name"],
+            "token": rep["token"],
+            "cache_salt": secrets.token_hex(8),
+            **load_of(DIRECT),
+        },
+        "duration_s": w.duration_s,
+        "warmup_s": w.warmup_s,
+        "drain_timeout_s": w.drain_timeout_s,
+        "request_timeout_s": w.request_timeout_s,
+        "gpus": gpus,
+        "start_at_unix": start_at.timestamp(),
+        "pass_split_s": sp.pass_split_s,
+    }
+
+
+def with_pass(table: dict[str, Any], pass_split_s: float) -> dict[str, Any]:
+    """A shared window's per-request table with a last field `pass` (`PART_OF_PASS`), read
+    from the row itself, not from the plan; None when the row does not say."""
+    fields = list(table.get("fields") or [])
+
+    def pass_of(row: list[Any]) -> int | None:
+        r = dict(zip(fields, row, strict=False))
+        if r.get("warmup") is True:
+            return 0
+        if r.get("warmup") is not False or not judge._fin(r.get("scheduled_ms")):
+            return None
+        return 1 if r["scheduled_ms"] < pass_split_s * 1000 else 2
+
+    rows = [[*row, pass_of(row)] for row in table.get("rows") or []]
+    return {**table, "fields": [*fields, "pass"], "rows": rows}
+
+
+def _parts(ids: dict[Part, list[str]]) -> dict[str, dict[str, Any]]:
+    """Each part's request ids as a count and one sha256 over the sorted ids, a line each
+    (an id sent twice counts twice): two lists are the same exactly when both agree."""
+    out: dict[str, dict[str, Any]] = {}
+    for part in PART_OF_PASS.values():
+        text = "".join(f"{i}\n" for i in sorted(ids[part]))
+        out[part] = {"n": len(ids[part]), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+    return out
+
+
+def planned_parts(sends: Sequence[SharedSend]) -> dict[str, dict[str, Any]]:
+    """What one path was given to send, by part (`_parts`)."""
+    ids: dict[Part, list[str]] = {p: [] for p in PART_OF_PASS.values()}
+    for s in sends:
+        ids[s.part].append(s.request.request_id)
+    return _parts(ids)
+
+
+def sent_parts(table: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """What one path's client did send, by part, from its rows (`with_pass`); a row whose
+    pass is not known is in no part."""
+    ids: dict[Part, list[str]] = {p: [] for p in PART_OF_PASS.values()}
+    for row in table["rows"]:
+        r = dict(zip(table["fields"], row, strict=False))
+        if r["pass"] is not None:
+            ids[PART_OF_PASS[r["pass"]]].append(str(r.get("request_id")))
+    return _parts(ids)
+
+
+def _keep_shared(
+    ctx: SessionCtx, sp: SharedPlan, index: int, run_id: str, parsed: dict[str, Any]
+) -> dict[SendPath, dict[str, Any]]:
+    """A shared window's two entries for C10's records file, one per path
+    (`SHARED_RECORD_PATHS`): a repetition's fields, each row with its `pass`, the window's
+    index, and the loop's own t0 in ms from t0_unix (the rows' times count from it). Returns
+    the tables by path."""
+    tables: dict[SendPath, dict[str, Any]] = {}
+    for path, name in SHARED_RECORD_PATHS.items():
+        block = parsed[path]
+        tables[path] = with_pass(block["requests"], sp.pass_split_s)
+        ctx.shared.setdefault("c10_requests", []).append(
+            {
+                "attempt": ctx.shared.get("c10_attempt_no", 0),
+                "path": name,
+                "rep": sp.window.rep,
+                "window": index,
+                "run_id": run_id,
+                "t0_unix": parsed["t0_unix"],
+                "t0_ms": parsed["t0_ms"].get(path),
+                "longest_chunk_gap_ms": block.get("longest_chunk_gap_ms"),
+                "table": tables[path],
+            }
+        )
+    return tables
+
+
+def shared_rep(
+    ctx: SessionCtx,
+    sp: SharedPlan,
+    key: str,
+    rep: dict[str, Any] | None,
+    gpus: int,
+    *,
+    index: int,
+    after_rep: int,
+) -> tuple[dict[SendPath, RunSummary], dict[str, Any]]:
+    """One shared window: one client process in the poolmgr container (`run_generator`, path
+    "shared") loads both paths at once, watched by one observer as a gateway repetition is.
+    Returns each path's summary and the window's record. The record holds facts, no
+    verdict: what a gateway repetition's observer would call a product event or a missing
+    measurement is listed under `observer`, and nothing reads it yet.
+
+    A client that failed, was stopped, printed no figure (`SHARED_REQUIRED`,
+    `SHARED_WINDOW_REQUIRED`) or started late fails C10, as the gateway path's client does
+    (`gateway_rep`): never an invalid attempt that is run again. With no ready replica
+    there is no direct path to send to: the window does not run (`ran` false)."""
+    w = sp.window
+    doc: dict[str, Any] = {
+        "index": index,
+        "after_rep": after_rep,  # the repetition it follows
+        "rep": w.rep,  # the trace's
+        "seed": w.seed,
+        "assignment": ASSIGNMENT,
+        "path_list_sha256": sp.trace.path_list_sha256,
+        "duration_s": w.duration_s,
+        "warmup_s": w.warmup_s,
+        "pass_s": sp.trace.pass_s,
+        "drain_timeout_s": w.drain_timeout_s,
+        "rate_req_s": w.rate_req_s,
+        "pod": None if rep is None else str(rep.get("id")),
+        "ran": rep is not None,
+    }
+    if rep is None:
+        doc["why"] = "no ready replica for the direct path"
+        return {}, doc
+    idle_from = ctx.shared.get("c10_gateway_load_end")
+    start_at = ctx.clock.now() + dt.timedelta(seconds=DIRECT_START_LEAD_S)
+    run_id = new_run_id()
+    sends = shared_sends(sp.trace)
+    data = shared_data(ctx, sp, sends, key, rep, gpus, start_at)
+    status, payload, obs = run_generator(ctx, w, rep, data, run_id, SHARED_PATH)
+    parsed, why = _parsed(status, payload)
+    if parsed is None or parsed.get("stopped"):
+        why = why if parsed is None else "the window was stopped"
+        raise AcceptanceError(f"C10's shared-window client failed: {redact(why)[:300]}")
+    missing = [
+        k for k, kind in SHARED_WINDOW_REQUIRED.items()
+        if k not in parsed or not isinstance(parsed[k], kind)
+    ]  # fmt: skip
+    for path in SHARED_RECORD_PATHS:
+        block = parsed.get(path)
+        block = block if isinstance(block, dict) else {}
+        missing += [
+            f"{path} {k}" for k, kind in SHARED_REQUIRED.items()
+            if k not in block or not isinstance(block[k], kind)
+        ]  # fmt: skip
+    if missing:
+        raise AcceptanceError(f"C10's shared-window client printed no {', '.join(missing)}")
+    late = float(parsed["start_late_s"])
+    if not 0.0 <= late <= GATEWAY_START_LATE_MAX_S:
+        raise AcceptanceError(
+            f"C10's shared-window client started {late:.3f} s after its planned start (at most"
+            f" {GATEWAY_START_LATE_MAX_S:g} s): the window's observer, anchored to the planned"
+            " start, did not cover the end of its load"
+        )
+    t0_unix = float(parsed["t0_unix"])
+    note_gateway_load_end(ctx, parsed["gateway"]["requests"], t0_unix)
+    t0 = dt.datetime.fromtimestamp(t0_unix, dt.UTC)
+    start, end = t0 + dt.timedelta(seconds=w.warmup_s), t0 + dt.timedelta(seconds=w.duration_s)
+    tables = _keep_shared(ctx, sp, index, run_id, parsed)
+    ctx.shared.setdefault("c10_windows", []).append((start, end))  # C9's; C8 reads no list of it
+
+    summaries: dict[SendPath, RunSummary] = {}
+    seen: dict[str, Any] = {}
+    product: list[str] = []
+    for path in SHARED_RECORD_PATHS:
+        block = parsed[path]
+        summaries[path] = RunSummary.model_validate(block["summary"])
+        lag = block["send_lag_p99_ms"]
+        # The invalid reasons are left out: the judge makes them from the figures.
+        fig, _, found, rtt = judge_outcome(
+            ctx,
+            w,
+            summary=summaries[path],
+            lag_p99=None if lag is None else float(lag),
+            saturated=int(block["client_saturated_count"]),
+            unsent=block.get("unsent"),
+            failed=dict(block["failed_by_status"]),
+            obs=obs,
+            roles=("gateway",) if path == GATEWAY else (),
+            gateway=path == GATEWAY,
+        )
+        product += found
+        # The observer's, not a path's: one set for the window.
+        seen.update({k: fig.pop(k) for k in ("cpu", "engine", "notes")})
+        if "box_mem_available_min_kb" in fig:
+            seen["box_mem_available_min_kb"] = fig.pop("box_mem_available_min_kb")
+        del fig["rep"], fig["seed"]
+        fig.update(
+            not_ok_by_status=dict(block["not_ok_by_status"]),
+            pass_ttft_p95_ms=[_rounded(v) for v in block["pass_ttft_p95_ms"]],
+            loop_lag_ms=block["loop_lag_ms"],
+            longest_chunk_gap_ms=block.get("longest_chunk_gap_ms"),
+            errors=list(block.get("errors") or [])[:5],
+            sends={"planned": planned_parts(sends[path]), "sent": sent_parts(tables[path])},
+        )
+        conn: dict[str, Any] = {
+            "requests_in_window": block["requests_in_window"],
+            "peak_inflight_window": block.get("peak_inflight_window"),
+        }
+        if path == GATEWAY:
+            counted, not_counted, found = gateway_window(ctx, obs)
+            product += found
+            conn = {**counted, "client": block["connections"], **conn}
+            timing, raw_rtt, _, oop = gateway_log_join(
+                ctx, obs, (start, end), w.drain_timeout_s, block["requests"]
+            )
+            rtt_n = int(sum(h.count for h in rtt.values()))
+            fig.update(
+                upstream_timing=timing,
+                rtt_log={"n": len(raw_rtt), "hist_n": rtt_n, "complete": len(raw_rtt) == rtt_n},
+            )
+        else:
+            conn = {
+                "new_in_window": block["connections"].get("new_in_window"),
+                "new_total": block["connections"].get("new_total"),
+                **conn,
+            }
+            _, oop = judge.out_of_pod(block["requests"], None, path="direct")
+            fig.update(
+                salted=True,
+                rtt_raw=judge.rtt_raw(
+                    block.get("rtt_per_request_ms") or [], block.get("rtt_per_connection_ms") or []
+                ),
+                headers_ms=judge.exact(block.get("headers_ms") or []),
+                first_byte_ms=judge.exact(block.get("first_byte_ms") or []),
+            )
+        fig.update(connections=conn, out_of_pod=oop)
+        doc[path] = fig
+    cpu = [float(v) for v in parsed["cpu_pct"]]
+    cpu_t = [float(v) for v in parsed["cpu_t"]]
+    doc.update(
+        run_id=run_id,
+        window=[start.isoformat(), end.isoformat()],
+        t0_unix=t0_unix,
+        start_late_s=late,
+        t0_ms=parsed["t0_ms"],
+        t0_gap_ms=parsed["t0_gap_ms"],
+        # From the last gateway load request's end to this window's start.
+        gateway_idle_before_s=None if idle_from is None else round(t0_unix - idle_from, 3),
+        generator={"cpu_pct": cpu, "cpu_t": cpu_t, "missing": gen_cpu_missing(cpu, cpu_t, w)},
+        observer={
+            **seen,
+            "stats_missing": stats_missing(obs),
+            "connections_not_counted": not_counted,
+            "product_events": product,
+        },
+    )
+    return summaries, doc
 
 
 # -- the same-pod bare arm B (`m4_c10_bare`, on the pod over the manager's SSH)
@@ -2609,11 +3060,12 @@ def bare_rep(
 
 
 def tables_by_run(ctx: SessionCtx) -> dict[str, Any]:
-    """Each kept repetition's per-request table by its run id (`_keep_requests`)."""
+    """Each kept repetition's per-request table by its run id (`_keep_requests`). Not the
+    shared windows': both their entries have one run id."""
     return {
         str(r.get("run_id")): r.get("table")
         for r in ctx.shared.get("c10_requests") or []
-        if r.get("run_id")
+        if r.get("run_id") and r.get("path") not in SHARED_RECORD_PATHS.values()
     }
 
 
@@ -2857,9 +3309,11 @@ def bare_preflight(ctx: SessionCtx, endpoint: str) -> dict[str, Any]:
     }
 
 
-def preflight_requests(ctx: SessionCtx, endpoint: str) -> list[PreparedRequest]:
+def preflight_requests(
+    ctx: SessionCtx, endpoint: str, n: int = PREFLIGHT_STREAMS
+) -> list[PreparedRequest]:
     out = []
-    for i in range(PREFLIGHT_STREAMS):
+    for i in range(n):
         text = f"{ctx.canary()} Reply with ok."
         payload: dict[str, Any] = (
             {"messages": [{"role": "user", "content": text}]}
@@ -3078,21 +3532,79 @@ def c10_preflight(ctx: SessionCtx, first: RepPlan, key: str, *, bare: bool) -> d
     return out
 
 
+def shared_preflight(ctx: SessionCtx, endpoint: str, key: str) -> dict[str, Any]:
+    """The shared client's form once before any load (`c10-shared-preflight`): one short
+    canaried request per path, both from the poolmgr container. C10 only: the trial-pod tool
+    (`m4_probe`), which calls `c10_preflight`, does not run it. A failed program, or a
+    request of either path that did not succeed, fails C10 at once, as the other
+    preflights do."""
+    rep = ctx.ready_replica()
+    check(rep is not None, f"{ctx.model} has no ready replica for C10's shared window")
+    assert rep is not None
+
+    def ask() -> dict[str, Any]:
+        return {
+            "model": ctx.model,
+            "requests": [dataclasses.asdict(r) for r in preflight_requests(ctx, endpoint, 1)],
+            "request_timeout_s": PREFLIGHT_TIMEOUT_S,
+        }
+
+    data = {
+        "gateway": {"base_url": GATEWAY_INTERNAL, "api_key": key, **ask()},
+        "direct": {
+            "url": rep["url"],
+            "server_name": rep["server_name"],
+            "token": rep["token"],
+            "cache_salt": secrets.token_hex(8),
+            **ask(),
+        },
+    }
+    try:
+        raw = _last_json(
+            ctx.poolmgr.module(
+                DIRECT_MODULE,
+                "c10-shared-preflight",
+                new_run_id(),
+                data=data,
+                timeout=PREFLIGHT_TIMEOUT_S * 4,
+            )
+        )
+    except SessionStop:
+        raise
+    except (AcceptanceError, ValueError) as e:
+        raise AcceptanceError(f"C10's shared-window preflight failed: {e}"[:400]) from None
+    for path in SHARED_RECORD_PATHS:
+        got = raw.get(path)
+        got = got if isinstance(got, dict) else {}
+        check(
+            got.get("ok") == 1 and got.get("requests") == 1,
+            f"C10's shared-window preflight failed on the {path} path: HTTP {got.get('statuses')}",
+        )
+    return raw
+
+
 # -- an attempt
 
 
-def attempt_planned_s(plans: Sequence[RepPlan], *, bare: bool) -> float:
+def attempt_planned_s(
+    plans: Sequence[RepPlan], *, bare: bool, shared: Sequence[SharedPlan] = ()
+) -> float:
     """An attempt's planned length: both paths' repetitions, each with
     `C10_REP_OVERHEAD_S` (the gateway repetition's start lead, `GATEWAY_START_LEAD_S`,
     inside it), and the direct path's start lead (§6); with `bare`, B's repetitions too,
     each with `C10_REP_OVERHEAD_S` and its start lead (`BARE_START_LEAD_S`): the
     package's 3 x (window + drain + 30 s + 20 s), 8B 3 x 365 s, 70B 3 x 320 s. B's
     preflight adds no planned time: it is inside the preflights' 30 s, as the package's
-    arithmetic has it (the step's 30 s are not this function's)."""
-    two = sum(2 * (p.planned_s + C10_REP_OVERHEAD_S) + DIRECT_START_LEAD_S for p in plans)
-    if not bare:
-        return two
-    return two + sum(p.planned_s + C10_REP_OVERHEAD_S + BARE_START_LEAD_S for p in plans)
+    arithmetic has it (the step's 30 s are not this function's). Each of the `shared` windows
+    adds its start lead (the direct path's), `SHARED_WAIT_PLANNED_S`, its window and drain
+    and `C10_REP_OVERHEAD_S`: 20 + 60 + 885 + 60 + 30 = 1055 s."""
+    total = sum(2 * (p.planned_s + C10_REP_OVERHEAD_S) + DIRECT_START_LEAD_S for p in plans)
+    if bare:
+        total += sum(p.planned_s + C10_REP_OVERHEAD_S + BARE_START_LEAD_S for p in plans)
+    return total + sum(
+        DIRECT_START_LEAD_S + SHARED_WAIT_PLANNED_S + s.window.planned_s + C10_REP_OVERHEAD_S
+        for s in shared
+    )
 
 
 def _means(direct_docs: Sequence[dict[str, Any]], raw_req: Sequence[float]) -> dict[str, Any]:
@@ -3169,15 +3681,27 @@ def run_attempt(
     gpus: int,
     key: str,
     reason: str,
+    shared: Sequence[SharedPlan] = (),
 ) -> dict[str, Any]:
     """Every plan on every arm, in `c10_order(bare)` (G0 D0 B0 | B1 D1 G1 | B2 D2 G2 with
     the bare arm, else G D | D G | D G), then the verdict (`m4_c10_judge`): rules (a) and (c)
     against B (`m4_c10_judge.BareArm`, `bare_inputs`; the package's allowances and B's
     validity, approved 2026-12-13), the rest as before. B's repetitions are kept apart
     from the gateway and direct records (`attempt["bare"]`, never `attempt["reps"]`), and
-    every arm's pod is checked for "the ready pod changed" (a product event)."""
+    every arm's pod is checked for "the ready pod changed" (a product event).
+
+    After plan i's windows runs the i-th of the `shared` windows, at least `GATEWAY_IDLE_S`
+    after the last gateway load request; so does the first gateway repetition of a re-run,
+    which follows a shared window. Their records go to `attempt["shared"]`, not judged
+    (`attempt["shared_note"]` says so, or that there is none)."""
     bare = bare_arm(ctx)
-    attempt: dict[str, Any] = {"reason": reason, "reps": [], "order": []}
+    attempt: dict[str, Any] = {
+        "reason": reason,
+        "reps": [],
+        "order": [],
+        "shared": [],
+        "shared_note": SHARED_NOT_JUDGED if shared else NO_SHARED_WINDOW,
+    }
     ctx.shared["c10_oop_values"] = {"gateway": [], "direct": []}
     ctx.shared["c10_attempt_no"] = int(ctx.shared.get("c10_attempt_no", -1)) + 1
     g_sum: list[RunSummary] = []
@@ -3197,6 +3721,8 @@ def run_attempt(
     for i, rp in enumerate(plans):
         for path in order[i % len(order)]:
             ctx.checkpoint()
+            if shared and path == "gateway" and i == 0 and ctx.shared["c10_attempt_no"] > 0:
+                wait_gateway_idle(ctx, GATEWAY_START_LEAD_S)  # it follows a shared window
             rep = ctx.ready_replica()
             say(
                 f"   c10: rep {rp.rep} {path}, {len(rp.arrivals)} requests at {rp.rate_req_s:g}"
@@ -3232,6 +3758,21 @@ def run_attempt(
                         " confirmed over the repetition"
                     )
             attempt["reps"].append(doc)
+        if i < len(shared):
+            wait_gateway_idle(ctx, DIRECT_START_LEAD_S)
+            ctx.checkpoint()
+            sp = shared[i]
+            rep = ctx.ready_replica()
+            say(
+                f"   c10: shared window {i} (trace {sp.window.rep}), both paths,"
+                f" {sp.window.duration_s:g} s at {sp.window.rate_req_s:g} req/s together"
+            )
+            attempt["order"].append(f"{SHARED_PATH} {sp.window.rep}")
+            mock_start = None if mock_pod is None else mock_rep_start(ctx, str(mock_pod))
+            _, sdoc = shared_rep(ctx, sp, key, rep, gpus, index=i, after_rep=rp.rep)
+            if mock_pod is not None:
+                sdoc["mock_clock"] = mock_rep_end(ctx, str(mock_pod), mock_start)
+            attempt["shared"].append(sdoc)
     every_pod = pods + b_pods  # every arm's: the pod changed or missing is a product event
     if None in every_pod or len(set(every_pod)) > 1:
         attempt["product_events"] = [
@@ -3500,10 +4041,13 @@ def write_records(ctx: SessionCtx, timeline: StatsTimeline) -> dict[str, Any]:
         "phase": label,
         "model": ctx.model,
         "release": getattr(ctx.report, "release", None),
+        # A shared window's: from its path's own loop start, t0_unix + the entry's t0_ms.
         "times": "ms from each repetition's t0 (t0_unix)",
         # The bare arm's rows are a third path, `bare`, with the direct path's fields (its
         # request id the client's own, no gateway request id, min_rtt null: loopback); its
-        # t0_unix is the pod's clock (`clock`).
+        # t0_unix is the pod's clock (`clock`). A shared window has two entries, paths
+        # `shared-gateway` and `shared-direct`, whose rows end with a field more, `pass`: 0 in
+        # the warm-up, then 1 or 2. In both passes a request keeps its request id.
         "bare_arm": (
             "on"
             if any(r.get("path") == BARE_PATH for r in reps)
@@ -3560,6 +4104,7 @@ def c10(ctx: SessionCtx, res: ItemResult) -> None:
     ctx.shared["c10_timeline"] = timeline
     ctx.shared["c10_requests"] = []
     ctx.shared["c10_attempt_no"] = -1
+    ctx.shared["c10_gateway_load_end"] = None
     ctx.shared["c10_bare_preflight"] = None
     ctx.shared["c10_bare_lines"] = []
     stop = threading.Event()
@@ -3590,8 +4135,10 @@ def _c10(ctx: SessionCtx, res: ItemResult) -> None:
     lab = None if ctx.rehearsal else lab_figures(ctx.phase, lab_roots(ctx.args))
     try:
         rset = load_set(Path(ctx.args.requests_dir), set_phase)
+        sset = load_shared_set(Path(ctx.args.requests_dir), set_phase)
     except RequestSetError as e:
         raise AcceptanceError(f"request set {set_phase} (P13): {e}") from None
+    shared = shared_plans(sset, rehearsal=ctx.rehearsal)
     try:
         plans = plan_reps(rset, rehearsal=ctx.rehearsal)
     except ValueError as e:
@@ -3627,7 +4174,12 @@ def _c10(ctx: SessionCtx, res: ItemResult) -> None:
         gpus=gpus,
         lab=None if lab is None else lab.to_json(),
         rules=judge.RULES,
+        shared_windows=shared_numbers(sset, shared),
     )
+    if shared:
+        res.notes.append(f"{len(shared)} shared window(s) an attempt: {SHARED_NOT_JUDGED}")
+    else:
+        res.notes.append(NO_SHARED_WINDOW)
     res.notes.append(
         "histogram quantiles (the engine's, the gateway's overhead and RTT) are interpolated"
         " inside their buckets and only their means are exact; none decides a verdict: (c)'s"
@@ -3640,11 +4192,31 @@ def _c10(ctx: SessionCtx, res: ItemResult) -> None:
     try:
         if ctx.rehearsal:
             set_mock_shape(ctx, res)
-        _c10_measure(ctx, res, plans, lab, gpus, ctx.tenant.key)
+        _c10_measure(ctx, res, plans, lab, gpus, ctx.tenant.key, shared)
     finally:
         shape = res.numbers.get("mock_engine")
         if isinstance(shape, dict) and shape.get("previous"):
             restore_mock_shape(ctx, res, shape)
+
+
+def shared_numbers(sset: SharedSet | None, shared: Sequence[SharedPlan]) -> dict[str, Any]:
+    """What C10's report says of its shared windows as a whole."""
+    if sset is None or not shared:
+        return {"run": False, "why": NO_SHARED_WINDOW}
+    w = shared[0].window
+    return {
+        "run": True,
+        "judged": False,
+        "note": SHARED_NOT_JUDGED,
+        "request_set_sha256": sset.info.get("sha256"),
+        "assignment": ASSIGNMENT,
+        "traces": [s.window.rep for s in shared],
+        "duration_s": w.duration_s,
+        "warmup_s": w.warmup_s,
+        "pass_s": shared[0].trace.pass_s,
+        "drain_timeout_s": w.drain_timeout_s,
+        "rate_req_s": w.rate_req_s,
+    }
 
 
 def _c10_measure(
@@ -3654,6 +4226,7 @@ def _c10_measure(
     lab: LabFigures | None,
     gpus: int,
     key: str,
+    shared: Sequence[SharedPlan],
 ) -> None:
     """C10 from its preflights to its verdict."""
     first = plans[0]
@@ -3664,6 +4237,9 @@ def _c10_measure(
         else {"run": False, "why": NO_BARE_ARM}
     )
     res.numbers["preflight"] = c10_preflight(ctx, first, key, bare=bare)
+    if shared:
+        endpoint = shared[0].trace.trace.requests[0].endpoint
+        res.numbers["preflight"]["shared"] = shared_preflight(ctx, endpoint, key)
     attempts: list[dict[str, Any]] = []
     res.numbers["attempts"] = attempts
     # §9 Q11: a miss is a fail; only an invalid attempt is re-run (INVALID_RERUNS, once),
@@ -3672,11 +4248,11 @@ def _c10_measure(
     # be measured again only in a new session on the same release (the operator's kit
     # counts those sessions; this driver does not).
     reason = "first"
-    planned = attempt_planned_s(plans, bare=bare) + C10_PREFLIGHTS_S
+    planned = attempt_planned_s(plans, bare=bare, shared=shared) + C10_PREFLIGHTS_S
     while True:
         if attempts:
             ctx.require_budget("c10 re-run", planned)
-        attempt = run_attempt(ctx, plans, lab, gpus, key, reason)
+        attempt = run_attempt(ctx, plans, lab, gpus, key, reason, shared)
         attempts.append(attempt)
         outcome = c10_outcome([a["verdict"] for a in attempts])
         if outcome is None:

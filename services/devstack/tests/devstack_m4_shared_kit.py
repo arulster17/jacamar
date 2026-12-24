@@ -12,7 +12,11 @@ from typing import Any
 
 from loom_devstack import m4_requests as mr
 
-ARRIVALS = (1.0, 2.0, 44.9, 45.0, 46.0, 50.0, 60.0, 464.9)  # 3 warmup, 5 measured
+
+def arrivals(target: mr.SharedTarget) -> list[float]:
+    """8 arrivals over the target's trace: 3 in the warmup, 5 measured."""
+    w, p = target.warmup_s, target.pass_s
+    return [w / 45, 2 * w / 45, 0.998 * w, w, w + p / 10, w + p / 4, w + p / 2, w + 0.999 * p]
 
 
 def shared_rows(phase: str = "8b") -> list[dict[str, Any]]:
@@ -36,7 +40,7 @@ def shared_rows(phase: str = "8b") -> list[dict[str, Any]]:
             },
         }
         for rep in target.reps
-        for i, at in enumerate(ARRIVALS)
+        for i, at in enumerate(arrivals(target))
     ]
 
 
@@ -58,7 +62,7 @@ def add_shared_set(
         {
             "rep": rep,
             "seed": seed,
-            "requests": len(ARRIVALS),
+            "requests": len(arrivals(target)),
             "measured": 5,
             "path_list_sha256": mr.path_list_sha256(seed, mr.assign_paths(seed, 3, 5)),
         }
