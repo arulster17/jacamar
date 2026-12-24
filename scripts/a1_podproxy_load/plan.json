@@ -1,5 +1,5 @@
 {
-  "mode": "sidebyside_smoke",
+  "mode": "sidebyside",
   "released_sha": "ebe10ad94c34b9704ac6b48d66533389a703baff",
   "candidate_sha": "d12e1fa31b61357ad2ecb4c3212fc50d91d601d0",
   "stub_gap_us": {"burst": 0, "spread": 160},
