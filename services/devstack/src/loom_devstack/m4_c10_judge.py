@@ -381,6 +381,22 @@ BARE_CHUNK_GAP_MS = 50.0
 # `s` lines in it are at least this share of the window's seconds (copied from the probe's
 # `m4_probe.SAMPLER_ON_MIN_LINES_FRACTION`: one line a second, `pod_sampler.EVERY_S`; 0.9
 # is the probe's own choice, not measured) ...
+#
+# The same share is asked of the lines on which the stall sign could be read
+# (`m4_pod_checks.stall_reading_counts`'s `stall_readable_lines`; audit finding F30,
+# 2026-12-24). Who needs it: the judge of B's validity, for rules (a) and (c). Why: the
+# sampler goes on writing its line a second when its GPU reader has ended or the engine's
+# metrics do not answer. The stall sign needs a GPU utilisation and the engine's metrics
+# on a line, and those metrics on the line before it, so it can never come from such
+# lines: their "0 stall signs" is "not seen", not "none". Where from: no number of its
+# own but this constant, copied from the line-count check, because the readings come once
+# a line: a window needs as many lines that can show a stall as it needs lines at all. The
+# 16 bare windows on file (four paid sessions and two trial pods, 2026-12-13 to
+# 2026-12-23) had 0.9958 to 1.0 such lines a second (counted from their records files).
+# Known gap: this is a count only. `BARE_SAMPLER_MAX_GAP_S` below limits a hole of missing
+# lines, not a run of lines on which no stall can be seen: such a run of up to about a
+# tenth of the window (about 27 s in the 8B's 270 s) still reads as covered, and a stall
+# inside it raises no sign.
 BARE_SAMPLER_MIN_LINES_FRACTION = 0.9
 # ... and no gap between its `s` lines, the window's edges included
 # (`m4_pod_checks.bare_window_summary`'s `max_gap_s`), is longer than this: the stall sign
@@ -2337,6 +2353,23 @@ def _coverage(gs: Any, rep: int) -> list[str]:
         out.append(
             f"{tag}: the pod sampler wrote {lines} lines in a {w:g} s window (fewer than"
             f" {BARE_SAMPLER_MIN_LINES_FRACTION:g} a second): it does not cover the window"
+        )
+    # Lines alone do not show that a stall could be seen (audit finding F30): too few on
+    # which the stall sign could be read, or no count of them (a read by an older
+    # `m4_pod_checks`), is a window not covered, never a window without a stall. A blind run
+    # too short to fail the count still passes (`BARE_SAMPLER_MIN_LINES_FRACTION`'s note).
+    seen = s.get("stall_readable_lines")
+    if not _fin(seen):
+        out.append(
+            f"{tag}: the pod sampler's lines on which a stall could be seen were not counted:"
+            " stalls not measured, it does not cover the window"
+        )
+    elif seen < BARE_SAMPLER_MIN_LINES_FRACTION * w:
+        out.append(
+            f"{tag}: a stall could be seen on only {seen} of the pod sampler's lines in a"
+            f" {w:g} s window (fewer than {BARE_SAMPLER_MIN_LINES_FRACTION:g} a second; lines"
+            f" with a GPU utilisation: {s.get('gpu_util_lines')}, with the engine's metrics:"
+            f" {s.get('vllm_lines')}): stalls not measured, it does not cover the window"
         )
     gap = _f(s.get("max_gap_s"))
     if gap is None or gap > BARE_SAMPLER_MAX_GAP_S:

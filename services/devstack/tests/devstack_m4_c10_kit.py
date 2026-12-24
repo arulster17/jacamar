@@ -534,8 +534,9 @@ BARE_PREFLIGHT_OK = {
 BARE_CLOCK_OK = {"measured": True, "rounds": 6, "theta_lo": -0.004, "theta_hi": 0.004,
                  "rtt_ms": 8.0}  # fmt: skip
 # `m4_pod_checks bare-window`'s read of a window both records cover: "per-second" stands
-# for one sampler line a second of the window, "per-minute" for one guard summary a minute
-# (the fake fills them in from the window it is asked for).
+# for one sampler line a second of the window (a stall could be seen on each of them),
+# "per-minute" for one guard summary a minute (the fake fills them in from the window it is
+# asked for).
 BARE_WINDOW_OK = {
     "clock": "pod",
     "sampler": {"files": 1, "s_lines": "per-second", "first_t": 0.0, "last_t": 0.0,
@@ -820,6 +821,8 @@ class Box:
             w = float(data["window"][1]) - float(data["window"][0])
             if (doc.get("sampler") or {}).get("s_lines") == "per-second":
                 doc["sampler"]["s_lines"] = math.ceil(w)
+                for key in ("gpu_util_lines", "vllm_lines", "stall_readable_lines"):
+                    doc["sampler"].setdefault(key, math.ceil(w))
             if (doc.get("guard") or {}).get("summaries_in_window") == "per-minute":
                 doc["guard"]["summaries_in_window"] = math.floor(w / 60.0)
             if (doc.get("guard") or {}).get("max_gap_s") == "per-minute":

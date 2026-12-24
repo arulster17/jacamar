@@ -83,7 +83,8 @@ def rep_summary_and_table(
 
 
 def window_read(**over: Any) -> dict[str, Any]:
-    """`m4_items_load.bare_window`'s read of a 9 s window both records cover, no sign."""
+    """`m4_items_load.bare_window`'s read of a 9 s window both records cover, no sign. A
+    stall could be seen on every sampler line unless `sampler` gives those counts."""
     doc: dict[str, Any] = {
         "read": True, "window": [100.0, 100.0 + WINDOW_S], "clock": "pod",
         "sampler": {"files": 1, "s_lines": 9, "max_gap_s": 1.0, "next_after_end_t": 110.0},
@@ -96,6 +97,9 @@ def window_read(**over: Any) -> dict[str, Any]:
     }  # fmt: skip
     for k, v in over.items():
         doc[k] = {**doc[k], **v} if isinstance(v, dict) and isinstance(doc.get(k), dict) else v
+    s = doc["sampler"]
+    for key in ("gpu_util_lines", "vllm_lines", "stall_readable_lines"):
+        s.setdefault(key, s["s_lines"])
     return doc
 
 
