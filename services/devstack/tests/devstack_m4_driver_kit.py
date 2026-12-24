@@ -193,8 +193,8 @@ class FakeRunner:
 
 def hypothetical_70b_track(monkeypatch: Any) -> None:
     """Give the 70B track M4's old cap ($52.50) for a test of the 70B code paths only. NOT
-    the owner's number: the 70B track's cap is $33.50 (the owner's answer of 2026-12-24,
-    spec §9 item 39), and `test_devstack_nw_money.py` checks the 70B's money under it,
+    the owner's number: the 70B track's cap is $43.00 (the owner's answer of 2026-12-24,
+    spec §9 item 41), and `test_devstack_nw_money.py` checks the 70B's money under it,
     without this. The tests that use this were written on M4's figures (their edges are
     sums at $52.50), so they keep them. The guard is not touched: it is the committed one."""
     from decimal import Decimal

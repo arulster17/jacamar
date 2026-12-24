@@ -60,7 +60,7 @@ def load_end(entry: dict[str, Any]) -> float:
 
 
 def without_shared_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The 70B's case: a phase with no entry in `SHARED_TARGETS`."""
+    """A phase with no entry in `SHARED_TARGETS` (no paid phase since 2026-12-24)."""
     monkeypatch.delitem(mr.SHARED_TARGETS, "8b")
 
 

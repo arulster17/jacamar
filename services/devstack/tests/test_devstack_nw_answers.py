@@ -131,17 +131,18 @@ def test_the_trial_pod_uses_its_own_time_box(end: dt.datetime) -> None:
 
 @pytest.mark.parametrize("end", ENDS)
 def test_the_month_end_rule_applies_to_the_70b_with_its_own_time_box(end: dt.datetime) -> None:
-    """Since the 70B track has a guard (2026-12-24, spec §9 item 39): 10,020 + 1,200 + 9,000 s
-    = 5 h 37 min before the month's end (2026-12-31T18:23:00Z in December 2026)."""
+    """Since the 70B track has a guard (2026-12-24, spec §9 item 39), at its box with C10's
+    shared windows (item 41): 13,200 + 1,200 + 9,000 s = 6 h 30 min before the month's end
+    (2026-12-31T17:30:00Z in December 2026)."""
 
     def problems(now: dt.datetime) -> list[str]:
         return m4.guard_month_problems("70b", now, time_box_s=TIME_BOX_S["70b"], lease_ttl_s=LEASE)
 
-    last = end - dt.timedelta(hours=5, minutes=37)
+    last = end - dt.timedelta(hours=6, minutes=30)
     assert problems(last) == []
     assert problems(last + SECOND)
     if end == ENDS[0]:
-        assert last == dt.datetime(2026, 12, 31, 18, 23, tzinfo=dt.UTC)
+        assert last == dt.datetime(2026, 12, 31, 17, 30, tzinfo=dt.UTC)
 
 
 @pytest.mark.parametrize("end", ENDS)

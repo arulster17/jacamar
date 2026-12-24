@@ -70,10 +70,10 @@ def items_of(phase: str, **status: str) -> list[dict[str, Any]]:
 
 
 # The serving account's balance the billing fake answers in these C0 tests: above the
-# 70B's plan ($28.798 at $9.24/h with C10's bare arm, the package of 2026-12-12, approved
-# 2026-12-13; C0 refuses a balance under the plan) and at most $50 (P5). It was 24.5
-# while the 70B's plan was $23.87, and 23.5 while it was $21.75.
-BALANCE = "29.5"
+# 70B's plan ($36.96 at $9.24/h with C10's shared windows, spec §9 item 41; C0 refuses a
+# balance under the plan) and at most $50 (P5). It was 29.5 while the 70B's plan was
+# $28.798, 24.5 while it was $23.87, and 23.5 while it was $21.75.
+BALANCE = "37.5"
 
 GOOD_CUT = {"cut_fired": True, "bytes_at_cut": 2_000_000, "bytes_source": "gateway_log"}
 
@@ -241,7 +241,7 @@ def write_lab_set(
 ) -> None:
     """A `loom-m4-requests/1` set for `phase` as C10 reads it (`m4_requests.load_set`): the
     Lab row's rate, §5's window and 3 repetitions unless overridden (two requests a
-    repetition: C0 reads the layout, not the load), built from `source_commit`; the 8B's
+    repetition: C0 reads the layout, not the load), built from `source_commit`; the phase's
     traces for the shared windows with it, as `loom-m4-requests build` writes them."""
     d.mkdir(parents=True, exist_ok=True)
     duration, warmup, drain = window or load.LAB_WINDOW[phase]
@@ -333,7 +333,8 @@ def test_check_request_sets(tmp_path: Path) -> None:
     assert m4.check_request_sets(d, "rehearse", RELEASE) == []
     assert m4.check_request_sets(d, "rehearse", None) == []  # a local rehearsal: no release
     assert m4.check_request_sets(d, "70b", RELEASE) == [
-        "no fixed-1k-1k-70b.jsonl request set (P13)"
+        "no fixed-1k-1k-70b.jsonl request set (P13)",
+        "no fixed-1k-1k-70b-shared.jsonl request set (P13)",
     ]
     got = m4.check_request_sets(d, "8b", "b" * 40)
     assert got == [
@@ -846,13 +847,13 @@ def test_c0_takes_a_serving_balance_up_to_50(
     assert (ctx.acceptance_dir / START_FILE).exists()
 
 
-@pytest.mark.parametrize(("balance", "ok"), [("28.7980", True), ("28.7979", False)])
+@pytest.mark.parametrize(("balance", "ok"), [("36.9600", True), ("36.9599", False)])
 def test_the_70b_c0_needs_a_balance_of_at_least_the_sessions_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, balance: str, ok: bool
 ) -> None:
     # P5: RunPod stops the pods when the balance runs out, so C0 takes no less than the
-    # session's own plan: on the 70B its box and a lease, 11220 s x $9.24/h = $28.798
-    # (§6, with C10's bare arm; above the reaper's tail, $23.10).
+    # session's own plan: on the 70B its box and a lease, 14400 s x $9.24/h = $36.96
+    # (§6, with C10's shared windows; above the reaper's tail, $23.10).
     start = M4Start(started_at=T0, balance_baseline_usd=Decimal(balance), balance_baseline_at=T0)
     ctx, k = make_ctx(tmp_path, phase="70b", start=start)
     box_ready(tmp_path, ctx, k, "70b", monkeypatch)
@@ -861,12 +862,12 @@ def test_the_70b_c0_needs_a_balance_of_at_least_the_sessions_plan(
     confirm = CONFIRM_70B
     answer_manual(ctx, k.clock, "c0", confirm, at=5)
     res = m4.run_item(ctx, "c0", m4.c0)
-    assert res.numbers["plan"]["estimate_usd"] == "28.7980"
+    assert res.numbers["plan"]["estimate_usd"] == "36.9600"
     if ok:
         assert res.status == "PASS", res.notes
     else:
         assert res.status == "FAIL"
-        assert any("< the session's plan $28.7980" in n for n in res.notes), res.notes
+        assert any("< the session's plan $36.9600" in n for n in res.notes), res.notes
         # §9 answer 21: the driver keeps the smoke runs it was given, a failed C0 too.
         kept = M4Start.load(ctx.acceptance_dir / START_FILE)
         assert [r.run_id for r in kept.fp8_smoke_runs] == ["smoke-run-7"]

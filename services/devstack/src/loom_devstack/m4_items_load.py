@@ -40,10 +40,10 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   mode `c10-shared`) sends a trace of its own to both paths at once, twice, and in the
   second pass each measured request takes the other path. Rule (b) reads these windows and
   no other (`m4_c10_judge.judge_shared`; `attempt["shared"]`, the records file's paths
-  `shared-gateway` and `shared-direct`). The 70B has no shared set, so no shared window:
-  its (b) is not run, never a pass. A shared client that failed, printed no figure or
-  started late fails C10, as the gateway path's client does. The rehearsal runs one, after
-  its pair.
+  `shared-gateway` and `shared-direct`). Both phases have a shared set
+  (`m4_requests.SHARED_TARGETS`: passes of 420 s on the 8B, 150 s on the 70B); without one,
+  (b) is not run, never a pass. A shared client that failed, printed no figure or started
+  late fails C10, as the gateway path's client does. The rehearsal runs one, after its pair.
 - C8 (§5 "RTT"): `loom_gateway_upstream_rtt_seconds` per replica over C10's gateway
   windows (C10 snapshots the histogram at each window's start and end and hands the deltas
   over in `ctx.shared["c10_rtt"]`), the direct path's raw min_rtt samples
@@ -266,7 +266,7 @@ C10_REP_OVERHEAD_S = 30.0  # per repetition, snapshots and setup (§6)
 # The C10 step's time for every arm's preflight (§6; the 30 s in `m4_acceptance.STEPS`'
 # c10 step beside `attempt_planned_s`). A re-run's budget check asks for the step's whole
 # length, the attempt plus these 30 s (8B 6420 s with its shared windows, 3255 s before
-# them; 70B 2850 s; the package's re-run row),
+# them; 70B 4440 s, 2850 s before them; the package's re-run row),
 # though the preflights run once: no money check below the package's row (review of
 # 2026-12-12; the stricter of the two readings, in the package, approved 2026-12-13).
 C10_PREFLIGHTS_S = 30.0
@@ -749,7 +749,7 @@ class SharedPlan:
 
 def shared_plans(sset: SharedSet | None, *, rehearsal: bool) -> list[SharedPlan]:
     """The shared windows C10 runs, one per trace in the set's order (the rehearsal: the
-    first only); none without a shared set (the 70B)."""
+    first only); none without a shared set."""
     if sset is None:
         return []
     info = sset.info
@@ -3601,7 +3601,8 @@ def attempt_planned_s(
     preflight adds no planned time: it is inside the preflights' 30 s, as the package's
     arithmetic has it (the step's 30 s are not this function's). Each of the `shared` windows
     adds its start lead (the direct path's), `SHARED_WAIT_PLANNED_S`, its window and drain
-    and `C10_REP_OVERHEAD_S`: 20 + 60 + 885 + 60 + 30 = 1055 s."""
+    and `C10_REP_OVERHEAD_S`: 8B 20 + 60 + 885 + 60 + 30 = 1055 s, 70B 20 + 60 + 330 + 90 +
+    30 = 530 s."""
     total = sum(2 * (p.planned_s + C10_REP_OVERHEAD_S) + DIRECT_START_LEAD_S for p in plans)
     if bare:
         total += sum(p.planned_s + C10_REP_OVERHEAD_S + BARE_START_LEAD_S for p in plans)

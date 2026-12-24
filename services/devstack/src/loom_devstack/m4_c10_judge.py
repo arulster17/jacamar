@@ -25,7 +25,8 @@ after each repetition's windows one client process sends a new trace on both pat
 once, twice, each measured request on the other path in the second pass (`judge_shared`).
 The limit stays 10 ms at p95. Not shown to be at least as strict: the gateway carries
 about half its request rate in a shared window; the owner decided it by name. c2, (r), (a),
-(c) and the bare arm keep the separate windows.
+(c) and the bare arm keep the separate windows. The 70B has its shared windows since the same
+day (passes of 150 s, the 8B's 420 s; item 41); nothing here reads the phase.
 
 The noise rule (`noise_ms`, `term_inconclusive`; the owner's decision B, item 1, of
 2026-12-14T00:44:10.460Z, exact: "1. A C10 miss smaller than the run's own measured noise
@@ -255,8 +256,8 @@ RULE_B_DECIDED_ON = "2026-12-24T03:55:34.677Z"
 SHARED_WINDOWS = 3
 REHEARSAL_SHARED_WINDOWS = 1
 # V2: the two loops' starts at most this far apart. Who needs it: (b), whose passes must
-# see the same arrivals on both paths (the 8B's come about every 452 ms). Copied from the
-# send-lag limit, with its reason.
+# see the same arrivals on both paths (the 8B's come about every 452 ms, the 70B's about
+# every 500 ms). Copied from the send-lag limit, with its reason.
 SHARED_T0_GAP_MAX_MS = SEND_LAG_P99_MS
 # V9: no gateway load for at least this long before the window. Who needs it: (b), whose
 # two connection pools must both start cold. Copied from the gateway's own idle expiry,

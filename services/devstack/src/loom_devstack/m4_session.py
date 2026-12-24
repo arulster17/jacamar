@@ -172,22 +172,19 @@ TRACK_OF: dict[str, str] = {
 # cap (test_devstack_nw_money.py recomputes all of it). No FP8 smoke money is held out of
 # it: the smoke belongs to the 70B track.
 #
-# The 70B track's cap: $33.50. The owner's answer of 2026-12-24, exact: "1: $33.50.", to
-# "The cap: $33.50 or $30.25?" (spec §9 item 39). Who needs it: the driver's C0, the plan and
-# the budget before each step. Where it comes from (the option's own text): one 70B
-# session's plan 28.798 (`TIME_BOX_S["70b"]` 10020 s + `lease_ttl_s` 1200 s = 11220 s at the
-# $9.24/h ceiling) + the FP8 smoke's cap 1.25 + one stop before the verdict at its most 3.08
-# = 33.128, rounded up.
-# ON HOLD: the owner's answer of 2026-12-24, exact: "$33.50 is on hold until the design is
-# in." The design is that of the 70B's shared windows for C10 rule (b): it changes the 70B's
-# time box, so its plan (28.798 above) and the cap built on that plan. Until then 33.50 is the
-# number the owner chose, not a final one; a new number is the owner's own yes.
+# The 70B track's cap: $43.00. The owner's answer of 2026-12-24, exact in part: "150 s
+# passes, three windows, 10 ms unchanged, cap $43.00" (spec §9 item 41). Who needs it: the
+# driver's C0, the plan and the budget before each step. Where it comes from (the design's
+# table): one 70B session's plan 36.96 (`TIME_BOX_S["70b"]` 13200 s + `lease_ttl_s` 1200 s =
+# 14400 s at the $9.24/h ceiling) + the FP8 smoke's cap 1.25 + the 1.25 held out for the
+# second counted run (`held_smoke_runs`) + one stop before the verdict at its most 3.08 =
+# 42.54, up to the next $0.50. It replaces the $33.50 of the same day (item 39: 28.798 + 1.25
+# + 3.08 = 33.128, at the plan before the shared windows), which the owner had put on hold
+# "until the design is in".
 # Each track's cap counts only that track's money (`track_to_date_micros`; the owner's answer
-# of the same day, exact: "3: yes, build the per-track money counting into PR 2").
-# What the code admits under 33.50 is still narrower than that sum: after one counted smoke
-# run, $1.25 stays held out for the second (`held_smoke_runs`), which the sum did not price
-# (test_devstack_nw_money.py pins every figure).
-TRACK_CAP_USD: dict[str, Decimal] = {"8b": Decimal("11"), "70b": Decimal("33.50")}
+# of the same day, exact: "3: yes, build the per-track money counting into PR 2"). What it
+# admits: test_devstack_nw_money.py pins every figure.
+TRACK_CAP_USD: dict[str, Decimal] = {"8b": Decimal("11"), "70b": Decimal("43.00")}
 TRACK_CAP_REASON: dict[str, str] = {
     "8b": (
         'the owner\'s answer of 2026-12-20 in the question form, "$11 (Recommended)": the'
@@ -197,12 +194,12 @@ TRACK_CAP_REASON: dict[str, str] = {
         " does not); no FP8 smoke money held out"
     ),
     "70b": (
-        "the owner's answer of 2026-12-24, \"1: $33.50.\": the new work's 70B track cap (one"
-        " 70B session's plan 28.798 + the FP8 smoke's cap 1.25 + one stop before the verdict"
-        " at its most 3.08 = 33.128, rounded up); ON HOLD since the same day until the design"
-        " of the 70B's shared windows is in (the owner: \"$33.50 is on hold until the design is"
-        " in.\"): that design changes the plan and the cap with it; it counts the 70B track's"
-        " money only, and $1.25 is held out for each counted FP8 smoke run still allowed"
+        "the owner's answer of 2026-12-24, \"cap $43.00\": the new work's 70B track cap (one"
+        " 70B session's plan 36.96 + the FP8 smoke's cap 1.25 + 1.25 held out for the second"
+        " smoke run + one stop before the verdict at its most 3.08 = 42.54, up to the next"
+        " $0.50); it replaces the $33.50 of the same day, set at the plan before C10's shared"
+        " windows; it counts the 70B track's money only, and $1.25 is held out for each"
+        " counted FP8 smoke run still allowed"
     ),
 }
 # The track whose money a `serving_pods` row is, told by the row's `model_id`: the column is
@@ -262,14 +259,14 @@ TRACK_GUARD_REASON: dict[str, str] = {
 # above. Who needs it: the pool manager, for the creates it starts itself. The arithmetic
 # (test_devstack_nw_money.py redoes it):
 # - The wake is admitted, in December too: C0 admits a 70B only when its track's to-date + its
-#   plan (28.798) <= 33.50, so the month before the wake holds at most M4's 20.84 (read on
-#   2026-12-22) + the 8B track's whole 11 (the guard counts the month, not a track) + 33.50 -
-#   28.798 = 36.542; the create reserves the listed 8.78 x 1200 s / 3600 = 2.9267 (3.08 at
-#   the price ceiling): 39.622 at most <= 50.
+#   plan (36.96) <= 43.00, so the month before the wake holds at most M4's 20.84 (read on
+#   2026-12-22) + the 8B track's whole 11 (the guard counts the month, not a track) + 43.00 -
+#   36.96 = 37.88; the create reserves the listed 8.78 x 1200 s / 3600 = 2.9267 (3.08 at
+#   the price ceiling): 40.96 at most <= 50.
 # - The other order can be refused, in December 2026 only: an 8B wake after 70B pods that
 #   cost more than 50 - 20.84 - 4.832666 - 0.363333 = 23.964 in that month (the edge at a
 #   full 8B open cap). The manager then creates no pod; no money is spent. In a fresh month
-#   both caps fit: 33.50 + 4.832666 + 0.386667 = 38.719 <= 50.
+#   both caps fit: 43.00 + 4.832666 + 0.386667 = 48.219 <= 50.
 # - It does not keep a lost manager inside the serving balance: the manager's own create
 #   passes at a month-to-date of at most 50 - 2.9267 = 47.0733, and one orphaned 70B pod's
 #   reaper tail adds 9.24 x 9000 s / 3600 = 23.10. The prepaid balance (at most $50 at C0,
@@ -357,7 +354,8 @@ MAX_SMOKE_RUNS = 2
 #   G <= 29.5779.
 # The 70B's plan with C10's bare arm (the package of 2026-12-12, approved 2026-12-13) is
 # $28.798 (`TIME_BOX_S`): the first bound is then 50 - 28.798 + 2.9267 = 24.1287, so 29.50
-# still lies between the two bounds; the guard is not changed.
+# still lies between the two bounds; the guard is not changed. (Since 2026-12-24 the 70B's
+# plan is 36.96, with C10's shared windows: 50 - 36.96 + 2.9267 = 15.9667, a lower first bound.)
 # With 29.50 such a case ends at most at 49.6733 counted (49.92 at +0.5%). M4's history:
 # since the new work (2026-12-20) C0 and the probe check the serving file against
 # `TRACK_GUARD_USD`; no serving file holds this old value since 2026-12-24.
@@ -422,21 +420,23 @@ PRICE_CEILING_USD_PER_H: dict[str, Decimal] = {
 # package of 2026-12-12's §6 arithmetic, approved 2026-12-13; C10 runs each repetition
 # on three arms): 8B 8235 + 3255 + 120 = 11610 s (193.5 min), 70B 6720 + 2850 + 450 =
 # 10020 s (167 min); before it 8B 7140 + 2160 + 120 = 9420 s and 70B 5760 + 1890 + 450 = 8100 s.
-# With C10's 3 shared windows (8B only; C10 6420 s, `m4_acceptance.Step`): 8B 11400 + 6420 +
-# 120 = 17940 s (299 min). Who needs it: C0's plan and the session's bound; the owner's yes of
-# 2026-12-24, "Yes to the new time box and plan"
+# With C10's 3 shared windows (`m4_acceptance.Step`: C10 6420 s on the 8B, 4440 s on the 70B):
+# 8B 11400 + 6420 + 120 = 17940 s (299 min), 70B 8310 + 4440 + 450 = 13200 s (220 min). Who
+# needs it: C0's plan and the session's bound; the owner's yes of 2026-12-24 for the 8B, "Yes
+# to the new time box and plan" (§9 item 37), and answer of the same day for the 70B, "150 s
+# passes, three windows, 10 ms unchanged, cap $43.00" (item 41), whose table had this box
 # (test_devstack_m4_driver_budget.py derives them from `STEPS`). The 70B's 450 s covers
 # its cold start's spread (C7 is planned at the worst, 13.5 min, and still varies). Both
 # boxes and a 1200 s lease are above the reaper's tail (9000 s), so `plan`'s estimate is
 # the box's: 8B 19140 s at $1.16/h, $6.167334 ($4.127667 before the shared windows, $3.422
-# before the bare arm); 70B 11220 s at
-# $9.24/h, $28.798 ($23.87 before it; $21.75 at $8.42/h before 2026-12-11). The
+# before the bare arm); 70B 14400 s at $9.24/h, $36.96 ($28.798 before the shared windows,
+# $23.87 before the bare arm; $21.75 at $8.42/h before 2026-12-11). The
 # rehearsal is free (no bare arm); its box only bounds a hung run, and holds its steps
 # (2815 s with C10's one pair and one shared window, 1795 s), two C10 re-runs (6405 s) and
 # the 360 s of slack it had before the shared window (3600 = 1760 + 2 x 740 + 360 s).
 TIME_BOX_S: dict[str, float] = {
     "8b": 17940,
-    "70b": 10020,
+    "70b": 13200,
     "rehearse": 6765,
     "teardown": 3600,
     "teardown-money": 3600,

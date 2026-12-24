@@ -68,8 +68,8 @@ at most 300 s for a MANUAL step. One driver at a time (`<acceptance dir>/m4.lock
 
 The driver runs the new work (spec §9 items 32 and 33), not M4: its cap is the track's
 (`m4_session.TRACK_CAP_USD`: the 8B track's $11, the owner's answer of 2026-12-20; the 70B
-track's $33.50, the owner's answer of 2026-12-24, spec §9 item 39, on hold until the
-design of the 70B's shared windows is in); its open cap is that cap − the track's own to-date
+track's $43.00, the owner's answer of 2026-12-24, spec §9 item 41); its open cap is that
+cap − the track's own to-date
 (`track_to_date_micros`: the 8B track's pods, or the 70B's pods and the FP8 smoke runs; a pod
 of neither model counts in both), less $1.25 for each counted FP8 smoke run still allowed in
 the 70B track (none held out in the 8B track). The serving file's guard must be
@@ -86,7 +86,7 @@ at least `REAPER_TAIL_S`, 2.5 h), every exit path (an error, SIGINT, SIGTERM, SI
 stops the model and waits for no live pod with a 630 s fallback terminate from the poolmgr
 container, a failed or terminated row while waiting for readiness stops the wake, a 30 min
 no-capacity wait, the time boxes from the first create (`TIME_BOX_S`: 8B 299 min, 70B
-167 min), MANUAL steps at most 300 s, and the one-a-minute canaried trickle between
+220 min), MANUAL steps at most 300 s, and the one-a-minute canaried trickle between
 steps, paused in counter windows.
 
 Items live in five modules (`m4_items_tls`, `m4_items_usage`, `m4_items_pod`,
@@ -250,11 +250,12 @@ class Step:
     preflights: 3 repetitions on each of three arms (gateway, direct, bare; the owner's
     decision of 2026-12-12T18:42Z and the package of 2026-12-12's §6, approved
     2026-12-13): 8B 9 x (255 + 60 + 30) + 6 x 20 + 30 = 3255 s (2160 s before the bare
-    arm); 70B 9 x (180 + 90 + 30) + 6 x 20 + 30 = 2850 s (1890 s before). The 8B's also
-    holds its 3 shared windows (the owner's decision of 2026-12-24), each 20 + 60 + 885 + 60
-    + 30 = 1055 s (start lead, the planned wait, window, drain, overhead): 3255 + 3 x 1055 =
-    6420 s. The 70B has none. C11's holds its
-    400 pairs in 20 epochs, each with a rotation and 2 warm pairs (§6)."""
+    arm); 70B 9 x (180 + 90 + 30) + 6 x 20 + 30 = 2850 s (1890 s before). Each also
+    holds its 3 shared windows (the owner's decisions of 2026-12-24, §9 items 37 and 41), each
+    window its start lead, the planned wait, the window, its drain and the overhead: 8B 20 +
+    60 + 885 + 60 + 30 = 1055 s, 3255 + 3 x 1055 = 6420 s; 70B 20 + 60 + 330 + 90 + 30 =
+    530 s, 2850 + 3 x 530 = 4440 s. C11's holds its 400 pairs in 20 epochs, each with a
+    rotation and 2 warm pairs (§6)."""
 
     key: str
     planned_s: float
@@ -298,7 +299,7 @@ STEPS: dict[str, tuple[Step, ...]] = {
         Step("c16", 60),
         Step("c17", 120),
         Step("c11", 240, quiet=True),
-        Step("c10", 2850, companions=C10_COMPANIONS),
+        Step("c10", 4440, companions=C10_COMPANIONS),
         Step("c19", 1200),
         Step("c12", 180),
         Step("c6", 60),
@@ -504,7 +505,7 @@ def plan_verdict(
     box) plus `lease_ttl_s`, but at least the reaper's tail (`REAPER_TAIL_S`, 2.5 h: a
     wake whose manager is lost before the container starts, §6 "Lost manager"), at the
     phase's price ceiling, must fit in the track's open cap (the track's cap, $11 for
-    the 8B track and $33.50 for the 70B's, − that track's to-date, `track_to_date_micros`,
+    the 8B track and $43.00 for the 70B's, − that track's to-date, `track_to_date_micros`,
     − $1.25 for each counted FP8 smoke run still allowed in the 70B track). A track
     with no cap (`TRACK_NOT_SET`) is always refused.
     `smoke_runs` are the runs given on the command line (the 70B's): added to the ones
@@ -1104,7 +1105,7 @@ def guard_month_problems(
     no new number. For the 8B the last admitted start is 7 h 49 min before the end of each
     month (2026-12-31T16:11:00Z in December 2026; before the shared windows' longer time
     box, 6 h 3 min 30 s); for the 70B (since 2026-12-24, the same rule with its own time box:
-    10,020 + 1,200 + 9,000 s) 5 h 37 min (2026-12-31T18:23:00Z)."""
+    13,200 + 1,200 + 9,000 s) 6 h 30 min (2026-12-31T17:30:00Z)."""
     end = guard_month_end(phase, now)
     if end is None:
         return []
@@ -1176,7 +1177,7 @@ def check_request_sets(requests_dir: Path, phase: str, release: str | None) -> l
     every file `manifest.json` names against its sha256 and each set against `sets.json`;
     the phase's set must be there (the rehearsal sends the 8B's, `m4_items_load
     .REHEARSAL_SET`), with its traces for C10's shared windows if the phase has them
-    (`m4_requests.SHARED_TARGETS`: the 8B; `verify` checks their content), and the sets must
+    (`m4_requests.SHARED_TARGETS`: both; `verify` checks their content), and the sets must
     be built from the release itself (`sets.json`'s `source_commit`: the `images` workflow
     passes `--source-commit $GITHUB_SHA`). With no release (a local rehearsal on the dev
     stack) the commit is not compared."""
@@ -1945,7 +1946,7 @@ def manual_confirmation(
     ctx: SessionCtx, plan: PlanVerdict, *, ask_start_balance: bool = False
 ) -> dict[str, Any]:
     """C0's MANUAL half (§4, §8): the operator confirms the track's cap (`TRACK_CAP_USD`:
-    $11 for the 8B, $33.50 for the 70B), that the RunPod serving account has
+    $11 for the 8B, $43.00 for the 70B), that the RunPod serving account has
     auto-pay and auto-reload off and no top-up other than the deposits the driver has
     recorded (`no_unrecorded_top_up`; the owner's standing statement of 2026-12-20, Q4,
     renewed once right after the $20 deposit), and before the 70B that P11 is live and the

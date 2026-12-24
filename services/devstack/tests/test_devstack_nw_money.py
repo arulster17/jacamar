@@ -1,7 +1,7 @@
 """The new work's money in `loom-m4-acceptance` (the owner's decisions of 2026-12-20,
-2026-12-22 and 2026-12-24; spec §3, §6, §9 items 32, 35 and 39): the 8B track's $11 cap
+2026-12-22 and 2026-12-24; spec §3, §6, §9 items 32, 35, 39 and 41): the 8B track's $11 cap
 for the trial pod and the 8B sessions, the 8B serving file's $50.00 guard in any month (no
-month check, no earlier-months ceiling), the 70B track's $33.50 cap and $50.00 guard and
+month check, no earlier-months ceiling), the 70B track's $43.00 cap and $50.00 guard and
 exactly which starts that cap admits, each cap counting its own track's money only, a track
 with no cap refused, the new work's own
 money start point (`new-work-start.json`, never M4's), and the recorded deposits in the
@@ -269,7 +269,7 @@ def test_c0_and_the_probe_check_the_guard_exactly() -> None:
     for other in (11.0, 31.85, 29.5, 49.99, 50.01):
         assert any("not the new work's 8b guard $50.00" in p for p in check(other)), other
     assert check(50.0, "70b") == []
-    for other in (29.5, 33.5, 49.99, 50.01):
+    for other in (29.5, 43.0, 49.99, 50.01):
         problems = check(other, "70b")
         assert any("not the new work's 70b guard $50.00" in p for p in problems), other
         assert any("the owner's answer of 2026-12-24" in p for p in problems), other
@@ -282,7 +282,7 @@ def test_c0_and_the_probe_check_the_guard_exactly() -> None:
 
 # The FP8 smoke of 2026-12-14's cost as the bench recorded it, and what M4's two 70B attempts
 # of 2026-12-15 cost (attempt 1 stopped before the verdict, attempt 2 reached C10): the
-# figures the $33.50 cap was sized with, not constants of the code.
+# figures the first cap, $33.50, was sized with, not constants of the code.
 SMOKE_LAST = "0.362317"
 STOP_LAST, STOP_MOST, REACHED_C10 = "2.35", "3.08", "8.278"
 
@@ -323,54 +323,58 @@ def plan_70b(
     return v, room
 
 
-def test_the_70b_track_cap_is_33_50_from_the_owners_arithmetic() -> None:
-    """The owner's answer of 2026-12-24, "1: $33.50." (spec §9 item 39): one 70B session's
-    plan + the FP8 smoke's cap + one stop before the verdict at its most, rounded up."""
-    assert {"8b": D("11"), "70b": D("33.50")} == TRACK_CAP_USD
+def test_the_70b_track_cap_is_43_00_from_the_owners_arithmetic() -> None:
+    """The owner's answer of 2026-12-24, "cap $43.00" (spec §9 item 41): one 70B session's
+    plan + the FP8 smoke's cap + the same held out for the second run + one stop before the
+    verdict at its most, up to the next $0.50. It replaces $33.50 (item 39), set at the plan
+    before C10's shared windows."""
+    assert {"8b": D("11"), "70b": D("43.00")} == TRACK_CAP_USD
     assert set(TRACK_GUARD_USD) == set(TRACK_CAP_USD)
     v, _ = plan_70b()
     plan_s = D(TIME_BOX_S["70b"]) + 1200
-    assert plan_s == 11_220 and v.session_s == TIME_BOX_S["70b"]
+    assert plan_s == 14_400 and v.session_s == TIME_BOX_S["70b"]
     assert v.estimate_micros == usd_micros(PRICE_CEILING_USD_PER_H["70b"] * plan_s / 3600)
-    assert v.estimate_micros == usd_micros("28.798")  # C10's shared windows are 8B only
+    assert v.estimate_micros == usd_micros("36.96")
     # One stop at its most: a lease (the bootstrap's limit) at the price ceiling.
     assert PRICE_CEILING_USD_PER_H["70b"] * 1200 / 3600 == D(STOP_MOST)
-    total = D("28.798") + FP8_SMOKE_CAP_USD + D(STOP_MOST)
-    assert total == D("33.128") and total < TRACK_CAP_USD["70b"]
+    total = D("36.96") + MAX_SMOKE_RUNS * FP8_SMOKE_CAP_USD + D(STOP_MOST)
+    assert total == D("42.54")
+    assert (total * 2).to_integral_value(rounding=ROUND_CEILING) / 2 == TRACK_CAP_USD["70b"]
     doc = v.to_json()
-    assert doc["cap_usd"] == "33.5000" and doc["refused"] is None and doc["track"] == "70b"
-    # The number is on hold (the owner, 2026-12-24): the reports carry it.
-    assert "2026-12-24" in doc["cap_reason"]
-    assert "$33.50 is on hold until the design is in." in doc["cap_reason"]
+    assert doc["cap_usd"] == "43.0000" and doc["refused"] is None and doc["track"] == "70b"
+    assert "2026-12-24" in doc["cap_reason"] and "cap $43.00" in doc["cap_reason"]
+    assert "on hold" not in doc["cap_reason"].lower()
 
 
 # What the 70B track's cap admits, by the driver's own arithmetic: (counted smoke runs, 70B
 # spend before, what is left over a full plan; negative: refused by that much).
 CASES_70B: list[tuple[list[str], str, str]] = [
     # (i) smoke run 1 passed, then the first 70B start.
-    ([SMOKE_LAST], "0", "3.089683"),
-    (["1.25"], "0", "2.202"),
-    # (ii) then one stop before the verdict, and a second start: admitted after a smoke at
-    # its last cost (by a cent at the dearest stop).
-    ([SMOKE_LAST], STOP_LAST, "0.739683"),
-    ([SMOKE_LAST], STOP_MOST, "0.009683"),
-    # (iv) NOT after a smoke at its cap: $1.25 stays held out for the second counted run,
-    # which the cap's sum (28.798 + 1.25 + 3.08) did not price.
-    (["1.25"], STOP_LAST, "-0.148"),
-    (["1.25"], STOP_MOST, "-0.878"),
-    # (iii) after a session that reached C10 no further full plan fits.
-    ([SMOKE_LAST], REACHED_C10, "-5.188317"),
-    (["1.25"], REACHED_C10, "-6.076"),
-    ([SMOKE_LAST, SMOKE_LAST], REACHED_C10, "-4.300634"),
-    # Two counted smoke runs (none held out any more): one start fits, and one more after a
-    # stop only when the two runs together cost at most 33.50 - 28.798 - the stop.
-    (["1.25", "1.25"], "0", "2.202"),
-    ([SMOKE_LAST, SMOKE_LAST], STOP_MOST, "0.897366"),
-    ([SMOKE_LAST, "1.25"], STOP_MOST, "0.009683"),
-    (["1.25", "1.25"], STOP_LAST, "-0.148"),
-    (["1.25", "1.25"], STOP_MOST, "-0.878"),
-    # Two stops before the verdict never leave room for a third start.
-    ([SMOKE_LAST], "4.70", "-1.610317"),
+    ([SMOKE_LAST], "0", "4.427683"),
+    (["1.25"], "0", "3.54"),
+    # (ii) then one stop before the verdict, and a second start: admitted at every smoke cost
+    # and up to the dearest stop. This is the case the cap was sized for.
+    ([SMOKE_LAST], STOP_LAST, "2.077683"),
+    ([SMOKE_LAST], STOP_MOST, "1.347683"),
+    (["1.25"], STOP_LAST, "1.19"),
+    (["1.25"], STOP_MOST, "0.46"),
+    # (iii) after a session that reached C10 no further full plan fits, at what the last one
+    # cost; with the shared windows a session costs more.
+    ([SMOKE_LAST], REACHED_C10, "-3.850317"),
+    (["1.25"], REACHED_C10, "-4.738"),
+    ([SMOKE_LAST, SMOKE_LAST], REACHED_C10, "-2.962634"),
+    # Two counted smoke runs (none held out any more): the same.
+    (["1.25", "1.25"], "0", "3.54"),
+    ([SMOKE_LAST, SMOKE_LAST], STOP_MOST, "2.235366"),
+    ([SMOKE_LAST, "1.25"], STOP_MOST, "1.347683"),
+    (["1.25", "1.25"], STOP_LAST, "1.19"),
+    (["1.25", "1.25"], STOP_MOST, "0.46"),
+    # Two stops before the verdict: not at their most, whatever the smokes cost (6.16 > 6.04);
+    # at the last stop's cost only when both smoke runs are used and were cheap.
+    ([SMOKE_LAST], "6.16", "-1.732317"),
+    ([SMOKE_LAST, SMOKE_LAST], "6.16", "-0.844634"),
+    ([SMOKE_LAST], "4.70", "-0.272317"),
+    ([SMOKE_LAST, SMOKE_LAST], "4.70", "0.615366"),
 ]
 
 
@@ -405,9 +409,9 @@ def test_8b_money_changes_none_of_the_70bs_cases(spent_8b: str) -> None:
         assert smoke_room.to_date_micros == usd_micros(track)
 
 
-@pytest.mark.parametrize("spent_70b", ["0", "0.000001", STOP_MOST, REACHED_C10, "28.798", "31"])
+@pytest.mark.parametrize("spent_70b", ["0", "0.000001", STOP_MOST, REACHED_C10, "36.96", "40.50"])
 def test_70b_money_changes_none_of_the_8bs_cases(spent_70b: str) -> None:
-    """The reverse, up to the 70B track's whole cap (31 + two smokes at 1.25 = 33.50): the
+    """The reverse, up to the 70B track's whole cap (40.50 + two smokes at 1.25 = 43.00): the
     8B's edges stay where its own money puts them, in the plan and in the trial pod's check."""
     start = M4Start(
         started_at=T0 - 9 * HOUR,
@@ -440,19 +444,19 @@ def test_a_row_of_no_known_model_counts_against_every_track(tmp_path: Path) -> N
     plans, the smoke check, the trial pod's check and the budget before each step."""
     start = M4Start(started_at=T0 - 9 * HOUR, fp8_smoke_runs=[SmokeRun("s0", D(SMOKE_LAST))])
     for model in ("", "some-other-model", "llama-3.3-70b-instruct", "QWEN3-8B"):
-        odd = replace(ended_row("odd", usd_micros("4"), T0 - 5 * HOUR), model_id=model)
+        odd = replace(ended_row("odd", usd_micros("5"), T0 - 5 * HOUR), model_id=model)
         assert m4_session.track_of_row(odd) == m4_session.UNKNOWN_TRACK
         v8 = m4.plan_verdict("8b", m4.run_order("8b"), [odd], start, T0, lease_ttl_s=1200)
-        assert v8.to_date_micros == usd_micros("4")
+        assert v8.to_date_micros == usd_micros("5")
         v70 = m4.plan_verdict("70b", m4.run_order("70b"), [odd], start, T0, lease_ttl_s=1200)
-        assert v70.to_date_micros == usd_micros(D("4") + D(SMOKE_LAST)) and not v70.ok
+        assert v70.to_date_micros == usd_micros(D("5") + D(SMOKE_LAST)) and not v70.ok
         # The whole new work's figure holds it once.
         assert v8.new_work_micros == v70.new_work_micros == v70.to_date_micros
         smoke_room = m4.smoke_room_verdict([odd], start, T0, release=RELEASE)
         assert smoke_room.to_date_micros == v70.to_date_micros
         money, _ = probe.money_check(probe.ProbePlan(), [odd], start, T0, 1200)
-        assert money["track_to_date_usd"] == "4.0000"
-    for phase, want in (("8b", "4.0000"), ("70b", "4.3623")):
+        assert money["track_to_date_usd"] == "5.0000"
+    for phase, want in (("8b", "5.0000"), ("70b", "5.3623")):
         ctx, k = make_ctx(tmp_path / phase, phase=phase, start=start)
         k.platform.rows.append(odd)
         ctx.require_budget("c13", 0)
@@ -485,7 +489,7 @@ def test_the_whole_account_money_stays_one_account() -> None:
 def test_the_70b_c0_runs_under_the_track_cap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, over: int, status: str
 ) -> None:
-    """A whole 70B C0 with the committed numbers: it asks for $33.50, takes the committed
+    """A whole 70B C0 with the committed numbers: it asks for $43.00, takes the committed
     serving file ($50.00), and passes at the edge of the open cap, not a micro-dollar over."""
     start = M4Start(
         started_at=T0 - 9 * HOUR,
@@ -495,30 +499,30 @@ def test_the_70b_c0_runs_under_the_track_cap(
     ctx, k = make_ctx(tmp_path, phase="70b", start=start)
     box_ready(tmp_path, ctx, k, "70b", monkeypatch)
     ctx.args.fp8_smoke_record = [str(smoke_record(tmp_path, usd=SMOKE_LAST))]
-    edge = D("3.089683") + D(over) / 1_000_000
+    edge = D("4.427683") + D(over) / 1_000_000
     k.platform.rows.append(pod_70b("p70", str(edge), T0 - 8 * HOUR))
     k.platform.rows.append(ended_row("p8", usd_micros("11"), T0 - 8 * HOUR))  # never counted
-    confirm = {**CONFIRM, "cap_usd": 33.5, "p11_reaper_live": True, "fp8_smoke_passed": True}
+    confirm = {**CONFIRM, "cap_usd": 43.0, "p11_reaper_live": True, "fp8_smoke_passed": True}
     answer_manual(ctx, k.clock, "c0", confirm, at=5)
     res = m4.run_item(ctx, "c0", m4.c0)
     assert res.status == status, res.notes
-    assert res.numbers["plan"]["open_cap_usd"] == "28.7980"
+    assert res.numbers["plan"]["open_cap_usd"] == "36.9600"
     if over:
         assert any("the plan does not fit" in n for n in res.notes), res.notes
         assert not ctx.report.manual
     else:
         prompt = ctx.report.manual[-1]["prompt"]
-        assert "2026-12-24: answer 33.50" in prompt
+        assert "2026-12-24: answer 43.00" in prompt
 
 
 def test_the_70b_budget_before_a_step_uses_the_70b_track_cap(tmp_path: Path) -> None:
     start = M4Start(started_at=T0 - 9 * HOUR, fp8_smoke_runs=[SmokeRun("s", D(SMOKE_LAST))])
     ctx, _ = make_ctx(tmp_path, phase="70b", start=start)
-    ctx.require_budget("wake", 810, creates=True)  # the reaper's tail, $23.10 <= 31.887683
-    assert ctx.report.budget[-1]["open_cap_usd"] == "31.8877"
+    ctx.require_budget("wake", 810, creates=True)  # the reaper's tail, $23.10 <= 41.387683
+    assert ctx.report.budget[-1]["open_cap_usd"] == "41.3877"
     with pytest.raises(SessionStop) as e:
-        ctx.require_budget("long", 11_300, creates=True)  # 12,500 s: $32.0833
-    assert e.value.reason == "budget" and "70b track's cap $33.5000" in e.value.detail
+        ctx.require_budget("long", 14_950, creates=True)  # 16,150 s: $41.4517
+    assert e.value.reason == "budget" and "70b track's cap $43.0000" in e.value.detail
 
 
 # ---------------------------------------------------------------------------- the smoke's two runs
@@ -539,7 +543,7 @@ def test_the_new_work_has_its_own_two_smoke_runs(
     doc, code = m4.before_smoke_check(ctx, ctx.args)
     assert code == 0, doc
     assert doc["fp8_smoke_runs_left"] == MAX_SMOKE_RUNS == 2 and doc["fp8_smoke_runs"] == []
-    assert doc["cap_usd"] == "33.5000" and doc["held_out_usd"] == "2.5000"
+    assert doc["cap_usd"] == "43.0000" and doc["held_out_usd"] == "2.5000"
     kept = M4Start.load(ctx.acceptance_dir / START_FILE)
     assert kept.fp8_smoke_starts == [SmokeStart(RELEASE, T0)]
 
@@ -558,7 +562,7 @@ def test_m4s_smoke_run_given_by_hand_is_refused(tmp_path: Path) -> None:
 
 def test_a_smoke_run_starts_only_while_the_held_runs_fit() -> None:
     start = M4Start(started_at=T0 - 9 * HOUR)
-    edge = usd_micros("31.00")  # 33.50 - 2 x 1.25
+    edge = usd_micros("40.50")  # 43.00 - 2 x 1.25
     for spent, ok in ((edge, True), (edge + 1, False)):
         rows = [replace(ended_row("p70", spent, T0 - 8 * HOUR), model_id=MODEL_70B)]
         room = m4.smoke_room_verdict(rows, start, T0, release=RELEASE)
@@ -580,17 +584,17 @@ def test_the_70b_serving_file_holds_the_owners_50_guard(tmp_path: Path) -> None:
     reserve = listed * lease / 3600
     assert reserve.quantize(D("0.0001")) == D("2.9267")
     # The guard counts the month, not a track: the 8B track's whole $11 may be in it.
-    before_wake = M4_DECEMBER_COUNTED + TRACK_CAP_USD["8b"] + TRACK_CAP_USD["70b"] - D("28.798")
-    assert before_wake == D("36.542")
-    assert (before_wake + reserve).quantize(D("0.001")) == D("39.469")
-    assert before_wake + ceiling * lease / 3600 == D("39.622") <= guard
+    before_wake = M4_DECEMBER_COUNTED + TRACK_CAP_USD["8b"] + TRACK_CAP_USD["70b"] - D("36.96")
+    assert before_wake == D("37.88")
+    assert (before_wake + reserve).quantize(D("0.001")) == D("40.807")
+    assert before_wake + ceiling * lease / 3600 == D("40.96") <= guard
     # The other order: an 8B wake at its own open cap's edge, after 70B pods. A fresh month
     # holds both; in December 2026 the manager refuses the create (no pod, no money) once
     # the 70B's pods of that month cost more than about $23.96.
     lease8, listed8, ceiling8 = _reserves(tmp_path, "8b")
     edge8 = TRACK_CAP_USD["8b"] - D("6.167334")
     fresh = TRACK_CAP_USD["70b"] + edge8 + ceiling8 * lease8 / 3600
-    assert fresh.quantize(D("0.001")) == D("38.719") and fresh <= guard
+    assert fresh.quantize(D("0.001")) == D("48.219") and fresh <= guard
     most_70b = guard - M4_DECEMBER_COUNTED - edge8 - listed8 * lease8 / 3600
     assert most_70b.quantize(D("0.001")) == D("23.964")
     tail = ceiling * D(REAPER_TAIL_S) / 3600
