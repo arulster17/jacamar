@@ -10,10 +10,12 @@ import contextlib
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from poolmgr_memory_kit import MemoryServing
 
 from loom_platform.pool import wake_key
+from loom_poolmgr import health
 
 MODEL = "qwen3-8b"
 IDLE_S = 60
@@ -130,6 +132,40 @@ async def test_a_pod_in_use_is_kept_through_a_long_outage(env: MemoryServing) ->
     assert pod.state == "ready"
     await env.step(advance=5)
     assert pod.state == "draining"
+
+
+async def test_a_failed_metrics_read_is_not_a_request_in_flight(
+    env: MemoryServing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pins the current rule on purpose: with Redis unreadable and the pod's `/metrics`
+    failing too (its health check passes), the pod is drained for idleness after
+    `idle_stop_s` of failed Redis reads. The owner decided not to treat a failed `/metrics`
+    as unknown here: such a pod would then bill with no end. The drain itself does wait for
+    a good reading of 0, so with none it lasts `drain_max_s`."""
+    reads = 0
+
+    async def engine_metrics(*_: Any, **__: Any) -> health.EngineMetrics:
+        nonlocal reads
+        reads += 1
+        raise httpx.ConnectError("injected: /metrics failed")
+
+    monkeypatch.setattr(health, "engine_metrics", engine_metrics)
+    pod = env.ready_pod(MODEL)
+    env.redis.failing = {"*"}
+    await env.step(advance=5)  # the first failed read of Redis
+    await ticks(env, IDLE_S // 5 - 1)
+    assert pod.state == "ready" and pod.routable
+    assert reads == IDLE_S // 5, "/metrics was not read on every tick"
+    await env.step(advance=5)
+    assert pod.state == "draining" and pod.drain_by == "manager"
+
+    drain_max_s = env.manager.config.lifecycle.drain_max_s
+    reads = 0
+    await ticks(env, drain_max_s // 5 - 1)
+    assert reads > 0, "the drain never read /metrics"
+    assert pod.state == "draining" and env.provider.terminates == []
+    await env.step(advance=5)
+    assert pod.state == "terminated" and env.provider.terminates == ["pod1"]
 
 
 async def test_short_outages_do_not_add_up(env: MemoryServing) -> None:
