@@ -66,7 +66,8 @@ mock pods die with the manager. B20's rule does not check that header.
   model then answered 503 with `Retry-After` 240 on the 8B and 450 on the 70B, telling a
   client to wait 7.5 minutes for a pod back in seconds. C19 accepts a failed request only
   as a 503 `model_unavailable` inside a measured restart window, with `Retry-After` an
-  integer from 1 to 240 s. Now, while a restarted manager
+  integer from 1 to 240 s (the limit for the sessions below; at most 120 s since a change
+  of 2026-12-24). Now, while a restarted manager
   adopts a ready pod, the model answers `warming` / `adopting` with `Retry-After` 15
   ([spec §4](../phase1-m4-spec.md#4-acceptance-items)).
 

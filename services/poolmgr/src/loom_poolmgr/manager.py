@@ -232,9 +232,9 @@ ADOPTING_RETRY_AFTER_S = 15
 # One pod's adoption in all (real seconds), so the short Retry-After above has a real upper
 # bound: its calls alone could take 600 + 60 + 5 + 60 s (BOOTSTRAP_CALL_TIMEOUT_S,
 # LEASE_CALL_TIMEOUT_S, HEALTH_TIMEOUT_S, PROBE_TIMEOUT_S). 120 s is about 30x the measured
-# 3-4 s, more than any one of the lease and probe timeouts, and half of the 240 s ceiling M4
-# C19 allows a Retry-After. A pod not adopted by then is failed like any failed adoption
-# (then replaced: a real cold start, and the pool says `cold` with the estimate).
+# 3-4 s and more than any one of the lease and probe timeouts. M4 C19's Retry-After maximum
+# is this same 120 s (a devstack test pins the two). A pod not adopted by then is failed like
+# any failed adoption (then replaced: a real cold start, the pool `cold` with the estimate).
 ADOPTION_DEADLINE_S = 120.0
 # The pod-log fetch before a termination (real seconds; the module docstring, "Pod logs"):
 # a few MB gzip'd over SSH takes seconds; a pod that does not answer costs this at most.
