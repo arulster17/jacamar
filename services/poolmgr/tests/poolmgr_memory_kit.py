@@ -174,9 +174,11 @@ class LeaseExec:
 
 
 class MemoryManager(PoolManager):
-    """`_db_call` on rows in memory. `updates_fail`: that many row UPDATEs raise."""
+    """`_db_call` on rows in memory. `updates_fail`: that many row UPDATEs raise;
+    `broken_pod`: every UPDATE of that pod's row raises."""
 
     updates_fail = 0
+    broken_pod: str | None = None
 
     async def _db_call(self, fn: Any, *args: Any, **kw: Any) -> Any:
         if fn is store.update:
@@ -184,6 +186,8 @@ class MemoryManager(PoolManager):
                 self.updates_fail -= 1
                 raise psycopg.OperationalError("injected: the connection was dropped")
             (row_id,) = args
+            if self.broken_pod is not None and self._pods[row_id].pod_id == self.broken_pod:
+                raise KeyError(row_id)  # as `store.update` does for a missing row
             return dataclasses.replace(self._pods[row_id].row, **kw)
         if fn is store.by_pod_id:
             return None

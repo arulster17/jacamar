@@ -1,6 +1,7 @@
 """A tick with Redis unreachable (Postgres, the provider and SSH fine) still lists pods,
 checks them, renews leases, ends drains and retries terminates; demand is unknown, so it
-creates nothing and drains nothing for idleness (audit finding F7). In memory: no Postgres,
+creates nothing, and drains for idleness only once Redis has been unreadable for
+`idle_stop_s` (audit finding F7). In memory: no Postgres,
 no Redis."""
 
 from __future__ import annotations
@@ -65,14 +66,61 @@ async def test_an_idle_pod_is_not_drained_until_redis_answers(
     env: MemoryServing, failing: str
 ) -> None:
     pod = env.ready_pod(MODEL)
+    await env.step(advance=IDLE_S - 5)
     env.redis.failing = {failing}
-    for _ in range(3):
-        await env.step(advance=IDLE_S)
+    await ticks(env, 3)  # idle by the clock on the last two
     assert pod.state == "ready" and env.provider.terminates == []
 
     env.redis.failing = set()
     await env.step(advance=5)
     assert pod.state == "draining"
+
+
+@pytest.mark.parametrize("failing", ["*", "exists", "mget"])
+async def test_a_long_outage_does_not_keep_an_idle_pod_billing(
+    env: MemoryServing, failing: str
+) -> None:
+    """Unused, with Redis unreadable for `idle_stop_s`: drained, terminated, and no lease
+    is renewed after that. Not one tick earlier."""
+    pod = env.ready_pod(MODEL)
+    await env.step(advance=IDLE_S - 5)
+    env.redis.failing = {failing}
+    await env.step(advance=5)  # the first failed read
+    await ticks(env, IDLE_S // 5 - 1)
+    assert pod.state == "ready"
+    await env.step(advance=5)
+    assert pod.state == "draining"
+    await env.step(advance=5)
+    assert pod.state == "terminated" and env.provider.terminates == ["pod1"]
+    renewed = len(env.ssh.leases)
+    await ticks(env, 30, advance=60)
+    assert len(env.ssh.leases) == renewed
+
+
+async def test_a_pod_in_use_is_kept_through_a_long_outage(env: MemoryServing) -> None:
+    """Requests on the pod's own `/metrics` are demand without Redis: idle time runs from
+    the last tick that saw one."""
+    pod = env.ready_pod(MODEL)
+    env.running = 1
+    env.redis.failing = {"*"}
+    await ticks(env, 60, advance=30)
+    env.running = 0
+    await ticks(env, 1, advance=IDLE_S - 5)
+    assert pod.state == "ready"
+    await env.step(advance=5)
+    assert pod.state == "draining"
+
+
+async def test_short_outages_do_not_add_up(env: MemoryServing) -> None:
+    """A good read ends an outage: the next one is counted from its own first tick."""
+    pod = env.ready_pod(MODEL)
+    env.redis.failing = {"*"}
+    await ticks(env, IDLE_S // 5 - 1)
+    env.redis.failing = set()
+    await env.step(advance=0)
+    env.redis.failing = {"*"}
+    await ticks(env, 3)
+    assert pod.state == "ready"
 
 
 @pytest.mark.parametrize("failing", ["*", "exists"])

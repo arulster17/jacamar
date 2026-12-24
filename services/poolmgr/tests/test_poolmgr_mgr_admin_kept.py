@@ -90,6 +90,54 @@ async def test_commands_behind_a_failed_one_keep_their_order(env: MemoryServing)
     assert pod.state == "draining" and env.manager._holds == {} and env.queued() == []
 
 
+@pytest.mark.parametrize("op", ["stop", "drain"])
+async def test_a_command_that_keeps_failing_does_not_block_another_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
+) -> None:
+    """One model's `stop` or `drain` fails on every tick: the other model's, queued behind
+    it, is applied at once. What waits for the failed one is only its own model's."""
+    other = "llama-3.3-70b"
+    env = MemoryServing(tmp_path, monkeypatch, [MODEL, other])
+    stuck, pod = env.ready_pod(MODEL), env.ready_pod(other, "pod2")
+    env.running = 1
+    env.manager.broken_pod = "pod1"
+    env.manager._holds[MODEL] = "crash_loop"
+    for model, pod_id in ((MODEL, "pod1"), (other, "pod2")):
+        await env.admin(
+            {"op": op, "model": model} if op == "stop" else {"op": op, "pod_id": pod_id}
+        )
+    await env.admin({"op": "reset", "model": MODEL})
+    await env.step(advance=5)
+    assert stuck.state == "ready"
+    assert pod.state == "draining", "the other model's command waited"
+    assert len(env.queued()) == 2 and env.manager._holds == {MODEL: "crash_loop"}
+
+    env.manager.broken_pod = None
+    await env.step(advance=5)
+    assert stuck.state == "draining" and env.manager._holds == {} and env.queued() == []
+
+
+async def test_a_failed_removal_behind_a_kept_command_is_finished_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A command applied behind a kept one, whose removal failed, is not applied again."""
+    other = "llama-3.3-70b"
+    env = MemoryServing(tmp_path, monkeypatch, [MODEL, other])
+    env.ready_pod(MODEL)
+    env.running = 1
+    env.manager.broken_pod = "pod1"
+    env.manager._holds[other] = "crash_loop"
+    await env.admin(STOP)
+    await env.admin({"op": "reset", "model": other})
+    env.redis.failing = {"lrem"}
+    await env.step(advance=5)
+    assert env.manager._holds == {} and len(env.queued()) == 2
+    env.manager._holds[other] = "spend_cap"
+    env.redis.failing = set()
+    await env.step(advance=5)
+    assert env.manager._holds == {other: "spend_cap"} and len(env.queued()) == 1
+
+
 async def test_malformed_and_unknown_commands_are_dropped(env: MemoryServing) -> None:
     for raw in ("not json", "[1]", "{}", '"stop"', '{"op": "nope"}', '{"op": ["stop"]}'):
         await env.redis.rpush(ADMIN_QUEUE, raw)

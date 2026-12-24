@@ -614,7 +614,9 @@ routing 11 s before `idle_stop_s`):
   together to hold this.
 - A failed read of the stamps is logged and retried on the next tick (the stamp stays in
   Redis, so the demand is only delayed), and that tick idle-drains nothing: demand is
-  unknown, so it never drains a pod a request just used.
+  unknown, so it never drains a pod a request just used. Once the reads have failed for
+  `idle_stop_s` in a row, with no request in flight on `/metrics` for as long, the pod is
+  drained: a long Redis outage does not keep an unused pod billing.
 
 **Serve scripts** (the seam the script tests use). `loom_poolmgr.scripts.render(name,
 **values) -> str` has the bench's `render_script` contract: exactly the variables on the
