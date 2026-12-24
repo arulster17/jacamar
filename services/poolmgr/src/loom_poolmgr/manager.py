@@ -100,7 +100,8 @@ onto the Redis list `admin_queue` (default `ADMIN_QUEUE`; `{"op": "drain", "pod_
 `{"op": "local_capacity", "capacity": "on"|"off"}`, which only `provider: local` obeys:
 `off` makes every create fail for capacity, the acceptance's switch), and (M3) `{"op":
 "rekey"}` / `{"op": "rekey", "model": ...}`: re-issue every ready pod's server
-certificate now, the path the renewal near expiry takes; each tick pops them all first.
+certificate now, the path the renewal near expiry takes. Each tick applies them all first,
+in order; one that fails stays queued, with those behind it, and is retried next tick.
 `warm` is `request_wake`, as the gateway's.
 
 **Gateway client certificate** (M3, docs/phase1-m3-spec.md §7). With `gateway_cert_dir`
@@ -573,6 +574,8 @@ class PoolManager:
         self._last_request: dict[str, Any] = {}
         # False on a tick whose stamp read failed: demand is unknown, so nothing idles.
         self._requests_known = True
+        # An admin command applied but not yet removed from the queue (Redis failed).
+        self._admin_applied: Any = None
         self._db: AsyncConnectionPool | None = None
         self._lock_conn: psycopg.AsyncConnection[Any] | None = None
         self._in_tick = False
@@ -767,69 +770,92 @@ class PoolManager:
             self.metrics.reconcile.observe(time.perf_counter() - t0)
 
     async def _admin_commands(self, now: float) -> None:
+        """Apply the queued commands in order. Each stays at the head of the queue until it
+        has been applied: one that fails (a row write, a Redis call) is tried again on the
+        next tick, before those behind it, and the rest of this tick goes on. Trying one
+        again is harmless: a pod already draining, failed or gone is left as it is."""
         while True:
-            raw: Any = await self.redis.lpop(self.admin_queue)
+            raw: Any = await self.redis.lindex(self.admin_queue, 0)
             if raw is None:
+                self._admin_applied = None
                 return
-            try:
-                cmd = json.loads(raw)
-                op = cmd["op"]
-            except (ValueError, KeyError, TypeError):
-                log.error("ignoring a malformed admin command")
-                continue
-            if op == "reset":
-                model = str(cmd.get("model"))
-                hold = self._holds.pop(model, None)
-                self._failures.pop(model, None)
-                self._reset_at[model] = now
+            if raw != self._admin_applied:
                 try:
-                    await self.redis.set(RESET_KEY.format(model=model), repr(now), ex=RESET_TTL_S)
+                    await self._admin_command(raw, now)
                 except Exception as e:
-                    log.error("recording the reset of %s failed: %s", model, _describe(e))
-                log.warning("admin reset of %s (hold was %s)", model, hold)
-            elif op == "stop":
-                model = str(cmd.get("model"))
-                log.warning("admin stop of %s: draining its pods", model)
-                await self.redis.delete(wake_key(model))
-                self._last_demand.pop(model, None)
-                for pod in self._model_pods(model):
-                    await self._admin_remove(pod, now)
-                await self._publish(model, now)
-            elif op == "drain":
-                pod_id = str(cmd.get("pod_id"))
-                found = [p for p in self._pods.values() if p.pod_id == pod_id]
-                if not found:
-                    log.warning("admin drain of %s: no such live pod", pod_id)
-                for pod in found:
-                    log.warning("admin drain of pod %s (%s)", pod_id, pod.model)
-                    await self._admin_remove(pod, now)
-                    await self._publish(pod.model, now)
-            elif op == "rekey":
-                model_arg = cmd.get("model")
-                targets = [
-                    p
-                    for p in self._pods.values()
-                    if p.state == "ready" and (model_arg is None or p.model == str(model_arg))
-                ]
-                log.warning(
-                    "admin rekey of %s: %d ready pod(s)", model_arg or "every model", len(targets)
-                )
-                for pod in targets:
-                    prev = pod.maint_task
-                    pod.maint_task = self._spawn(
-                        self._rekey_now(pod, prev), f"admin rekey of {pod.pod_id}"
+                    log.error(
+                        "admin command %r not applied (kept, retried next tick): %s",
+                        raw,
+                        _describe(e),
                     )
-            elif op == "local_capacity":
-                capacity = cmd.get("capacity")
-                if self.config.provider != "local" or not isinstance(self.provider, LocalServing):
-                    log.error("ignoring local_capacity: provider %s", self.config.provider)
-                elif capacity not in ("on", "off"):
-                    log.error("ignoring local_capacity %r", capacity)
-                else:
-                    self.provider.no_capacity = capacity == "off"
-                    log.warning("local backend: capacity %s (admin, dev)", capacity)
+                    return
+            # Applied: if its removal fails, the next tick only removes it. LREM, not LPOP:
+            # sent twice (the client retries a lost answer), it never takes a different command.
+            self._admin_applied = raw
+            await self.redis.lrem(self.admin_queue, 1, raw)
+            self._admin_applied = None
+
+    async def _admin_command(self, raw: Any, now: float) -> None:
+        """Apply one command; a malformed or unknown one is logged and ignored."""
+        try:
+            cmd = json.loads(raw)
+            op = cmd["op"]
+        except (ValueError, KeyError, TypeError):
+            log.error("ignoring a malformed admin command")
+            return
+        if op == "reset":
+            model = str(cmd.get("model"))
+            hold = self._holds.pop(model, None)
+            self._failures.pop(model, None)
+            self._reset_at[model] = now
+            try:
+                await self.redis.set(RESET_KEY.format(model=model), repr(now), ex=RESET_TTL_S)
+            except Exception as e:
+                log.error("recording the reset of %s failed: %s", model, _describe(e))
+            log.warning("admin reset of %s (hold was %s)", model, hold)
+        elif op == "stop":
+            model = str(cmd.get("model"))
+            log.warning("admin stop of %s: draining its pods", model)
+            await self.redis.delete(wake_key(model))
+            self._last_demand.pop(model, None)
+            for pod in self._model_pods(model):
+                await self._admin_remove(pod, now)
+            await self._publish(model, now)
+        elif op == "drain":
+            pod_id = str(cmd.get("pod_id"))
+            found = [p for p in self._pods.values() if p.pod_id == pod_id]
+            if not found:
+                log.warning("admin drain of %s: no such live pod", pod_id)
+            for pod in found:
+                log.warning("admin drain of pod %s (%s)", pod_id, pod.model)
+                await self._admin_remove(pod, now)
+                await self._publish(pod.model, now)
+        elif op == "rekey":
+            model_arg = cmd.get("model")
+            targets = [
+                p
+                for p in self._pods.values()
+                if p.state == "ready" and (model_arg is None or p.model == str(model_arg))
+            ]
+            log.warning(
+                "admin rekey of %s: %d ready pod(s)", model_arg or "every model", len(targets)
+            )
+            for pod in targets:
+                prev = pod.maint_task
+                pod.maint_task = self._spawn(
+                    self._rekey_now(pod, prev), f"admin rekey of {pod.pod_id}"
+                )
+        elif op == "local_capacity":
+            capacity = cmd.get("capacity")
+            if self.config.provider != "local" or not isinstance(self.provider, LocalServing):
+                log.error("ignoring local_capacity: provider %s", self.config.provider)
+            elif capacity not in ("on", "off"):
+                log.error("ignoring local_capacity %r", capacity)
             else:
-                log.error("ignoring unknown admin command %r", op)
+                self.provider.no_capacity = capacity == "off"
+                log.warning("local backend: capacity %s (admin, dev)", capacity)
+        else:
+            log.error("ignoring unknown admin command %r", op)
 
     async def _admin_remove(self, pod: _Pod, now: float) -> None:
         if pod.state == "ready":
