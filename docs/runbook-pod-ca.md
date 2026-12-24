@@ -250,7 +250,7 @@ The scan:
      event is a trust failure.
 
   Also list, with their step and cause, the events of
-  `{ $.msg = "upstream attempt failed" && ($.tls = "peer_alert" || $.tls = "tls_error") }`
+  `{ ($.msg = "upstream attempt failed" || $.msg = "upstream spare connection failed") && ($.tls = "peer_alert" || $.tls = "tls_error") }`
   (TLS failures that are not trust failures, e.g. a pod dying mid-handshake in a
   recreate window). A release without the change logs no `trust` field: the trust filter
   finds nothing and the probe below leaves no line, so the scan is invalid, never 0.

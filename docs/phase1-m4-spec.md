@@ -940,8 +940,10 @@ Lab's future runs keep idle connections 4 s (below uvicorn's 5 s). C10 records e
 path's new connections in each window, the gateway's upstream ones from its connection
 counter, and (r) compares them per pair: both pools start cold, see the same arrivals and
 keep idle connections 60 s. (Since the gateway's spare connections, contracts §9
-"Transport", the gateway's count includes those it opened ahead, used or not: a model of the
-stored sessions gives up to 6 more per window. (r)'s text and slack are unchanged.) The direct generator is a new process each repetition; the
+"Transport", the gateway's count includes those it opened ahead, used or not. Modelled for
+these separate windows: up to 6 more in a window, so (r) has less room. (r)'s text and
+slack are unchanged. V8 of the shared windows reads the same count: the note under §9 item
+37's table.) The direct generator is a new process each repetition; the
 gateway's pool idles out (60 s) during the direct repetition before each gateway one
 (255 + 60 s or 180 + 90 s), and the first gateway repetition follows only the preflight's
 3 streams, one connection. Before the review of 2026-12-05 the order was direct, gateway;
@@ -3653,6 +3655,17 @@ answer recorded in 19 (2026-12-10: the probe pod).
     longer waits for a pod handshake, while the direct client still pays its own, so (b)
     reads lower than before for the same gateway. V9 does not see this. No rule, number or
     verdict changes here; whether (b) should is the owner's decision, not made here.
+
+    *V8 and the gateway's spare connections.* V8 gets looser. Spares that no request used are
+    renewed every 60 s while 8 requests are open, and every opening counts, so the gateway's
+    count grows with the window's length. V8 asks whether the direct path opened far more
+    than the gateway. Modelled (300 windows, random arrivals, the measured part), the
+    gateway opens about 50 in the 8B's shared window where it opened about 28 without spares:
+    22 more (15 to 30), against a slack of 19. So the direct path can open about 41 more than
+    that former count before V8 fires, not 19. For a 70B shared window of two 150 s passes at
+    1 request a second a path: about 23 against 18, 5 to 6 more (2 to 11), against a slack of
+    6 to 7. No rule, number or verdict changes here; whether V8 should is the owner's
+    decision, not made here.
 
     V3 and V4 keep the hard side the gateway client has today. The price: a crash of the
     test client costs the session, about $2.55 (ESTIMATE).

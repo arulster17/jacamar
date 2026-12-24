@@ -1023,29 +1023,38 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   pooled ones count, and it opens the rest ahead, TCP and TLS done, with no request sent and
   no pod token. A request that finds no idle connection takes one, and the gateway opens the
   next at once. An unused one is closed 60 s after it was opened (`UPSTREAM_KEEPALIVE_S`)
-  and replaced only while 8 requests are still open. Below 8 nothing is opened ahead, so a
-  replica with no traffic for more than 60 s has no connection left and its next request
-  makes a handshake. A spare is used only for the server name and TLS context it was opened
-  with; a new TLS context closes the old ones at once. The trust probe never gets one.
+  and replaced only while 8 requests are still open. Below 8 nothing is opened ahead, but
+  the spares a load left behind can still be taken, for at most 60 s after it. So a replica
+  with no traffic for more than 60 s has no connection left and its next request makes a
+  handshake. A spare is used only for the server name and TLS context it was opened with:
+  once a new TLS context has loaded none is opened on the old one, and the next request
+  closes those that are left. The trust probe never gets one.
   Spares, openings in progress and the pool together stay within the 2048. A failed opening
   fails no request: it logs `upstream spare connection failed` (the fields of `upstream
   attempt failed`, no request id) and pauses openings to that replica for 10 s; so does a
   spare the pod ended before a request used it (how a pod that refuses the client
-  certificate shows under TLS 1.3). Each step of an opening has the connect timeout of a
+  certificate shows under TLS 1.3), if the gateway finds it so while 8 requests are open or
+  when a request tries to take it. One that nothing looked at before its 60 s were over is
+  closed with no line and no pause. Each step of an opening has the connect timeout of a
   request (`LOOM_UPSTREAM_CONNECT_TIMEOUT_S`). A fourth new connection needed within one
   handshake's time is opened by its own request, as before. The numbers, who needs each and
   where it comes from:
   - 3: a customer whose request comes at a new peak of open requests, who would otherwise
     wait for a TCP connect and a TLS handshake. From a model of random arrivals at the 70B's
-    measured load (300 windows): 2 left a request waiting in 48 windows, 3 in 5, 4 in none;
-    4 went over M4's rule (r) in 2, 3 in none.
+    measured load (300 windows): 2 left a request waiting in 48 windows, 3 in 5, 4 in none
+    (at the 8B's load: 62, 3 and none). 4 went over M4's rule (r) in 2 of the 70B's windows,
+    3 in none, if the direct path opens what the gateway did without spares.
   - 8: mainly the M4 checks that send one request at a time (C11's connection rotation,
     which expects exactly one new connection; C19's idle time of more than 60 s; the cold
     start of C10's shared windows; C10's preflight), which must see what they saw before. The
     cost: a customer at low load, or after a quiet minute, still waits for the first
     handshakes. A pick, not a measurement: above the 4 streams the gateway's reuse test
     holds, below the fewest requests open at any measured request of the stored sessions (13
-    on the 8B, 40 on the 70B). Spares that are always ready would serve low load too, but
+    on the 8B, 40 on the 70B), which are C10's separate windows, at the full rate. In the
+    8B's shared windows the gateway carries half the rate, and there the load falls below 8
+    at times (modelled: at 2.6% of the measured requests, the fewest open about 5). Spares
+    are then not refilled until 8 are open again; those that are ready stay usable. (The
+    70B's shared windows stay above 8, modelled: fewest 10.) Spares that are always ready would serve low load too, but
     they need changes to C11, C19 and the shared windows' cold start, which are the owner's
     to decide.
   - 60 s: the gateway, which must close first (the pod proxy's 75 s start at the handshake).
@@ -1082,9 +1091,12 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   e.g. a request line with `upstream_new_connection: true` after the change, by leaving
   the model's gateway traffic idle for more than `UPSTREAM_KEEPALIVE_S` (60 s) first. The
   same holds for a test that wants new gateway-to-pod connections on purpose (C11's
-  route sampling): the gateway has no control that closes its pool. Both hold below 8 open
-  requests; under load a request may use a connection opened ahead of it, and a handshake
-  may have no request line (`loom_gateway_upstream_connect_seconds` still counts it). Client certificate
+  route sampling): the gateway has no control that closes its pool. Spare connections
+  change neither recipe: every spare is gone 60 s after the last moment 8 requests were open,
+  and one left over from a load costs C11 one more hang-up, as an idle pooled connection
+  does. But under load, and for up to 60 s after it, a request may use a connection opened
+  ahead of it, and a handshake may have no request line
+  (`loom_gateway_upstream_connect_seconds` still counts it). Client certificate
   `LOOM_GATEWAY_CLIENT_CERT` / `_KEY`; the server certificate must chain to `LOOM_POD_CA_CERT` and name
   `replica.server_name` (the pod id; `mock-pod-1` in M1).
 - **Client certificate rotation and CA bundle** *(M3)*: the pool manager issues the
@@ -1129,10 +1141,13 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   count is the number of TCP connects, those whose handshake then failed included, and
   on an https replica `tcp` count minus `tls` count is the handshakes that failed or
   were cancelled on the gateway's side (server certificate or name, deadline,
-  disconnect). A pod that rejects the gateway's client certificate fails after the
+  disconnect; for a connection opened ahead, its connect timeout or the gateway closing its
+  spares). A pod that rejects the gateway's client certificate fails after the
   handshake (in TLS 1.3 the gateway gets the pod's alert on its first read): its connect
   records both samples, and the failure shows only in
-  `loom_gateway_upstream_failures_total`. A failed `_send` counts there; a failed
+  `loom_gateway_upstream_failures_total`; for a connection opened ahead it shows in no
+  counter, only in the `upstream spare connection failed` line ("Transport", Spare
+  connections, which says when there is one). A failed `_send` counts there; a failed
   `/tokenize` does not (the engine's 400 stands). Off Linux the RTT series is absent,
   never 0. Relay check, read at low load (before the load window, or from the fastest
   `tls` samples, never p50 under load): `tls` minus RTT well above a few ms suggests the
