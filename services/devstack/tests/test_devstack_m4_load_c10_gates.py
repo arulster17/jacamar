@@ -248,9 +248,17 @@ def fact_shared(a: dict[str, Any], g_ttft: float) -> list[Any]:
     """The shared windows of a facts case: (b)'s same two figures, every check holding. So
     the loops compare what the current rule makes of the figures the old (b) read; which
     windows they come from is the owner's decision of 2026-12-24, by name, with its own test
-    (`test_devstack_m4_c10_shared_rule.py`)."""
+    (`test_devstack_m4_c10_shared_rule.py`). The windows' records are built once per kind (the
+    judge only reads them): the loops judge every case several times."""
+    direct = next(r for r in a["reps"] if r["path"] == "direct")
+    a["shared"] = list(clean_windows(direct["loop_lag_ms"]["p99"]))
     g, d = SUMMARY_CACHE[(g_ttft, 0)], SUMMARY_CACHE[(TTFT_D[g_ttft], 0)]
-    return shared.mirrored(a, [g] * 3, [d] * 3)
+    return [{"gateway": g, "direct": d}] * 3
+
+
+@functools.cache
+def clean_windows(lag: float) -> tuple[dict[str, Any], ...]:
+    return tuple(shared.window(i, lag=lag) for i in range(3))
 
 
 def without_error_facts(facts: dict[str, bool]) -> bool:

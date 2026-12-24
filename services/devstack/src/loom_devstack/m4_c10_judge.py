@@ -1847,7 +1847,7 @@ def judge_shared(
     gate.update(
         gated=not rehearsal,
         windows=len(ran_windows),
-        errors={**errors, "bound": MAX_ERROR_RATE, "pass": not error_misses},
+        errors={**errors, "bound": MAX_ERROR_RATE, "pass": bool(ran_windows) and not error_misses},
     )
     if not_run:
         gate["not_run"] = not_run

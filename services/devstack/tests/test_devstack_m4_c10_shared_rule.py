@@ -142,6 +142,7 @@ def test_fewer_than_three_windows_is_not_run_never_a_pass(n: int) -> None:
     b = a["gates"]["b"]
     assert b["value"] is None and b["pass"] is False
     assert b["not_run"][0] == f"{n} shared windows, not 3"
+    assert b["errors"]["pass"] is (n > 0)  # nothing measured is not within a limit
     assert f"(b): {n} shared windows, not 3" in judge.not_run_reasons(a)
     assert load.c10_outcome([a["verdict"]]) == judge.NOT_RUN  # not run again
     assert judged(OVER, windows=n)["rules"]["b"] == judge.B_NOT_RUN
