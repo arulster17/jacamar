@@ -85,6 +85,36 @@ def pieces(r: Json) -> Json:
     return out
 
 
+def transport(r: Json) -> float:
+    """Wire to first token without the stub engine's own time (read -> first chunk)."""
+    return float(r["first_token"] - r["wire"] - (r["stub"]["first_out"] - r["stub"]["recv"]))
+
+
+def expected_load(shape: Json, rep: int, step_ms: float, lo: float, hi: float) -> Json:
+    """The load the shape itself gives in the window, by arithmetic: a request is open from
+    its arrival to its first token (arrival + head + first-token time) plus one step for
+    each further token. What the repetition achieved is compared with this."""
+    grid = np.arange(lo, hi, 0.1)
+    open_now = np.zeros(len(grid), dtype=int)
+    tokens = 0
+    step = step_ms / 1000
+    for row in shape["reps"][str(rep)]:
+        r = dict(zip(shape["fields"], row, strict=True))
+        at = r["arrival_ms"] / 1000
+        if at >= hi:
+            continue
+        first = at + (r["engine_head_ms"] + r["head_to_first_token_ms"]) / 1000
+        times = first + step * np.arange(int(r["completion_tokens"]))
+        tokens += int(np.count_nonzero((times >= lo) & (times < hi)))
+        open_now += (grid >= at) & (grid < times[-1])
+    return {
+        "tokens_per_s": tokens / (hi - lo),
+        "open_streams": {
+            "min": int(open_now.min()), "mean": float(open_now.mean()), "max": int(open_now.max()),
+        },
+    }  # fmt: skip
+
+
 def cpu_of(samples: list[Json], name: str, lo: float, hi: float) -> Json | None:
     inside = [s for s in samples if lo <= s["t"] <= hi and name in s["procs"]]
     if len(inside) < 2:
@@ -194,6 +224,7 @@ def analyze_run(raw: Path, client: Json, stub: Json, proxy: Json, samples: list[
         "ttft_from_wire_ms": spread([r["first_token"] - r["wire"] for r in reqs]),
         "ttft_from_wire_reused_ms": spread([r["first_token"] - r["wire"] for r in old]),
         "ttft_rule_a_ms": spread([ttft_rule_a(r) for r in reqs]),
+        "transport_ms": spread([transport(r) for r in reqs]),
         "ttft_from_sent_ms": spread([r["first_token"] - r["sent"] for r in reqs]),
         "sent_to_wire_ms": spread([r["wire"] - r["sent"] for r in reqs]),
         "tpot_ms": spread([r["tpot_ms"] for r in reqs if r["tpot_ms"] is not None], 1.0),
@@ -268,12 +299,18 @@ def check(run: Json, limits: Json | None) -> list[str] | None:
     over("client loop lag p99 ms", lag.get("p99"), limits["client_loop_lag_p99_ms_max"])
     for name, limit in limits["wait_pct_max"].items():
         over(f"{name} waiting for a CPU %", (run[name]["cpu"] or {}).get("wait_pct"), limit)
-    if run["shape"] in limits["load"]:
-        load = limits["load"][run["shape"]]
-        outside("tokens/s at the client", run["client"]["tokens_per_s"], load["tokens_per_s"])
-        streams = run["client"]["open_streams"]
-        outside("open streams mean", streams["mean"], load["open_mean"])
-        outside("open streams max", streams["max"], load["open_max"])
+    if run["expected_load"] is not None:
+        want, load = run["expected_load"], limits["load"]
+        streams, open_ = run["client"]["open_streams"], want["open_streams"]
+
+        def near(value: float, part: float) -> list[float]:
+            return [value * (1 - part), value * (1 + part)]
+
+        outside("tokens/s at the client", run["client"]["tokens_per_s"],
+                near(want["tokens_per_s"], load["tokens_per_s_part"]))  # fmt: skip
+        outside("open streams mean", streams["mean"], near(open_["mean"], load["open_mean_part"]))
+        outside("open streams max", streams["max"],
+                [open_["max"] - load["open_max_abs"], open_["max"] + load["open_max_abs"]])  # fmt: skip
     return bad
 
 
@@ -294,6 +331,9 @@ def analyze_pair(d: Json, b: Json, dr: list[Json], br: list[Json]) -> Json:
     bare = {r["i"]: r for r in br}
     both = [(r, bare[r["i"]]) for r in dr if r["i"] in bare]
     a_, p_, h_ = [], [], []
+    # Each direct request with the engine time its bare twin got: the same engine in both.
+    same = spread([transport(x) + (y["first_token"] - y["wire"]) - transport(y) for x, y in both])
+    twin = spread([y["first_token"] - y["wire"] for _, y in both])
     for x, y in both:
         c_head = x["headers"] - x["wire"]
         p_head = x["proxy"]["up_head"] - x["proxy"]["started"]
@@ -308,8 +348,9 @@ def analyze_pair(d: Json, b: Json, dr: list[Json], br: list[Json]) -> Json:
         "hop_ms": hop,
         "hop_reused_ms": diff(d["ttft_from_wire_reused_ms"], b["ttft_from_wire_reused_ms"]),
         "hop_rule_a_ms": diff(d["ttft_rule_a_ms"], b["ttft_from_wire_ms"]),
+        "hop_same_engine_ms": diff(same, twin),
+        "transport_diff_ms": diff(d["transport_ms"], b["transport_ms"]),
         "stub_time_mean_diff_ms": round(stub_mean, 4),
-        "hop_mean_less_stub_diff_ms": round(hop["mean"] - stub_mean, 4),
         "pod_split_ms": {"A": spread(a_), "P": spread(p_), "H": spread(h_)},
         "valid": None
         if d["invalid"] is None or b["invalid"] is None
@@ -363,7 +404,7 @@ def markdown(doc: Json) -> str:
             p["condition"], str(d["ttft_from_wire_ms"]["n"]),
             mean_p95(d["ttft_from_wire_ms"]), mean_p95(b["ttft_from_wire_ms"]),
             mean_p95(p["hop_ms"]), mean_p95(p["hop_reused_ms"]), mean_p95(p["hop_rule_a_ms"]),
-            num(p["hop_mean_less_stub_diff_ms"]),
+            mean_p95(p["hop_same_engine_ms"]),
             mean_p95(c["seg1_wire_to_started"]), mean_p95(c["seg2_started_to_stub"]),
             mean_p95(c["seg4_first_chunk_relay"]), mean_p95(c["seg5_proxy_to_client"]),
             mean_p95(b["pieces_ms"]["wire_to_stub"]),
@@ -373,7 +414,7 @@ def markdown(doc: Json) -> str:
         ])  # fmt: skip
     lines += table(
         ["condition", "n", "TTFT direct", "TTFT bare", "hop", "hop, reused conns",
-         "hop, rule (a) form", "hop mean less stub diff", "seg1 wire->started",
+         "hop, rule (a) form", "hop, same engine time", "seg1 wire->started",
          "seg2 started->stub", "seg4 first chunk relay", "seg5 proxy->client",
          "bare wire->stub", "bare stub->client", "A ; P ; H", "validity"], rows)  # fmt: skip
     rows = []
@@ -384,6 +425,7 @@ def markdown(doc: Json) -> str:
         px, st, cl = r["proxy"], r["stub"], r["client"]
         lag, turn = px.get("lag_ms"), px.get("turn_wall_ms")
         cl_lag = cl["loop_lag_ms"] or {}
+        want = r["expected_load"]
         rows.append([
             name, num((px["cpu"] or {}).get("cpu_pct"), 1), num(px.get("cpu_us_per_chunk"), 1),
             num((px["cpu"] or {}).get("wait_pct"), 3),
@@ -395,15 +437,17 @@ def markdown(doc: Json) -> str:
             mean_p95(st["step_write_span_ms"]),
             num((cl["cpu"] or {}).get("cpu_pct"), 1),
             " / ".join(num(cl_lag.get(k)) for k in ("p99", "max")),
-            num(cl["tokens_per_s"], 0),
-            " / ".join(num(cl["open_streams"][k], 0) for k in ("min", "mean", "max")),
+            f"{num(cl['tokens_per_s'], 0)} ({num((want or {}).get('tokens_per_s'), 0)})",
+            " / ".join(num(cl["open_streams"][k], 0) for k in ("min", "mean", "max"))
+            + (" (" + " / ".join(num(want["open_streams"][k], 0) for k in ("min", "mean", "max"))
+               + ")" if want else ""),
             num(r["host"]["steal_pct"], 3), f"{r['errors_all']}; {verdict(r['invalid'])}",
         ])  # fmt: skip
     lines += table(
         ["repetition", "proxy CPU %", "proxy us/chunk", "proxy wait %",
          "proxy lag mean/p50/p95/p99/max", "turn p50/p95/p99/max", "turns/s", "stub CPU %",
          "step late p95/p99/max", "step write span", "client CPU %", "client lag p99/max",
-         "tokens/s", "open min/mean/max", "steal %", "errors; validity"], rows)  # fmt: skip
+         "tokens/s (expected)", "open min/mean/max (expected)", "steal %", "errors; validity"], rows)  # fmt: skip
     for name, r in doc["runs"].items():
         if r.get("invalid"):
             lines.append(f"- INVALID {name}: " + "; ".join(r["invalid"]))
@@ -430,7 +474,7 @@ def side_by_side(files: list[Path]) -> str:
                 segs = r["pieces_ms"]
                 rows.append([
                     c, str(d["replica"]), mean_p95(p["hop_ms"]), mean_p95(p["hop_reused_ms"]),
-                    num(p["hop_mean_less_stub_diff_ms"]),
+                    mean_p95(p["hop_same_engine_ms"]),
                     mean_p95(segs["seg1_wire_to_started"]),
                     mean_p95(segs["seg2_started_to_stub"]),
                     mean_p95(segs["seg4_first_chunk_relay"]),
@@ -440,7 +484,7 @@ def side_by_side(files: list[Path]) -> str:
                     {None: "no limits yet", True: "valid", False: "INVALID"}[p["valid"]],
                 ])  # fmt: skip
     lines += table(
-        ["condition", "job", "hop mean / p95 ms", "hop reused", "hop mean less stub diff",
+        ["condition", "job", "hop mean / p95 ms", "hop reused", "hop, same engine time",
          "seg1", "seg2", "seg4", "seg5", "proxy CPU %", "us/chunk", "lag p95", "validity"],
         rows,
     )  # fmt: skip

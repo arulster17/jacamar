@@ -218,7 +218,7 @@ class Job:
         self.doc: Json = {
             "mode": self.mode, "replica": args.replica, "plan": self.plan,
             "meta": meta(args.proxy_python, cores, self.pins), "runs": {}, "pairs": [],
-            "idle": {},
+            "planned_windows": {},
         }  # fmt: skip
         self.joined: dict[str, list[Json]] = {}
         os.sched_setaffinity(0, {self.pins["harness"]})
@@ -325,6 +325,14 @@ class Job:
                 if " WARNING " in ln or " ERROR " in ln
             ][:20],
         }  # fmt: skip
+        if idle:  # a few requests' fixed cost, not a cost per chunk
+            result["proxy"].pop("cpu_us_per_chunk", None)
+            result["expected_load"] = None
+        else:
+            result["expected_load"] = an.expected_load(
+                json.loads((HERE / sh["file"]).read_text()), rep, sh["step_ms"][rep],
+                win["warmup"], win["duration"],
+            )  # fmt: skip
         result["invalid"] = an.check(result, self.plan["limits"])
         if arm == "bare" or stamps:
             use = docs["proxy"] if arm == "direct" else None
@@ -375,7 +383,20 @@ class Job:
 
     # -------------------------------------------------------------------- the matrix
 
+    def planned(self) -> None:
+        """The load of the counted windows, by arithmetic from the shapes: printed in every
+        run, beside the pod's own figures in README.md."""
+        for shape, sh in self.plan["shapes"].items():
+            win = self.plan["counted"]["windows"][shape]
+            doc = json.loads((HERE / sh["file"]).read_text())
+            for rep in self.plan["counted"]["reps"]:
+                self.doc["planned_windows"][f"{shape}-r{rep}"] = an.expected_load(
+                    doc, rep, sh["step_ms"][rep], win["warmup"], win["duration"]
+                )
+        print("counted windows, expected load:", json.dumps(self.doc["planned_windows"]))
+
     def run(self) -> int:
+        self.planned()
         n = self.m["idle_requests"]
         for arm in ("direct", "bare"):
             self.one(f"idle-{arm}", "70b", "burst", arm, 0, idle=n)
