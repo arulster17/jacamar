@@ -769,9 +769,13 @@ for the proxy's busy event loop, `read_ms` holds any wait for the client's body 
 what passed before the proxy had the request head is in no field. Every 10 s one `proxy
 state:` line gives the process's CPU seconds so far (`cpu_s`), how late its event loop
 ran a 100 ms tick (`tick_late_max_ms`, `tick_late_mean_ms`), the open requests and the
-body chunks and bytes relayed since the last line: `cpu_s`'s growth over `chunks` is the
-proxy's CPU per chunk. Each field's exact meaning: the docstring of
-`loom_podproxy.proxy`, "The log".
+body chunks and bytes relayed since the last line. The tick is a sample, about 10 times a
+second: a hold of the loop that ends before the next tick is due is not seen, so a
+request can have waited longer than `tick_late_max_ms`, and a small value does not put a
+long `head_ms` - `sent_ms` on the engine. `cpu_s`'s growth over `chunks` is the proxy's
+CPU per chunk only in a window under streaming load: it is all of the process's CPU (TLS
+handshakes, request handling, logging, probes and the tick too). Each field's exact
+meaning: the docstring of `loom_podproxy.proxy`, "The log".
 
 **The gateway's garbage-collection lines** (`loom_gateway.loop_lag`; measurement only, no
 gate reads them). Each `event loop lag` line counts the window's collections per
