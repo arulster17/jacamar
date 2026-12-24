@@ -70,14 +70,15 @@ export function formatPricePerMillion(microsPerMtok: MicrosLike): string {
 
 /**
  * Parses a dollar amount typed by a person ("12", "12.5", "$1,000.25", "-2.50") into
- * micros. At most 6 decimals. Throws RangeError on anything else.
+ * micros. At most 6 decimals. A comma counts only as a thousands separator, so a decimal
+ * comma ("2,50", "0,500") is refused, not read as a larger amount. Throws RangeError on
+ * anything else.
  */
 export function parseUsdToMicros(input: string): bigint {
-  const s = input.trim().replace(/,/g, "");
-  const m = /^(-)?\$?(\d+)(?:\.(\d{0,6}))?$/.exec(s);
+  const m = /^(-)?\$?(\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.(\d{0,6}))?$/.exec(input.trim());
   if (!m) throw new RangeError("Enter an amount in dollars, like 10 or 12.50.");
   const [, sign, whole, frac = ""] = m;
-  const micros = BigInt(whole) * MICROS_PER_USD + BigInt(frac.padEnd(6, "0") || "0");
+  const micros = BigInt(whole.replace(/,/g, "")) * MICROS_PER_USD + BigInt(frac.padEnd(6, "0") || "0");
   return sign ? -micros : micros;
 }
 
