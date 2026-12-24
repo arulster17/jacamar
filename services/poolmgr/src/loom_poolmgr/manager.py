@@ -1857,10 +1857,10 @@ class PoolManager:
             await self._terminated(pod, by=by, failure=failure)
         except psycopg.Error as e:
             # `failed` in memory: the next tick terminates again (a pod already gone is
-            # fine) and writes the row.
+            # fine) and writes the row, unless another call has recorded the end meanwhile.
             log.error("the end of pod %s is not recorded (retried): %s", pod_id, _describe(e))
             await self._update(pod, defer=True, state="failed", **fields)
-            return False
+            return pod.state == "terminated"
         return True
 
     def _logs_kept(self, pod: _Pod, by: TerminatedBy) -> bool:
@@ -2184,15 +2184,21 @@ class PoolManager:
     async def _update(self, pod: _Pod, *, defer: bool = False, **fields: Any) -> None:
         """Write `fields` (and any unsaved ones) to the pod's row. When Postgres refuses:
         raise, or with `defer` keep them in memory as if written and send them again with
-        the next UPDATE."""
+        the next UPDATE. A value Postgres cannot hold (DataError) always raises: kept, it
+        would block every later write of the row. A `terminated` row keeps its state."""
+        if isinstance(failure := fields.get("failure"), str):
+            # An engine's log tail may hold a NUL, which Postgres text cannot.
+            fields["failure"] = failure.replace("\0", "\ufffd")
         async with pod.row_lock:
             fields = {**pod.unsaved, **fields}
+            if pod.state == "terminated":
+                fields.pop("state", None)
             if not fields:
                 return
             try:
                 pod.row = await self._db_call(store.update, pod.row.id, **fields)
             except psycopg.Error as e:
-                if not defer:
+                if not defer or isinstance(e, psycopg.DataError):
                     raise
                 log.error(
                     "the row of %s is not written (retried): %s", pod.row.pod_name, _describe(e)

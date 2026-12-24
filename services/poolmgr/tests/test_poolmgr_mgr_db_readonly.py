@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import psycopg
 import pytest
 from poolmgr_fakes import FakePod, bring_up, serving_config, tick, unique_model_id, wait_until
 from poolmgr_faults import metrics_fail
@@ -197,3 +198,84 @@ async def test_a_late_lease_write_never_reopens_a_terminated_row(
     go.set()
     await asyncio.gather(renewal, end)
     assert db.row(pod.pod_id).state == "terminated"
+
+
+@pytest.mark.parametrize("writes", ["accepted", "refused_at_first"])
+async def test_a_nul_in_the_engine_log_never_blocks_the_row(offline: Offline, writes: str) -> None:
+    """A bootstrap failure carries the engine's log tail, and Postgres text holds no NUL: the
+    row must still end, or it counts against max_replicas and the model gets no new pod."""
+    env, db = offline.env, offline.db
+    model = unique_model_id()
+    manager = await offline.start(serving_config([model]))
+    env.pods.behaviour.engine = "fail"
+    env.pods.behaviour.engine_stderr = "a log\0tail\nloom-error the engine died\n"
+    original = manager._fail
+
+    async def fail(*args: Any, **kw: Any) -> None:
+        db.refuse_writes = writes == "refused_at_first" and db.refused == 0
+        await original(*args, **kw)
+
+    manager._fail = fail  # type: ignore[method-assign]
+    await env.wake(model)
+    for _ in range(60):
+        await tick(manager, env.clock, advance=5)
+        if db.refused > 0:
+            db.refuse_writes = False
+        if any(not row.live for row in db.rows.values()):
+            break
+    assert (db.refused > 0) == (writes == "refused_at_first")
+    first = min(db.rows.values(), key=lambda r: r.created_at)
+    assert first.state == "terminated"
+    assert first.failure is not None and first.failure.startswith("bootstrap: ")
+    assert "log\ufffdtail" in first.failure
+
+
+async def test_a_value_postgres_cannot_hold_is_not_kept_for_later_writes(
+    offline: Offline,
+) -> None:
+    manager, pod = await ready_pod(offline)
+    (tracked,) = manager._pods.values()
+    with pytest.raises(psycopg.DataError):
+        await manager._update(tracked, defer=True, public_ip="10.0.0.1\0")
+    assert not tracked.unsaved
+    assert await manager._terminate(tracked, by="manager")
+    assert offline.db.row(pod.pod_id).state == "terminated"
+
+
+async def test_a_failed_terminated_write_never_reopens_a_row_another_call_ended(
+    offline: Offline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two terminations of one pod (a failed renewal's and the tick's retry). The first
+    call's `terminated` UPDATE fails while the second call's waits for the row."""
+    db = offline.db
+    manager, pod = await ready_pod(offline)
+    (tracked,) = manager._pods.values()
+    calls, second = 0, asyncio.Event()
+    original = manager._terminated
+
+    async def terminated(*args: Any, **kw: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            second.set()  # it runs on to the row lock before anything else runs
+        await original(*args, **kw)
+
+    failed = False
+
+    async def fail_once(fn: Any, *args: Any, **kw: Any) -> Any:
+        nonlocal failed
+        if fn is store.update and kw.get("state") == "terminated" and not failed:
+            failed = True
+            await second.wait()
+            raise psycopg.OperationalError("the connection was dropped")
+        return await db.call(fn, *args, **kw)
+
+    monkeypatch.setattr(manager, "_terminated", terminated)
+    monkeypatch.setattr(manager, "_db_call", fail_once)
+    ended = await asyncio.gather(
+        manager._terminate(tracked, by="manager"), manager._terminate(tracked, by="manager")
+    )
+    assert failed
+    assert db.row(pod.pod_id).state == "terminated"
+    assert ended == [True, True]
+    assert not manager._pods

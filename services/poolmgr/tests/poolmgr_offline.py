@@ -2,8 +2,9 @@
 
 `OfflineDb` holds the `serving_pods` rows in memory and answers the manager's `_db_call`;
 with `refuse_writes` every UPDATE raises what a read-only Postgres raises, while reads go
-on. `OfflineRedis` has the few commands the manager sends. `Offline.start` does what
-`PoolManager.start()` does after it has its lock and connections (it runs the adoption).
+on. A string holding a NUL is refused as psycopg refuses it. `OfflineRedis` has the few
+commands the manager sends. `Offline.start` does what `PoolManager.start()` does after it
+has its lock and connections (it runs the adoption).
 
 Fixture: `offline` (import `offline_fixture` into the test module).
 """
@@ -98,6 +99,8 @@ class OfflineDb:
                 raise psycopg.errors.ReadOnlySqlTransaction(
                     "cannot execute UPDATE in a read-only transaction"
                 )
+            if any(isinstance(v, str) and "\0" in v for v in kw.values()):
+                raise psycopg.DataError("PostgreSQL text fields cannot contain NUL (0x00) bytes")
             self.rows[row_id] = replace(self.rows[row_id], **kw)
             return self.rows[row_id]
         if fn is store.insert_creating:
