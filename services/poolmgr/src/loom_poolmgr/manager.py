@@ -23,17 +23,21 @@ the bootstrap after it) runs as a task the tick does not wait for, so bootstraps
 parallel across models. A drain is advanced by the ticks (it needs no task): the pod
 leaves the pool hash at once, and is terminated on the first tick at least
 `2 x POOL_CACHE_TTL_S` later that sees `vllm:num_requests_running` = 0 (a failed
-`/metrics` read is "try again next tick"), or `drain_max_s` after the drain started.
+`/metrics` read is "try again next tick"), or `drain_max_s` after the drain started. Its
+lease is renewed only until then: if RunPod refuses the terminate, the pod's watchdog ends
+the pod within one lease, and the reaper sees its lease record go stale.
 
 **Failures** (§11 "Failure and restart rules"). A pod is lost only after two consecutive
 listings requested after its id was known leave it out, or a GET confirms it gone (or a
 listing shows it ERROR/EXITED/TERMINATED); a lost pod is terminated before its row is
 marked. A terminate RunPod refuses leaves the row `failed`, counted against
-`max_replicas` and spend, and is retried every tick. A row whose pod id is unknown (an
-ambiguous create, a create task that crashed or was stopped mid-way) stays `failed` and
-counted until a later listing shows no pod with its name, or the pod found by name is
-terminated. Any unexpected exception in a create task fails the row; a
-`creating`/`bootstrapping` row with no live task is failed by the next tick.
+`max_replicas` and spend, and is retried every tick. A row write Postgres refuses does not
+hold back a drain, a failure or a terminate: the manager goes on from memory and writes the
+row later; but a lease whose last renewal is not in the row is not renewed again. A row
+whose pod id is unknown (an ambiguous create, a create task that crashed or was stopped
+mid-way) stays `failed` and counted until a later listing shows no pod with its name, or
+the pod found by name is terminated. Any unexpected exception in a create task fails the
+row; a `creating`/`bootstrapping` row with no live task is failed by the next tick.
 
 **Demand** (§5 step 1): a live wake key `loom:pool:<model>:wake`, or a ready model with a
 request within `idle_stop_s` (0: never idle): one in flight on a pod's `/metrics`, or a
@@ -144,7 +148,7 @@ import secrets
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -428,11 +432,18 @@ class _Pod:
     # compares at `>=`.
     created: float = field(default=math.nan)
     drain_started: float | None = None
+    # Its drain is over: seen once with nothing in flight (out of routing, it gets no more).
+    drained: bool = False
     # A `ready` row a restarted manager is adopting (from before the pool hashes drop the
     # old replicas until its re-key, lease, health check and probe end either way).
     adopting: bool = False
     # The fetch of its logs before its termination (`pod_log_archive`), once started.
     logs_task: asyncio.Task[None] | None = None
+    # Row fields Postgres refused to store (`_update` with `defer`): already in `row`, and
+    # sent again with the pod's next UPDATE. The lock keeps one pod's UPDATEs in order, so
+    # a late one never writes an older state over a newer one.
+    unsaved: dict[str, Any] = field(default_factory=dict)
+    row_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def __post_init__(self) -> None:
         if math.isnan(self.created):
@@ -1172,13 +1183,15 @@ class PoolManager:
             log.error("admin rekey of pod %s failed: %s", pod.pod_id, _describe(e))
 
     async def _check_draining(self, pod: _Pod, now: float) -> None:
-        self._start_maintenance(pod, now)
-        if pod.state != "draining":
-            return
+        """One drain step. The lease is renewed only while the drain waits: once it is
+        over, a terminate RunPod keeps refusing must not hold off the pod's watchdog and
+        the reaper (a `failed` pod gets no renewals either)."""
+        await self._save(pod)
         elapsed = now - (pod.drain_started if pod.drain_started is not None else now)
         if elapsed < 2 * POOL_CACHE_TTL_S:
+            self._start_maintenance(pod, now)
             return
-        if elapsed < self.config.lifecycle.drain_max_s:
+        if elapsed < self.config.lifecycle.drain_max_s and not pod.drained:
             replica = pod.replica()
             if replica is not None:
                 assert self.http is not None
@@ -1187,14 +1200,18 @@ class PoolManager:
                 except httpx.HTTPError as e:
                     # Unknown, not zero: try again next tick, until drain_max_s.
                     log.info("draining pod %s: /metrics failed (%s)", pod.pod_id, _describe(e))
+                    self._start_maintenance(pod, now)
                     return
                 if m.requests_running > 0:
+                    self._start_maintenance(pod, now)
                     return
+                pod.drained = True
         log.info("pod %s (%s) drained after %.0f s: terminating", pod.pod_id, pod.model, elapsed)
         await self._terminate(pod, by=pod.drain_by, keep_state=True)
         await self._publish(pod.model, now)
 
     async def _retry_terminate(self, pod: _Pod) -> None:
+        await self._save(pod)
         if await self._terminate(pod, by=pod.terminate_by):
             await self._publish(pod.model, self.clock())
 
@@ -1315,7 +1332,7 @@ class PoolManager:
         pod.routable = False
         pod.drain_by = by
         pod.drain_started = now
-        await self._update(pod, state="draining", drain_started_at=_dt(now))
+        await self._update(pod, defer=True, state="draining", drain_started_at=_dt(now))
         await self._publish(pod.model, now)
 
     async def _spend_alerts(self, now: float, budget: _Budget) -> None:
@@ -1784,20 +1801,23 @@ class PoolManager:
         )
         pod.token = token
         pod.cert_not_after = issued.not_after.timestamp()
-        await self._update(pod, cert_not_after=issued.not_after)
+        await self._update(pod, defer=True, cert_not_after=issued.not_after)
 
     async def _renew_lease(self, pod: _Pod, now: float, *, strict: bool = False) -> bool:
         """serve_lease over SSH, then the lease record. `strict` (bootstrap) raises when
         the pod refuses; otherwise a failure is retried next tick, and the pod fails only
-        once its lease ends within 2 renewal periods."""
+        once its lease ends within 2 renewal periods. A renewal whose row write Postgres
+        refused is recorded before the next one is made; until then renewals fail."""
         lc = self.config.lifecycle
         assert pod.pod_id is not None
         epoch = int(now) + lc.lease_ttl_s
         try:
+            if "lease_until" in pod.unsaved:
+                await self._update(pod)
             await renew_on_pod(
                 self.pod_exec, self._target(pod), epoch, timeout_s=bootstrap.LEASE_CALL_TIMEOUT_S
             )
-        except (RemoteCommandError, OSError) as e:
+        except (RemoteCommandError, OSError, psycopg.Error) as e:
             self.metrics.lease_renewals.labels("error").inc()
             if strict:
                 raise
@@ -1806,7 +1826,10 @@ class PoolManager:
                 await self._fail(pod, "lease_renewal_failed", now=now)
             return False
         pod.lease_until = float(epoch)
-        await self._update(pod, lease_until=_dt(epoch))
+        await self._update(pod, defer=True, lease_until=_dt(epoch))
+        if "lease_until" in pod.unsaved:
+            self.metrics.lease_renewals.labels("error").inc()
+            return False
         try:
             await self.leases.put(
                 LeaseRecord(
@@ -1857,7 +1880,7 @@ class PoolManager:
         log.error("pod %s (%s) failed: %s", pod.pod_id or pod.row.pod_name, pod.model, failure)
         pod.routable = False
         self._count_failure(pod, failure, now)
-        await self._update(pod, state="failed", failure=failure[:500])
+        await self._update(pod, defer=True, state="failed", failure=failure[:500])
         await self._publish(pod.model, now)
         await self._terminate(pod, by="manager")
 
@@ -1872,7 +1895,8 @@ class PoolManager:
         """Terminate the pod (never stop) and mark its row `terminated`. When RunPod
         refuses, or the pod id is unknown and a pod may exist under the row's name, the
         row stays live (and counted against `max_replicas` and spend) as `failed` (or as
-        it is, with `keep_state`) and False is returned; ticks retry."""
+        it is, with `keep_state`) and False is returned; ticks retry. A row Postgres
+        refuses to write never holds back the terminate."""
         if pod.state == "terminated":
             return True
         pod.routable = False
@@ -1885,12 +1909,12 @@ class PoolManager:
             pod.pending_name = True
             pod.watch_seq = self._listing_seq
             if pod.state != "failed":
-                await self._update(pod, state="failed", **fields)
+                await self._update(pod, defer=True, state="failed", **fields)
             return False
         if pod_id is not None and not self._logs_kept(pod, by):
             # Its logs are being fetched (a task): terminated on a later tick.
             if not keep_state and pod.state != "failed":
-                await self._update(pod, state="failed", **fields)
+                await self._update(pod, defer=True, state="failed", **fields)
             return False
         if pod_id is not None:
             try:
@@ -1898,9 +1922,16 @@ class PoolManager:
             except ProviderError as e:
                 log.error("terminating pod %s failed (retried next tick): %s", pod_id, e)
                 if not keep_state and pod.state != "failed":
-                    await self._update(pod, state="failed", **fields)
+                    await self._update(pod, defer=True, state="failed", **fields)
                 return False
-        await self._terminated(pod, by=by, failure=failure)
+        try:
+            await self._terminated(pod, by=by, failure=failure)
+        except psycopg.Error as e:
+            # `failed` in memory: the next tick terminates again (a pod already gone is
+            # fine) and writes the row, unless another call has recorded the end meanwhile.
+            log.error("the end of pod %s is not recorded (retried): %s", pod_id, _describe(e))
+            await self._update(pod, defer=True, state="failed", **fields)
+            return pod.state == "terminated"
         return True
 
     def _logs_kept(self, pod: _Pod, by: TerminatedBy) -> bool:
@@ -2167,6 +2198,7 @@ class PoolManager:
         now = self.clock()
         await self._update(
             pod,
+            defer=True,
             public_ip=endpoints.ip,
             proxy_port=endpoints.proxy_port,
             ssh_port=endpoints.ssh_port,
@@ -2220,8 +2252,37 @@ class PoolManager:
         async with self._db.connection() as conn:
             return await fn(conn, *args, **kw)
 
-    async def _update(self, pod: _Pod, **fields: Any) -> None:
-        pod.row = await self._db_call(store.update, pod.row.id, **fields)
+    async def _update(self, pod: _Pod, *, defer: bool = False, **fields: Any) -> None:
+        """Write `fields` (and any unsaved ones) to the pod's row. When Postgres refuses:
+        raise, or with `defer` keep them in memory as if written and send them again with
+        the next UPDATE. A value Postgres cannot hold (DataError) always raises: kept, it
+        would block every later write of the row. A `terminated` row keeps its state."""
+        if isinstance(failure := fields.get("failure"), str):
+            # An engine's log tail may hold a NUL, which Postgres text cannot.
+            fields["failure"] = failure.replace("\0", "\ufffd")
+        async with pod.row_lock:
+            fields = {**pod.unsaved, **fields}
+            if pod.state == "terminated":
+                fields.pop("state", None)
+            if not fields:
+                return
+            try:
+                pod.row = await self._db_call(store.update, pod.row.id, **fields)
+            except psycopg.Error as e:
+                if not defer or isinstance(e, psycopg.DataError):
+                    raise
+                log.error(
+                    "the row of %s is not written (retried): %s", pod.row.pod_name, _describe(e)
+                )
+                pod.unsaved = fields
+                pod.row = replace(pod.row, **fields)
+            else:
+                pod.unsaved = {}
+
+    async def _save(self, pod: _Pod) -> None:
+        """Try again to write what Postgres refused, if anything."""
+        if pod.unsaved:
+            await self._update(pod, defer=True)
 
 
 def _counts(failure: str) -> bool:
