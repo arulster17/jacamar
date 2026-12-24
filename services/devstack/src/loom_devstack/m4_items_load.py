@@ -12,17 +12,18 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   judged by `m4_c10_judge`: the gateway path against the bare arm B with its RTT term and
   §9 Q3's 10 ms (c), the direct path against B with its raw RTT (a) (the package's
   allowances, approved 2026-12-13; the Lab row information only), the gateway path
-  against the direct path + 10 ms (b), each request's time outside the pod round trip,
-  gateway within 10 ms of direct at p95 (c2, §9 Q14), connection reuse per pair (r). §9
-  Q11 ("A miss is a fail"): a product event (the gateway CPU-bound, restarted, reloading
-  its certificate or not answering its metrics, the pod changed, gateway 5xx, a stall or
-  compile sign in a bare window) or a rule missed on valid
-  inputs is a miss and fails C10; an attempt whose test client fell behind, whose
-  `acceptance` container sat at its CPU limit or that misses a measurement is invalid,
-  and only that is re-run, once; c2 without its per-request data, or (a) and (c) not
-  measured for a bare-arm reason, is not run (C10 NOT RUN). Both paths' preflights run
-  first, each once. C10 writes a records file beside the report (`write_records`): every
-  request's client times and a docker-stats timeline.
+  against the direct path + 10 ms in the shared windows (b), each request's time outside
+  the pod round trip, gateway within 10 ms of direct at p95 (c2, §9 Q14), connection reuse
+  per pair (r). §9 Q11 ("A miss is a fail"): a product event (the gateway CPU-bound,
+  restarted, reloading its certificate or not answering its metrics, in a gateway or
+  shared window, the pod changed, a shared window that did not run, gateway 5xx, a stall
+  or compile sign in a bare window) or a rule missed on valid inputs is a miss and fails
+  C10; an attempt whose test client fell behind, whose `acceptance` container sat at its
+  CPU limit or that misses a measurement is invalid, and only that is re-run, once; (b)
+  without its shared windows, c2 without its per-request data, or (a) and (c) not measured
+  for a bare-arm reason, is not run (C10 NOT RUN). Both paths' preflights run first, each
+  once. C10 writes a records file beside the report (`write_records`): every request's
+  client times and a docker-stats timeline.
   The same-pod bare arm B (the owner's decision of 2026-12-12T18:42Z that rules (a) and (c)
   are to be judged against "a bare-engine arm on the same pod (the note's choice 3 arm:
   loopback client on the pod, the Lab's request body)"): every paid C10 also runs B in each
@@ -37,11 +38,12 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   After each repetition's three windows runs one shared window (`shared_rep`; the owner's
   decision of 2026-12-24): one client process in the poolmgr container (`m4_c10_direct`,
   mode `c10-shared`) sends a trace of its own to both paths at once, twice, and in the
-  second pass each measured request takes the other path. Its facts are recorded
-  (`attempt["shared"]`, the records file's paths `shared-gateway` and `shared-direct`) and
-  not judged yet: rule (b) still reads the separate windows. The 70B has no shared set, so
-  no shared window. A shared client that failed, printed no figure or started late fails
-  C10, as the gateway path's client does. The rehearsal runs one, after its pair.
+  second pass each measured request takes the other path. Rule (b) reads these windows and
+  no other (`m4_c10_judge.judge_shared`; `attempt["shared"]`, the records file's paths
+  `shared-gateway` and `shared-direct`). The 70B has no shared set, so no shared window:
+  its (b) is not run, never a pass. A shared client that failed, printed no figure or
+  started late fails C10, as the gateway path's client does. The rehearsal runs one, after
+  its pair.
 - C8 (§5 "RTT"): `loom_gateway_upstream_rtt_seconds` per replica over C10's gateway
   windows (C10 snapshots the histogram at each window's start and end and hands the deltas
   over in `ctx.shared["c10_rtt"]`), the direct path's raw min_rtt samples
@@ -289,11 +291,15 @@ GATEWAY_IDLE_S = 65.0
 # start lead and the overhead before it cover the rest). The owner's yes of 2026-12-24 to
 # the new time box and plan rests on it.
 SHARED_WAIT_PLANNED_S = 60.0
-# What the report says of the shared windows until the judge reads them.
-SHARED_NOT_JUDGED = (
-    "recorded, not judged: rule (b) is judged from the separate gateway and direct windows"
+# What the report says of the shared windows.
+SHARED_JUDGED = (
+    "judged: rule (b) reads the shared windows only; every other rule reads the separate"
+    " gateway, direct and bare windows"
 )
-NO_SHARED_WINDOW = "no shared window: this phase has no shared request set"
+SHARED_NOT_GATED = "rule (b)'s form reads the shared window; recorded, not gated, in the rehearsal"
+NO_SHARED_WINDOW = (
+    "no shared window: this phase has no shared request set, so rule (b) is not run (never a pass)"
+)
 # C10's same-pod bare arm B (`m4_c10_bare`, the owner's decision of 2026-12-12T18:42Z; its
 # allowances and validity numbers, approved 2026-12-13, are `m4_c10_judge`'s only).
 # Its client runs on the pod over the manager's SSH (`m4_pod_checks pod-bare`), from the
@@ -1471,14 +1477,8 @@ def judge_outcome(
     went through the gateway, so its RTT and overhead histograms are its own and its
     docker-stats record must be complete. `send_lag_max_ms`: the send-lag p99 limit (the
     bare arm's is `m4_c10_judge.BARE_SEND_LAG_P99_MS`)."""
-    invalid: list[str] = []
+    invalid = judge.client_behind(saturated, lag_p99, send_lag_max_ms)
     product: list[str] = []
-    if saturated > 0:
-        invalid.append(f"client_saturated_count {saturated} > 0")
-    if lag_p99 is None:
-        invalid.append("no send-lag samples: whether the client fell behind is not measured")
-    elif lag_p99 > send_lag_max_ms:
-        invalid.append(f"send lag p99 {lag_p99:.1f} ms > {send_lag_max_ms:g} ms")
     cpu: dict[str, dict[str, Any]] = {}
     by_name: dict[str, list[float]] = {}
     mem: dict[str, int] = {}
@@ -2367,7 +2367,8 @@ def shared_rep(
     "shared") loads both paths at once, watched by one observer as a gateway repetition is.
     Returns each path's summary and the window's record. The record holds facts, no
     verdict: what a gateway repetition's observer would call a product event or a missing
-    measurement is listed under `observer`, and nothing reads it yet.
+    measurement is listed under `observer`, and the judge reads it there
+    (`m4_c10_judge.shared_checks`, `judge_shared`).
 
     A client that failed, was stopped, printed no figure (`SHARED_REQUIRED`,
     `SHARED_WINDOW_REQUIRED`) or started late fails C10, as the gateway path's client does
@@ -3674,6 +3675,18 @@ def c2_pooled(values: dict[str, list[list[float]]]) -> dict[str, Any]:
     return out
 
 
+def shared_note(ctx: SessionCtx, shared: Sequence[SharedPlan]) -> str:
+    if not shared:
+        return NO_SHARED_WINDOW
+    return SHARED_NOT_GATED if ctx.rehearsal else SHARED_JUDGED
+
+
+def shared_shape_lost(index: int) -> str:
+    return (
+        f"shared window {index}: the mock engine's 8B C10 shape was not confirmed over the window"
+    )
+
+
 def run_attempt(
     ctx: SessionCtx,
     plans: list[RepPlan],
@@ -3692,15 +3705,15 @@ def run_attempt(
 
     After plan i's windows runs the i-th of the `shared` windows, at least `GATEWAY_IDLE_S`
     after the last gateway load request; so does the first gateway repetition of a re-run,
-    which follows a shared window. Their records go to `attempt["shared"]`, not judged
-    (`attempt["shared_note"]` says so, or that there is none)."""
+    which follows a shared window. Their records go to `attempt["shared"]`, and rule (b)
+    reads them (`attempt["shared_note"]` says so, or that there is none)."""
     bare = bare_arm(ctx)
     attempt: dict[str, Any] = {
         "reason": reason,
         "reps": [],
         "order": [],
         "shared": [],
-        "shared_note": SHARED_NOT_JUDGED if shared else NO_SHARED_WINDOW,
+        "shared_note": shared_note(ctx, shared),
     }
     ctx.shared["c10_oop_values"] = {"gateway": [], "direct": []}
     ctx.shared["c10_attempt_no"] = int(ctx.shared.get("c10_attempt_no", -1)) + 1
@@ -3710,6 +3723,8 @@ def run_attempt(
     b_by_rep: dict[int, RunSummary] = {}
     b_docs: list[dict[str, Any]] = []
     b_pods: list[str | None] = []
+    s_sums: list[dict[str, RunSummary]] = []  # rule (b)'s figures, unrounded
+    s_pods: list[str | None] = []
     rtts: list[Hist] = []
     raw_req: list[float] = []
     raw_conn: list[float] = []
@@ -3768,12 +3783,16 @@ def run_attempt(
                 f" {sp.window.duration_s:g} s at {sp.window.rate_req_s:g} req/s together"
             )
             attempt["order"].append(f"{SHARED_PATH} {sp.window.rep}")
+            s_pods.append(None if rep is None else str(rep.get("id")))
             mock_start = None if mock_pod is None else mock_rep_start(ctx, str(mock_pod))
-            _, sdoc = shared_rep(ctx, sp, key, rep, gpus, index=i, after_rep=rp.rep)
+            s_sum, sdoc = shared_rep(ctx, sp, key, rep, gpus, index=i, after_rep=rp.rep)
             if mock_pod is not None:
                 sdoc["mock_clock"] = mock_rep_end(ctx, str(mock_pod), mock_start)
+                if not sdoc["mock_clock"]["shape_held"]:
+                    attempt.setdefault("invalid_attempt", []).append(shared_shape_lost(i))
+            s_sums.append({str(p): x for p, x in s_sum.items()})
             attempt["shared"].append(sdoc)
-    every_pod = pods + b_pods  # every arm's: the pod changed or missing is a product event
+    every_pod = pods + b_pods + s_pods  # every arm's: the pod changed or missing is a product event
     if None in every_pod or len(set(every_pod)) > 1:
         attempt["product_events"] = [
             f"the ready pod changed within the attempt ({', '.join(str(p) for p in every_pod)})"
@@ -3795,6 +3814,7 @@ def run_attempt(
         lab=lab,
         rehearsal=ctx.rehearsal,
         bare=bare_inputs(ctx, plans, attempt, b_by_rep, b_docs) if bare else None,
+        shared_summaries=s_sums,
     )
     attempt["bare"] = bare_record(ctx, bare, attempt, b_sum, b_docs, b_pods, lab)
     if ctx.rehearsal:
@@ -3931,20 +3951,69 @@ def _rep_figures(reps: Sequence[dict[str, Any]], path: str) -> dict[str, Any]:
     return out
 
 
+def shared_like_for_like(w: dict[str, Any]) -> dict[str, Any]:
+    """A shared window's entry in the forms' `like_for_like.pairs`, with a pair's fields:
+    the reasons that only make (b) easier under `b_easier`, every other reason its checks
+    found under `b_invalid` (a path over the error limit too), and there the mock engine's
+    lost shape."""
+    checks = w.get("checks") or {}
+    found = [f for c in checks.values() for f in c["found"]]
+    easier = [f["why"] for f in found if f["effect"] == judge.EASIER]
+    invalid = [f["why"] for f in found if f["effect"] != judge.EASIER]
+    if (checks.get("V6") or {}).get("ok") is False:
+        invalid.append(f"shared window {w.get('index')}: a path's requests not ok over the limit")
+    if (w.get("mock_clock") or {}).get("shape_held") is not True:
+        invalid.append(shared_shape_lost(w["index"]))
+    paths = {p: w.get(p) or {} for p in (GATEWAY, DIRECT)}
+    return {
+        "rep": f"{SHARED_PATH} {w.get('rep')}",
+        "loop_lag_p99_ms": {p: (v.get("loop_lag_ms") or {}).get("p99") for p, v in paths.items()},
+        "cached_prompt_fraction": {p: v.get("cached_prompt_fraction") for p, v in paths.items()},
+        "b_easier": easier,
+        "b_invalid": invalid,
+    }
+
+
+def shared_figures(w: dict[str, Any]) -> dict[str, Any]:
+    """A shared window's figures in the forms: per path the TTFT p95, per pass too, and the
+    p95 outside the pod round trip; its mock step clock; which checks held."""
+    out: dict[str, Any] = {
+        "index": w.get("index"),
+        "rep": w.get("rep"),
+        "ran": w.get("ran"),
+        "mock_clock": w.get("mock_clock"),
+        "checks_ok": {v: c["ok"] for v, c in (w.get("checks") or {}).items()},
+    }
+    for path in (GATEWAY, DIRECT):
+        fig = w.get(path) or {}
+        oop = fig.get("out_of_pod") or {}
+        out[path] = {
+            "ttft_p95_ms": fig.get("ttft_p95_ms"),
+            "pass_ttft_p95_ms": fig.get("pass_ttft_p95_ms"),
+            "out_of_pod_p95_ms": (oop.get("ms") or {}).get("p95"),
+        }
+    return out
+
+
 def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
     """§3 step 1, §5 "The rehearsal's C10": the rehearsal's (b) form and c2 form with
     their inputs, as the paid C10's code computed them (`m4_c10_judge.judge_attempt`),
     recorded, not gated (PR #92: a rehearsal label never says pass for a check not made;
     whether the rehearsal gates them is the user's decision, not made). (b): each path's
-    TTFT p95, per repetition and combined as the paid C10 combines them, and the gateway's
-    minus the direct path's. c2: each path's p95 outside the pod round trip, per repetition
-    (with its population and joined count) and combined, and the difference. The pooled
-    form (every request in one p95 per path) is information only, as in the paid C10. (a)
-    and (c) need the bare arm: their labels say not measured. With them: which attempt they
-    come from (`attempt`, from 0), its verdict and invalid reasons; each repetition's loop
-    lag p99, prefix-cache share and mock step clock (`mock_clock`); and `like_for_like`,
-    what the paid C10's like-for-like guards on (b) (loop-lag asymmetry, prefix-cache
-    shares, `m4_c10_judge.b_guards`) would have said of each pair, never applied here."""
+    TTFT p95 in the shared window, and the gateway's minus the direct path's; beside it
+    (b)'s form until 2026-12-24, the same from the separate pair (`separate_windows`). c2:
+    each path's p95 outside the pod round trip in the separate pair, per repetition (with
+    its population and joined count) and combined, and the difference. The pooled form
+    (every request in one p95 per path) is information only, as in the paid C10. (a) and (c)
+    need the bare arm: their labels say not measured. With them: which attempt they come
+    from (`attempt`, from 0), its verdict and invalid reasons; each repetition's and the
+    shared window's loop lag p99, prefix-cache share and mock step clock (`mock_clock`); and
+    `like_for_like`, whose `pairs` hold an entry for the pair, which c2 reads (what the paid
+    C10's loop-lag and cache guards would have said, `m4_c10_judge.pair_guards`, never
+    applied here), and one for the shared window, which (b) reads (every reason its checks
+    found, applied here or not, and its mock engine's lost shape). Both entries have the
+    same fields, so a reader of the list sees an invalid shared window as it sees an
+    invalid pair."""
     gates = attempt.get("gates") or {}
     est = attempt.get("estimates") or {}
     reps = attempt.get("reps") or []
@@ -3956,23 +4025,27 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
     def diff(g: float | None, d: float | None) -> float | None:
         return None if g is None or d is None else round(g - d, 3)
 
-    g_ttft = mean((est.get("gateway") or {}).get("ttft_p95_ms"))
-    d_ttft = mean((est.get("direct") or {}).get("ttft_p95_ms"))
+    b = gates.get("b") or {}
+    g_ttft = float(b["value"]) if isinstance(b.get("value"), int | float) else None
+    d_ttft = float(b["direct"]) if isinstance(b.get("direct"), int | float) else None
+    separate_g = mean((est.get("gateway") or {}).get("ttft_p95_ms"))
+    separate_d = mean((est.get("direct") or {}).get("ttft_p95_ms"))
     c2 = gates.get("c2") or {}
     g2 = float(c2["value"]) if isinstance(c2.get("value"), int | float) else None
     d2 = float(c2["direct"]) if isinstance(c2.get("direct"), int | float) else None
     lfl_pairs = []
     for p in attempt.get("pairs") or []:
-        guards = p.get("b_guards") or {}
+        guards = p.get("c2_guards") or {}
         lfl_pairs.append(
             {
                 "rep": p.get("rep"),
                 "loop_lag_p99_ms": p.get("loop_lag_p99_ms"),
                 "cached_prompt_fraction": p.get("cached_prompt_fraction"),
-                "b_easier": list(guards.get("b_easier") or []),
-                "b_invalid": list(guards.get("b_invalid") or []),
+                "b_easier": list(guards.get("c2_easier") or []),
+                "b_invalid": list(guards.get("c2_invalid") or []),
             }
         )
+    lfl_pairs += [shared_like_for_like(w) for w in attempt.get("shared") or []]
     return {
         "gated": False,
         "label": judge.NOT_GATED,
@@ -3982,23 +4055,34 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
         "like_for_like": {
             "applied": False,
             "note": (
-                "the paid C10's like-for-like guards on (b) and c2 (the loop-lag asymmetry,"
-                f" {judge.LOOP_LAG_ASYM_MS:g} ms; prefix-cache share above"
+                "the separate pair's entry (c2's): the paid C10's loop-lag guard"
+                f" ({judge.LOOP_LAG_ASYM_MS:g} ms) and prefix-cache guards (a share above"
                 f" {judge.CACHE_FRACTION_MAX:g} or a gateway-minus-direct gap above"
-                f" {judge.CACHE_FRACTION_GAP:g}), as they would have read each pair; not"
-                " applied in the rehearsal: a non-empty list means the pair's (b) and c2"
-                " were not like-for-like by the paid rule"
+                f" {judge.CACHE_FRACTION_GAP:g}), as they would have read it, not applied in"
+                " the rehearsal; the shared window's entry ((b)'s): every reason its checks"
+                " V1 to V12 found, those not applied in the rehearsal (V7, V10) too; a"
+                " non-empty list means that (b) or c2 was not measured as the paid rule asks"
             ),
             "pairs": lfl_pairs,
         },
         "budget_ms": judge.GATEWAY_BUDGET_MS,
         "reps": {"gateway": _rep_figures(reps, "gateway"), "direct": _rep_figures(reps, "direct")},
+        "shared": [shared_figures(w) for w in attempt.get("shared") or []],
         "b": {
             "rule": judge.RULES["b"],
             "label": rules.get("b"),
             "gateway_ttft_p95_ms": g_ttft,
             "direct_ttft_p95_ms": d_ttft,
             "diff_ms": diff(g_ttft, d_ttft),
+            "source": "the shared window",
+            "errors": b.get("errors"),
+            "not_run": b.get("not_run"),
+            "separate_windows": {
+                "judged": False,
+                "gateway_ttft_p95_ms": separate_g,
+                "direct_ttft_p95_ms": separate_d,
+                "diff_ms": diff(separate_g, separate_d),
+            },
         },
         "c2": {
             "rule": judge.RULES["c2"],
@@ -4174,12 +4258,10 @@ def _c10(ctx: SessionCtx, res: ItemResult) -> None:
         gpus=gpus,
         lab=None if lab is None else lab.to_json(),
         rules=judge.RULES,
-        shared_windows=shared_numbers(sset, shared),
+        shared_windows=shared_numbers(ctx, sset, shared),
     )
-    if shared:
-        res.notes.append(f"{len(shared)} shared window(s) an attempt: {SHARED_NOT_JUDGED}")
-    else:
-        res.notes.append(NO_SHARED_WINDOW)
+    note = shared_note(ctx, shared)
+    res.notes.append(f"{len(shared)} shared window(s) an attempt: {note}" if shared else note)
     res.notes.append(
         "histogram quantiles (the engine's, the gateway's overhead and RTT) are interpolated"
         " inside their buckets and only their means are exact; none decides a verdict: (c)'s"
@@ -4199,15 +4281,17 @@ def _c10(ctx: SessionCtx, res: ItemResult) -> None:
             restore_mock_shape(ctx, res, shape)
 
 
-def shared_numbers(sset: SharedSet | None, shared: Sequence[SharedPlan]) -> dict[str, Any]:
+def shared_numbers(
+    ctx: SessionCtx, sset: SharedSet | None, shared: Sequence[SharedPlan]
+) -> dict[str, Any]:
     """What C10's report says of its shared windows as a whole."""
     if sset is None or not shared:
         return {"run": False, "why": NO_SHARED_WINDOW}
     w = shared[0].window
     return {
         "run": True,
-        "judged": False,
-        "note": SHARED_NOT_JUDGED,
+        "judged": not ctx.rehearsal,
+        "note": shared_note(ctx, shared),
         "request_set_sha256": sset.info.get("sha256"),
         "assignment": ASSIGNMENT,
         "traces": [s.window.rep for s in shared],
@@ -4262,6 +4346,11 @@ def _c10_measure(
     if ctx.rehearsal:
         res.numbers["rehearsal"] = rehearsal_numbers(attempts)
     valid = [a for a in attempts if a["verdict"] != "invalid"]
+    # Beside C10's verdict, whatever it is, in a note of its own: a failure's text may be cut.
+    shown = valid[0] if valid else attempts[-1]
+    separate = judge.separate_form_line(shown)
+    if separate:
+        res.notes.append(f"C10 {shown['verdict']}; {separate}")
     if outcome == "not measured":
         res.numbers["verdict"] = "not measured"
         reasons = sorted(
@@ -4299,7 +4388,8 @@ def _c10_measure(
     if final["verdict"] == judge.NOT_RUN:
         why = judge.not_run_reasons(final)
         raise NotRun(
-            "C10 not run: rule c2's per-request data missing or not joined, or rules (a) and"
+            "C10 not run: rule (b)'s shared windows not run or not complete, rule c2's"
+            " per-request data missing or not joined, or rules (a) and"
             f" (c) not measured for a bare-arm reason ({'; '.join(why[:5])}); never a pass"
         )
     check(

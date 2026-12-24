@@ -17,6 +17,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import devstack_m4_c10_bare_cases as cases
+import devstack_m4_shared_cases as shared
 import numpy as np
 import pytest
 from devstack_m4_c10_kit import REPO, run_c10, setup
@@ -69,15 +70,18 @@ def judged(
         else [path_rep(p, n) for n in range(3) for p in ("direct", "gateway")]
     }
     raw = judge.rtt_raw([] if r_raw is None else [r_raw] * 5, [])
+    g_sum = [summary(g_ms / 1000, **(g or {}))] * 3
+    d_sum = [summary(d_ms / 1000, **(d or {}))] * 3
     judge.judge_attempt(
         a,
-        [summary(g_ms / 1000, **(g or {}))] * 3,
-        [summary(d_ms / 1000, **(d or {}))] * 3,
+        g_sum,
+        d_sum,
         rtt_hist_p95_ms=r_hist,
         raw_rtt=raw,
         lab=lab,
         rehearsal=rehearsal,
         bare=bare,
+        shared_summaries=shared.mirrored(a, g_sum, d_sum, rehearsal=rehearsal),
     )
     return a
 

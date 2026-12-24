@@ -1,6 +1,9 @@
 """C10's gates and verdict (`m4_c10_judge`, docs/phase1-m4-spec.md §4 C10, §9 Q10), as pure
 functions of what an attempt measured: (a) the direct path against the same-pod bare arm
-B with its raw RTT, (b) the gateway path within 10 ms of the direct path, (c) the gateway
+B with its raw RTT, (b) the gateway path within 10 ms of the direct path (in the shared
+windows since the owner's decision of 2026-12-24: here they hold the separate windows' own
+figures, `devstack_m4_shared_cases.mirrored`; their source and their checks are
+`test_devstack_m4_c10_shared_rule.py`'s), (c) the gateway
 path against B with its RTT term and §9 Q3's 10 ms, (r) connection reuse per pair; the
 like-for-like invalid rules; the verdict order and the strictness it guarantees (every part
 of C10 but the Lab-row terms of (a) and (c), which the owner replaced by B on 2026-12-12,
@@ -25,6 +28,7 @@ from typing import Any
 
 import devstack_m4_c10_bare_cases as cases
 import devstack_m4_c10_old_rule as old_rule
+import devstack_m4_shared_cases as shared
 import numpy as np
 import pytest
 from devstack_m4_c10_kit import PROFILE, REPO, records, run_c10, setup
@@ -106,15 +110,18 @@ def attempt(
     if bare is DEFAULT:  # the rehearsal has no bare arm; a paid attempt B for every rep
         bare = None if rehearsal else cases.arm(reps=max(r["rep"] for r in a["reps"]) + 1)
     raw = judge.rtt_raw([] if r_raw is None else [r_raw] * 5, [])
+    g_sum = [summary(g_ttft / 1000, fail=g_fail)] * 3
+    d_sum = [summary(d_ttft / 1000, tpot_s=d_tpot, tokens=d_tokens)] * 3
     judge.judge_attempt(
         a,
-        [summary(g_ttft / 1000, fail=g_fail)] * 3,
-        [summary(d_ttft / 1000, tpot_s=d_tpot, tokens=d_tokens)] * 3,
+        g_sum,
+        d_sum,
         rtt_hist_p95_ms=r_hist,
         raw_rtt=raw,
         lab=lab,
         rehearsal=rehearsal,
         bare=bare,
+        shared_summaries=shared.mirrored(a, g_sum, d_sum, rehearsal=rehearsal),
     )
     return a
 
@@ -179,7 +186,8 @@ def facts_attempt(
     if current:
         judge.judge_attempt(a, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
                             rehearsal=False,
-                            bare=neutral_bare() if bare is DEFAULT else bare)  # fmt: skip
+                            bare=neutral_bare() if bare is DEFAULT else bare,
+                            shared_summaries=fact_shared(a, g_ttft))  # fmt: skip
         # No per-request tables here (no `a_ttft` record): (a)'s TTFT reads D as measured,
         # exactly the path's figure (a)'s new-connection term never moves these loops.
         gate_a = a["gates"].get("a")
@@ -234,6 +242,15 @@ def fact_summaries(
     g_sum = [SUMMARY_CACHE[(g_ttft, g_fail)]] * 3
     d_sum = [] if facts["direct_failed"] else [SUMMARY_CACHE[(TTFT_D[g_ttft], d_fail)]] * 3
     return g_sum, d_sum
+
+
+def fact_shared(a: dict[str, Any], g_ttft: float) -> list[Any]:
+    """The shared windows of a facts case: (b)'s same two figures, every check holding. So
+    the loops compare what the current rule makes of the figures the old (b) read; which
+    windows they come from is the owner's decision of 2026-12-24, by name, with its own test
+    (`test_devstack_m4_c10_shared_rule.py`)."""
+    g, d = SUMMARY_CACHE[(g_ttft, 0)], SUMMARY_CACHE[(TTFT_D[g_ttft], 0)]
+    return shared.mirrored(a, [g] * 3, [d] * 3)
 
 
 def without_error_facts(facts: dict[str, bool]) -> bool:
@@ -317,6 +334,9 @@ def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms
     allowance of 20 ms (decision A,
     `test_the_pod_hop_allowance_is_exempt_by_the_owners_decision_a_only`) and the noise
     rule (decision B, item 1, `test_the_noise_rule_is_exempt_by_the_owners_decision_b1_only`).
+    So is the source of (b)'s figures, the shared windows (the owner's decision of
+    2026-12-24, `test_rule_b_s_source_is_exempt_by_the_owners_decision_of_2026_12_24_only`
+    in `test_devstack_m4_c10_shared_rule.py`): here they hold the figures the old (b) reads.
     Every case here has three identical repetitions, so every term's noise is 0 and no
     miss is inconclusive: the relation below is unchanged by B1, and the loop asserts it."""
     pairs = set()
@@ -546,7 +566,9 @@ def test_the_lab_terms_are_exempt_by_the_owners_decision_only() -> None:
                                    raw_rtt=raw, lab=LAB, rehearsal=False)  # fmt: skip
         else:
             judge.judge_attempt(a, [slow[g]] * 3, [slow[d]] * 3, rtt_hist_p95_ms=10.0,
-                                raw_rtt=raw, lab=LAB, rehearsal=False, bare=b)  # fmt: skip
+                                raw_rtt=raw, lab=LAB, rehearsal=False, bare=b,
+                                shared_summaries=shared.mirrored(a, [slow[g]] * 3,
+                                                                 [slow[d]] * 3))  # fmt: skip
         return a
 
     assert judged_by(True, 440.0, 436.0)["verdict"] == "miss"
@@ -593,10 +615,12 @@ def _spread_attempt(d_ms: tuple[float, float, float]) -> dict[str, Any]:
     """A paid attempt whose direct repetitions differ (TTFT p95 `d_ms`), the gateway path 3
     ms above each, against B 290 ms (a)'s bound 331 ms; (c)'s RTT term 30 ms (bound 350)."""
     a: dict[str, Any] = {"reps": [rep(p, n) for n in range(3) for p in ("direct", "gateway")]}
+    g_sum, d_sum = [summary((x + 3.0) / 1000) for x in d_ms], [summary(x / 1000) for x in d_ms]
     judge.judge_attempt(
-        a, [summary((x + 3.0) / 1000) for x in d_ms], [summary(x / 1000) for x in d_ms],
+        a, g_sum, d_sum,
         rtt_hist_p95_ms=30.0, raw_rtt=judge.rtt_raw([21.0] * 5, []), lab=LAB,
         rehearsal=False, bare=cases.arm(reps=3),
+        shared_summaries=shared.mirrored(a, g_sum, d_sum),
     )  # fmt: skip
     return a
 
@@ -685,9 +709,11 @@ def newconn_attempt(d_ttft: float, g_ttft: float = 370.0, **table_kw: Any) -> di
             t = newconn_table(d_sum.ttft_ms.n, d_ttft, **table_kw)
             r["a_ttft"] = judge.direct_a_ttft(t, d_sum.ttft_ms.p95, d_sum.ttft_ms.n)
     a: dict[str, Any] = {"reps": reps}
-    judge.judge_attempt(a, [summary(g_ttft / 1000)] * 3, [d_sum] * 3, rtt_hist_p95_ms=70.0,
+    g_sum = summary(g_ttft / 1000)
+    judge.judge_attempt(a, [g_sum] * 3, [d_sum] * 3, rtt_hist_p95_ms=70.0,
                         raw_rtt=judge.rtt_raw([21.0] * 5, []), lab=LAB, rehearsal=False,
-                        bare=cases.arm(reps=3))  # fmt: skip
+                        bare=cases.arm(reps=3),
+                        shared_summaries=shared.mirrored(a, [g_sum] * 3, [d_sum] * 3))  # fmt: skip
     return a
 
 
@@ -847,7 +873,10 @@ def test_a_pass_on_both_paths() -> None:
     a = attempt(300.0, 295.0)
     assert a["verdict"] == "pass", a["misses"]
     assert a["misses"] == [] and a["observations"] == []
-    assert a["gates"]["b"] == {"value": 300.0, "bound": 305.0, "pass": True, "gated": True}
+    b = a["gates"]["b"]
+    assert {k: b[k] for k in ("value", "bound", "direct", "pass", "gated", "windows")} == {
+        "value": 300.0, "bound": 305.0, "direct": 295.0, "pass": True, "gated": True, "windows": 3,
+    }  # fmt: skip
 
 
 def test_a_misses_while_b_and_c_pass() -> None:
@@ -970,9 +999,17 @@ def test_an_old_rule_miss_stays_a_miss_when_the_direct_path_is_also_invalid() ->
 
 
 def test_old_invalid_wins_over_a_miss() -> None:
-    reps = [rep(p, n, invalid=["client_saturated_count 1 > 0"] if p == "gateway" else None)
+    """The gateway client's invalid input: (c)'s and c2's misses on it are invalid. (b) reads
+    the shared windows' own client, so its miss there stands."""
+    reps = [rep(p, n, oop=50.0 if p == "gateway" else None,
+                invalid=["client_saturated_count 1 > 0"] if p == "gateway" else None)
             for n in range(3) for p in ("direct", "gateway")]  # fmt: skip
-    assert attempt(500.0, 295.0, reps=reps)["verdict"] == "invalid"
+    a = attempt(304.0, 295.0, reps=reps, r_hist=-20.0)
+    assert a["gates"]["c"]["ttft_p95_ms"]["pass"] is a["gates"]["c2"]["pass"] is False
+    assert a["rules"]["c"] == a["rules"]["c2"] == "invalid" and a["rules"]["b"] == "pass"
+    assert a["verdict"] == "invalid"
+    b = attempt(500.0, 295.0, reps=reps)
+    assert b["rules"]["b"] == "miss" and b["verdict"] == "miss"
 
 
 @pytest.mark.parametrize(
@@ -1043,34 +1080,34 @@ def test_the_rehearsal_gates_errors_and_reuse_and_records_b() -> None:
     assert only_gateway["verdict"] == "invalid"
 
 
-def test_the_rehearsal_records_what_the_paid_b_guards_would_say_and_never_applies_them() -> None:
-    """(b)'s like-for-like guards (loop-lag asymmetry, prefix-cache shares): in the
-    rehearsal they are evaluated for the record only (the pair's `b_guards`), with the
-    same reasons the paid C10 would give, and never enter the verdict; the paid C10's
-    lists and pair records are as before (no `b_guards`)."""
+def test_the_rehearsal_records_what_the_paid_c2_guards_would_say_and_never_applies_them() -> None:
+    """The separate pair's like-for-like guards (loop-lag asymmetry, prefix-cache shares;
+    c2's since (b) reads the shared windows): in the rehearsal they are evaluated for the
+    record only (the pair's `c2_guards`), with the same reasons the paid C10 would give, and
+    never enter the verdict; the paid C10's pair records have no `c2_guards`."""
     g = rep("gateway", 0, lag=1.0, cached=0.5)
     d = rep("direct", 0, lag=30.0, cached=None)
     paid = judge.pair_checks(g, d, rehearsal=False)
     reh = judge.pair_checks(g, d, rehearsal=True)
-    assert "b_guards" not in paid["record"]
-    guards = reh["record"]["b_guards"]
+    assert "c2_guards" not in paid["record"]
+    guards = reh["record"]["c2_guards"]
     assert guards == {
         "applied": False,
-        "b_easier": paid["b_easier"],
-        "b_invalid": paid["b_invalid"],
+        "c2_easier": paid["c2_easier"],
+        "c2_invalid": paid["c2_invalid"],
     }
-    assert any("loop lag p99 30.0 ms" in x for x in guards["b_easier"])
-    assert any("gateway prefix-cache hits 0.5000" in x for x in guards["b_easier"])
-    assert any("no cached prompt share on the direct path" in x for x in guards["b_invalid"])
-    assert reh["b_easier"] == reh["b_invalid"] == []
+    assert any("loop lag p99 30.0 ms" in x for x in guards["c2_easier"])
+    assert any("gateway prefix-cache hits 0.5000" in x for x in guards["c2_easier"])
+    assert any("no cached prompt share on the direct path" in x for x in guards["c2_invalid"])
+    assert reh["c2_easier"] == reh["c2_invalid"] == []
     # The same inputs: the paid attempt is invalid on them, the rehearsal's passes.
     reps = [g, d]
     assert attempt(300.0, 295.0, reps=reps)["verdict"] == "invalid"
     a = attempt(300.0, 100.0, reps=reps, rehearsal=True, lab=None)
-    assert a["verdict"] == "pass" and a["pairs"][0]["b_guards"]["b_easier"]
+    assert a["verdict"] == "pass" and a["pairs"][0]["c2_guards"]["c2_easier"]
     # Clean inputs: empty lists in the rehearsal's record.
     clean = judge.pair_checks(rep("gateway", 0), rep("direct", 0), rehearsal=True)
-    assert clean["record"]["b_guards"] == {"applied": False, "b_easier": [], "b_invalid": []}
+    assert clean["record"]["c2_guards"] == {"applied": False, "c2_easier": [], "c2_invalid": []}
 
 
 def test_rehearsal_labels_never_say_pass_for_a_check_not_made() -> None:
@@ -1090,7 +1127,10 @@ def test_rehearsal_labels_never_say_pass_for_a_check_not_made() -> None:
     }
     for key in ("a", "b", "c", "c2"):
         assert "pass" not in a["rules"][key]
-    assert a["gates"]["b"] == {"value": 300.0, "bound": 110.0, "pass": False, "gated": False}
+    b = a["gates"]["b"]
+    assert {k: b[k] for k in ("value", "bound", "pass", "gated", "windows")} == {
+        "value": 300.0, "bound": 110.0, "pass": False, "gated": False, "windows": 1,
+    }  # fmt: skip
     assert "a" not in a["gates"] and "c" not in a["gates"]
 
 
@@ -1104,19 +1144,21 @@ def test_rehearsal_labels_keep_a_gated_miss_and_an_invalid() -> None:
                      rehearsal=True, lab=None, g_fail=10)  # fmt: skip
     assert errors["verdict"] == "miss" and errors["rules"]["c"] == "miss"
     assert any("error rate" in m for m in errors["misses"])
-    # A direct path that did not run: (a) and (b) invalid, labelled so, the attempt invalid.
+    # A separate direct window that did not run: (a) and c2 invalid (c2 without its data, not
+    # run), the attempt invalid.
     only_gateway = attempt(300.0, 100.0, reps=[rep("gateway", 0)], rehearsal=True, lab=None)
     assert only_gateway["verdict"] == "invalid"
-    assert only_gateway["rules"]["a"] == only_gateway["rules"]["b"] == "invalid"
+    assert only_gateway["rules"]["a"] == "invalid"
+    assert only_gateway["rules"]["c2"] == judge.C2_NOT_RUN
 
 
-def test_rehearsal_b_label_says_not_recorded_when_a_path_has_no_ttft() -> None:
-    """Every gateway request failed: no gateway TTFT, so nothing is recorded for (b) and
-    its label says so (never "pass", never "recorded"); (c) still misses on errors."""
+def test_rehearsal_b_label_says_not_run_when_a_path_has_no_ttft() -> None:
+    """Every gateway request failed: no gateway TTFT, so (b) has no figure and its label says
+    so (never "pass", never "recorded"); (c) still misses on errors."""
     reps = [rep(p, 0) for p in ("direct", "gateway")]
     a = attempt(300.0, 100.0, reps=reps, rehearsal=True, lab=None, g_fail=40)
-    assert "b" not in a["gates"]
-    assert a["rules"]["b"] == judge.B_NOT_RECORDED
+    assert a["gates"]["b"]["value"] is None and a["gates"]["b"]["pass"] is False
+    assert a["rules"]["b"] == judge.B_NOT_RUN
     assert a["rules"]["c"] == "miss" and a["verdict"] == "miss"
     assert a["rules"]["a"] == judge.NO_BARE_ARM_REHEARSAL and a["rules"]["r"] == "pass"
 
@@ -1217,18 +1259,20 @@ def test_c10_outcome_re_runs_only_an_invalid_attempt_once(
     assert load.c10_outcome(verdicts) == outcome
 
 
-def _b_miss_with_direct(invalid_new: list[str]) -> dict[str, Any]:
-    """A (b) miss (the gateway 320 ms, the direct path 295 ms, (c) and (a) pass) with
-    `invalid_new` on every direct repetition."""
-    reps = [rep(p, n, invalid_new=invalid_new if p == "direct" else None) for n in range(3)
+def _c2_miss_with_direct(invalid_new: list[str]) -> dict[str, Any]:
+    """A c2 miss (20 ms outside the pod on the gateway path, 3 ms on the direct one; every
+    other rule passes) with `invalid_new` on every direct repetition."""
+    reps = [rep(p, n, oop=20.0 if p == "gateway" else 3.0,
+                invalid_new=invalid_new if p == "direct" else None) for n in range(3)
             for p in ("direct", "gateway")]  # fmt: skip
-    return attempt(320.0, 295.0, reps=reps)
+    return attempt(300.0, 295.0, reps=reps)
 
 
-def test_a_b_miss_stands_when_the_direct_generator_sat_at_its_cpu_limit() -> None:
-    """A generator at its CPU limit stamps late first bytes: D slower, (b) easier."""
-    a = _b_miss_with_direct([judge.GEN_CPU_LIMIT_REASON])
-    assert a["rules"]["b"] == "miss" and a["verdict"] == "miss"
+def test_a_c2_miss_stands_when_the_direct_generator_sat_at_its_cpu_limit() -> None:
+    """A generator at its CPU limit stamps late first bytes: the direct side slower, c2
+    easier. (It was (b)'s check too until (b) read the shared windows.)"""
+    a = _c2_miss_with_direct([judge.GEN_CPU_LIMIT_REASON])
+    assert a["rules"]["c2"] == "miss" and a["verdict"] == "miss"
 
 
 @pytest.mark.parametrize(
@@ -1240,12 +1284,12 @@ def test_a_b_miss_stands_when_the_direct_generator_sat_at_its_cpu_limit() -> Non
         "the direct path failed: Timeout",
     ],
 )
-def test_a_b_miss_on_a_direct_client_problem_is_invalid(why: str) -> None:
+def test_a_c2_miss_on_a_direct_client_problem_is_invalid(why: str) -> None:
     """The direct client fell behind, or D came from fewer or unmeasured requests: D can
-    move either way, so (b)'s verdict is unknown (§9 Q11: the test client, a re-run)."""
-    a = _b_miss_with_direct([why])
-    assert a["rules"]["b"] == "invalid" and a["verdict"] == "invalid"
-    # Not a pass either: the same with (b) inside its 10 ms is still invalid.
+    move either way, so c2's verdict is unknown (§9 Q11: the test client, a re-run)."""
+    a = _c2_miss_with_direct([why])
+    assert a["rules"]["c2"] == "invalid" and a["verdict"] == "invalid"
+    # Not a pass either: the same with c2 inside its 10 ms is still invalid.
     reps = [rep(p, n, invalid_new=[why] if p == "direct" else None) for n in range(3)
             for p in ("direct", "gateway")]  # fmt: skip
     assert attempt(300.0, 295.0, reps=reps)["verdict"] == "invalid"
@@ -1370,7 +1414,8 @@ def c2_facts_attempt(
     g_sum, d_sum = fact_summaries(facts, g)
     raw = judge.rtt_raw([21.0] * 5, [])
     judge.judge_attempt(b, g_sum, d_sum, rtt_hist_p95_ms=10.0, raw_rtt=raw, lab=LAB,
-                        rehearsal=False, bare=bare)  # fmt: skip
+                        rehearsal=False, bare=bare,
+                        shared_summaries=fact_shared(b, g))  # fmt: skip
     return b
 
 

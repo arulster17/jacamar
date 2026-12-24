@@ -873,6 +873,7 @@ def test_b_s_presence_absence_and_faults_change_the_verdict_only_as_the_package_
         sub = tmp_path / kw.pop("name")
         bare_on = kw.pop("bare_on", True)
         ctx, _, _, box = setup(sub, monkeypatch, *kw.pop("profiles", ()))
+        box.shared_profiles = kw.pop("shared", [{}])
         box.bare_profiles = kw.pop("bare", [{}])
         if not bare_on:
             monkeypatch.setattr(load, "bare_arm", lambda ctx: False)
@@ -891,8 +892,10 @@ def test_b_s_presence_absence_and_faults_change_the_verdict_only_as_the_package_
     )  # fmt: skip
     assert view(name="pass-none", bare_on=False) == ("NOT RUN", judge.NOT_RUN, [judge.NOT_RUN])
     miss = ({"ttft": 0.5},)
+    slow = [{"gateway": {"ttft": 0.5}}]  # rule (b)'s miss, from the shared windows
     for name, kw in (("b", {}), ("lost", {"bare": lost}), ("none", {"bare_on": False})):
-        assert view(name=f"miss-{name}", profiles=miss, **kw) == ("FAIL", "miss", ["miss"]), name
+        got = view(name=f"miss-{name}", profiles=miss, shared=slow, **kw)
+        assert got == ("FAIL", "miss", ["miss"]), name
     invalid = ({"saturated": 1}, {}, {}, {})
     assert view(name="inv-b", profiles=invalid) == ("PASS", "pass", ["invalid", "pass"])
     assert view(name="inv-lost", profiles=invalid, bare=lost) == (
@@ -1089,7 +1092,8 @@ def test_rule_a_reads_d_prime_through_the_driver_when_a_request_had_to_open(
     so D' differs from D. Each direct repetition's `a_ttft` is read from the rows with
     the summary's p95 (never its p50), and its figure is the rows' p95 after the cut;
     (a) compares the mean of those figures; the beside block's D' is that figure, apart
-    from D; (b) still reads D as measured."""
+    from D; the separate windows' form reads D as measured (as (b) does, in its own
+    windows)."""
     ctx, _, _, box = setup(tmp_path, monkeypatch)
     box.direct_profiles = [{"row_newconn_rank": True}]
     res = run_c10(ctx)
@@ -1131,7 +1135,6 @@ def test_rule_a_reads_d_prime_through_the_driver_when_a_request_had_to_open(
     beside = attempt["bare"]["beside_rules"]["a"]["ttft_p95_ms"]
     assert beside["direct_a"] == pair["rule_a"]["mean"]
     assert beside["direct"] == pair["as_measured"]["mean"] != beside["direct_a"]
-    # (b) reads D as measured, every handshake in.
-    assert attempt["gates"]["b"]["bound"] == pytest.approx(
-        pair["as_measured"]["mean"] + judge.GATEWAY_BUDGET_MS
-    )
+    # The separate windows' form reads D as measured, every handshake in.
+    separate = attempt["gates"]["b_separate_windows"]
+    assert separate["direct"] == pytest.approx(pair["as_measured"]["mean"])

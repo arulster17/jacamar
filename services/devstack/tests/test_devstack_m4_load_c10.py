@@ -148,7 +148,9 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert n["rate_req_s"] == pytest.approx(RATE_8B) and n["gpus"] == 1
     assert n["lab"]["ttft_p95_ms"]["hi"] == pytest.approx(360.854)
     # "noise": the noise rule's text (the operator's proposal until the owner's yes).
-    assert set(n["rules"]) == {"a", "b", "c", "c2", "r", "bare", "order", "noise"}
+    assert set(n["rules"]) == {
+        "a", "b", "b_validity", "c", "c2", "r", "bare", "order", "noise",
+    }  # fmt: skip
     attempt = n["attempts"][0]
     # G0 D0 B0 | B1 D1 G1 | B2 D2 G2 (the bare arm B, the package's order): each plan on all
     # three arms, never two gateway repetitions in a row; without B the gateway and direct
@@ -317,13 +319,17 @@ def test_c10_a_miss_is_a_fail_and_never_re_run(
     ctx, _, fake, box = setup(
         tmp_path, monkeypatch, {"ttft": 0.5}, {"ttft": 0.5}, {"ttft": 0.5}, {"ttft": 0.3}
     )
+    box.shared_profiles = [{"gateway": {"ttft": 0.5}}] * 3 + [{}]
     res = run_c10(ctx)
     assert res.status == "FAIL" and res.numbers["verdict"] == "miss"
     (first,) = res.numbers["attempts"]
     assert first["misses"][0].startswith("TTFT p95 500.0 >")
     assert "likely_causes" not in first
     obs = " ".join(first["observations"])
-    assert "(b): the gateway path's TTFT p95 is 205.0 ms over the direct path's" in obs
+    assert (
+        "(b): the gateway path's TTFT p95 is 205.0 ms over the direct path's in the shared windows"
+    ) in obs
+    assert "the separate windows' gateway TTFT p95 is 205.000 ms over the direct path's" in obs
     assert "not measured causes" in obs
     assert len(fake.calls) == 3 and len(box.direct_calls) == 3
     assert [b["step"] for b in ctx.report.budget] == []  # no re-run, no re-run budget
@@ -802,7 +808,9 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     ctx, _, fake, box = setup(
         tmp_path, monkeypatch, phase="rehearse", lab_root=str(tmp_path / "no")
     )
-    box.direct_profiles = [{"ttft": 0.1}]  # (b) misses by far, but is recorded only
+    # (b) misses by far, but is recorded only; its old form, from the pair, is shown beside.
+    box.shared_profiles = [{"direct": {"ttft": 0.1}}]
+    box.direct_profiles = [{"ttft": 0.2}]
     res = run_c10(ctx)
     assert res.status == "PASS", res.notes
     assert res.numbers["lab"] is None and res.numbers["rate_req_s"] == pytest.approx(RATE_8B)
@@ -842,6 +850,11 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     assert forms["b"]["gateway_ttft_p95_ms"] == pytest.approx(300.0)
     assert forms["b"]["direct_ttft_p95_ms"] == pytest.approx(100.0)
     assert forms["b"]["diff_ms"] == pytest.approx(200.0) and forms["b"]["label"] == judge.NOT_GATED
+    assert forms["b"]["separate_windows"] == {
+        "judged": False, "gateway_ttft_p95_ms": pytest.approx(300.0),
+        "direct_ttft_p95_ms": pytest.approx(200.0), "diff_ms": pytest.approx(100.0),
+    }  # fmt: skip
+    assert any(n.startswith("C10 pass; the separate windows'") for n in res.notes)
     assert forms["c2"]["gateway_out_of_pod_p95_ms"] == pytest.approx(5.0)
     assert forms["c2"]["direct_out_of_pod_p95_ms"] == pytest.approx(3.5)
     assert forms["c2"]["diff_ms"] == pytest.approx(1.5) and forms["c2"]["label"] == judge.NOT_GATED
@@ -858,8 +871,11 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     # Each repetition's like-for-like inputs, and what the paid guards would have said.
     assert g_rep["loop_lag_p99_ms"] is not None and "cached_prompt_fraction" in g_rep
     lfl = forms["like_for_like"]
-    assert lfl["applied"] is False and [p["rep"] for p in lfl["pairs"]] == [load.REHEARSAL_REP]
-    assert lfl["pairs"][0]["b_easier"] == lfl["pairs"][0]["b_invalid"] == []
+    # An entry for the pair and one, with the same fields, for the shared window.
+    assert lfl["applied"] is False
+    assert [p["rep"] for p in lfl["pairs"]] == [load.REHEARSAL_REP, "shared 3"]
+    assert set(lfl["pairs"][0]) == set(lfl["pairs"][1])
+    assert all(p["b_easier"] == p["b_invalid"] == [] for p in lfl["pairs"])
     # The mock engine: the 8B's C10 shape before the preflights, again at each
     # repetition's start (its step clock per repetition), read at each one's end, back as
     # it was after.

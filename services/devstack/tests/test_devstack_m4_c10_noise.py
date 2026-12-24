@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import devstack_m4_c10_bare_cases as cases
+import devstack_m4_shared_cases as shared
 import pytest
 from devstack_m4_c10_kit import run_c10, setup
 
@@ -234,17 +235,15 @@ def judged(
     d_tpot_s: float = 0.030, bare: judge.BareArm | None = None, gw_invalid: bool = False,
     direct_summaries: int = 3, with_a_ttft: bool = True, r_hist: float = 50.0,
     g_over_d_reps: tuple[float, ...] | None = None,
-    direct_invalid: dict[int, list[str]] | None = None,
+    shared_over: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
     """One paid attempt judged against B (by default f6ed82b's three B figures).
-    `g_over_d_reps`: G_i - D_i per repetition (in place of `g_over_d`); `direct_invalid`:
-    a direct repetition's own invalid reasons."""
+    `g_over_d_reps`: G_i - D_i per repetition (in place of `g_over_d`), in the shared windows
+    too; `shared_over`: fields of a shared window's record, by window."""
     d = [x + 1.0 for x in d_prime]
     reps: list[dict[str, Any]] = []
     for n in range(3):
         over: dict[str, Any] = {"a_ttft": {"p95_ms": d_prime[n]}} if with_a_ttft else {}
-        if direct_invalid and n in direct_invalid:
-            over["invalid"] = list(direct_invalid[n])
         reps.append(path_rep("direct", n, **over))
         inv = ["client_saturated_count 1 > 0"] if gw_invalid else []
         reps.append(path_rep("gateway", n, invalid=inv))
@@ -252,15 +251,21 @@ def judged(
         bare = cases.arm(results={n: {"ttft_s": F6_BARE[n] / 1000} for n in range(3)})
     offsets = g_over_d_reps if g_over_d_reps is not None else (g_over_d,) * 3
     a: dict[str, Any] = {"reps": reps}
+    g_sum = [summary(x + off) for x, off in zip(d, offsets, strict=True)]
+    d_sum = [summary(x, tpot_s=d_tpot_s) for x in d]
+    shared_sums = shared.mirrored(a, g_sum, d_sum)
+    for i, fields in (shared_over or {}).items():
+        a["shared"][i].update(fields)
     judge.judge_attempt(
         a,
-        [summary(x + off) for x, off in zip(d, offsets, strict=True)],
-        [summary(x, tpot_s=d_tpot_s) for x in d][:direct_summaries],
+        g_sum,
+        d_sum[:direct_summaries],
         rtt_hist_p95_ms=r_hist,
         raw_rtt=judge.rtt_raw([F6_RTT] * 5, []),
         lab=None,
         rehearsal=False,
         bare=bare,
+        shared_summaries=shared_sums,
     )
     return a
 
@@ -411,21 +416,23 @@ def test_with_b_incomplete_and_another_class_2_reason_the_miss_stays_a_fail() ->
 
 
 def test_a_b_miss_with_an_input_that_makes_it_easier_stays_a_fail() -> None:
-    """The review's scenario 1: D' = f6ed82b's figures, G = D + (2, 20, 12) ms, and direct
-    repetition 1 with its generator at its CPU limit (an input that only makes (b) easier:
-    before the noise rule such a miss stood as a FAIL, "the miss is then more certain, not
-    less"). (b) misses by 1.216 ms against a noise of 5.207 ms; a rule whose inputs carry a
-    flagged reason is never inconclusive, so it stays a FAIL."""
+    """The review's scenario 1: D' = f6ed82b's figures, G = D + (2, 20, 12) ms in the shared
+    windows, and window 1's two loops started 60 ms apart (an input that only makes (b)
+    easier: before the noise rule such a miss stood as a FAIL, "the miss is then more
+    certain, not less"; the scenario's own input, the direct generator at its CPU limit, is
+    c2's since (b) reads the shared windows). (b) misses by 1.216 ms against a noise of
+    5.207 ms; a rule whose inputs carry a flagged reason is never inconclusive, so it stays
+    a FAIL."""
     a = judged(
         d_prime=F6_D_PRIME,
         g_over_d_reps=(2.0, 20.0, 12.0),
-        direct_invalid={1: [f"rep 1: {judge.GEN_CPU_LIMIT_REASON}"]},
+        shared_over={1: {"t0_gap_ms": 60.0}},
     )
     term = a["gates"]["noise"]["terms"]["b.ttft_p95_ms"]
     assert term["miss_ms"] == pytest.approx(1.216, abs=2e-3)
     assert term["noise_ms"] == pytest.approx(5.207, abs=5e-4)
     assert term["under_noise_and_cap"] is True and term["inconclusive"] is False
-    assert term["flagged_inputs"] == [f"rep 1: {judge.GEN_CPU_LIMIT_REASON}"]
+    assert term["flagged_inputs"] == ["shared window 1: its two loops started 60 ms apart (> 50)"]
     assert a["rules"]["b"] == "miss" and term["rule_state"] == "miss"
     assert a["verdict"] == "miss" and any(m.startswith("(b) gateway TTFT p95") for m in a["misses"])
     assert a["inconclusive"] == []
@@ -458,10 +465,12 @@ def test_never_for_an_error_limit_tok_s_or_a_product_event() -> None:
     reps = judged()["reps"]
     a: dict[str, Any] = {"reps": reps, "product_events": ["the ready pod changed"]}
     d = [x + SHIFT + 1.0 for x in F6_D_PRIME]
+    g_sum, d_sum = [summary(x + 3.0) for x in d], [summary(x) for x in d]
     judge.judge_attempt(
-        a, [summary(x + 3.0) for x in d], [summary(x) for x in d], rtt_hist_p95_ms=50.0,
+        a, g_sum, d_sum, rtt_hist_p95_ms=50.0,
         raw_rtt=judge.rtt_raw([F6_RTT] * 5, []), lab=None, rehearsal=False,
         bare=cases.arm(results={n: {"ttft_s": F6_BARE[n] / 1000} for n in range(3)}),
+        shared_summaries=shared.mirrored(a, g_sum, d_sum),
     )  # fmt: skip
     assert a["verdict"] == "miss" and a["product"]
     names = set(a["gates"]["noise"]["terms"])

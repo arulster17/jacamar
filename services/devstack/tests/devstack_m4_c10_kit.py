@@ -730,7 +730,9 @@ class Box:
             n = len(self.shared_calls)
             p = self.shared_profiles[min(n, len(self.shared_profiles)) - 1]
             gw = {**PROFILE, **p.get("gateway", {})}
-            out = shared_output(data, gw, {**DIRECT, **p.get("direct", {})}, 1000 + n)
+            # One new connection for its 5 measured requests: V8 allows 0.25 per request.
+            dr = {**DIRECT, "new_in_window": 1, **p.get("direct", {})}
+            out = shared_output(data, gw, dr, 1000 + n)
             fake.log_lines += gateway_log_lines(
                 {**data["gateway"], "start_at_unix": data["start_at_unix"]},
                 out["gateway"]["requests"], gw["oop_ms"],

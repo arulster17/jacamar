@@ -3,8 +3,8 @@
 profile per path): one after each repetition's three windows, never less than 65 s after the
 last gateway load request; what the client is given (each secret on its own path only); a
 client that failed, printed no figure or started late fails C10 and buys no re-run; its
-preflight; its stop; the two records entries; the report's facts. The windows are recorded
-and not judged: every verdict here is the separate windows'.
+preflight; its stop; the two records entries; the report's facts. How rule (b) reads them:
+`test_devstack_m4_c10_shared_rule.py`.
 """
 
 from __future__ import annotations
@@ -150,7 +150,7 @@ def test_a_phase_without_a_shared_set_keeps_its_nine_windows_and_says_so(
     without_shared_set(monkeypatch)
     ctx, _, _, box = setup(tmp_path, monkeypatch)
     res = run_c10(ctx)
-    assert res.status == "PASS", res.notes
+    assert res.status == "NOT RUN", res.notes  # rule (b) has no window to read
     (attempt,) = res.numbers["attempts"]
     assert len(attempt["order"]) == 9 and not any("shared" in o for o in attempt["order"])
     assert attempt["shared"] == [] and attempt["shared_note"] == load.NO_SHARED_WINDOW
@@ -179,18 +179,24 @@ def test_the_rehearsal_runs_one_after_its_pair_on_the_first_trace(
     assert (s["index"], s["after_rep"], s["rep"]) == (0, 2, 3) and s["ran"] is True
     assert s["mock_clock"] == {"shape_held": True, "clock": MOCK_CLOCK}
     assert s["observer"]["stats_missing"] == []
-    assert attempt["shared_note"] == load.SHARED_NOT_JUDGED
+    assert attempt["shared_note"] == load.SHARED_NOT_GATED
+    assert res.numbers["shared_windows"]["judged"] is False
     assert fake.calls[0]["base_url"] == "http://localhost:18080/v1"
     for call in (*box.shared_calls, *box.shared_preflight_calls):
         assert call["data"]["gateway"]["base_url"] == "http://gateway:8080/v1"
-    # A mock engine that lost its shape in the window: recorded, not judged here.
+    # A mock engine that lost its shape in the window: the attempt is invalid, run again.
     ctx, _, _, box = setup(
         tmp_path / "b", monkeypatch, phase="rehearse", lab_root=str(tmp_path / "no")
     )
     box.mock.lose_on_reads = {3}
     res = run_c10(ctx)
-    (attempt,) = res.numbers["attempts"]
+    attempt, again = res.numbers["attempts"]
     assert attempt["shared"][0]["mock_clock"]["shape_held"] is False
+    assert attempt["verdict"] == "invalid" and again["verdict"] == "pass"
+    (why,) = attempt["invalid_reasons"]
+    assert why.startswith("shared window 0: the mock engine's 8B C10 shape was not confirmed")
+    assert attempt["forms"]["invalid_reasons"] == [why]
+    assert attempt["forms"]["like_for_like"]["pairs"][1]["b_invalid"] == [why]
 
 
 # ---------------------------------------------------------------------------- what is sent
@@ -320,7 +326,9 @@ def test_a_figure_the_client_could_not_measure_is_recorded_as_none(
 
     box.shared_edit = edit
     res = run_c10(ctx)
-    assert res.status == "PASS", res.notes
+    assert not any("shared-window client" in n for n in res.notes), res.notes
+    # The judge reads each as a missing input: both attempts invalid, never a pass.
+    assert [a["verdict"] for a in res.numbers["attempts"]] == ["invalid", "invalid"]
     s = res.numbers["attempts"][0]["shared"][0]
     assert s["t0_gap_ms"] is None
     assert s["direct"]["send_lag_p99_ms"] is None and s["direct"]["loop_lag_ms"] is None
@@ -408,20 +416,20 @@ def _records(ctx: Any, res: ItemResult) -> dict[str, Any]:
 def test_the_nine_entries_are_as_without_shared_windows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def entries(where: Path) -> tuple[str, dict[str, Any]]:
+    def entries(where: Path, status: str) -> tuple[str, dict[str, Any]]:
         ctx, _, _, _ = setup(where, monkeypatch)
         res = run_c10(ctx)
-        assert res.status == "PASS", res.notes
+        assert res.status == status, res.notes
         doc = _records(ctx, res)
         nine = [e for e in doc["repetitions"] if e["path"] in ("gateway", "direct", "bare")]
         for e in nine:  # random, and the fake clock (the waits before the shared windows)
             assert e.pop("run_id") and e.pop("t0_unix")
         return json.dumps(nine), doc
 
-    with_them, doc = entries(tmp_path / "a")
+    with_them, doc = entries(tmp_path / "a", "PASS")
     assert len(doc["repetitions"]) == 15
     without_shared_set(monkeypatch)
-    alone, old = entries(tmp_path / "b")
+    alone, old = entries(tmp_path / "b", "NOT RUN")
     assert with_them == alone and len(old["repetitions"]) == 9
     assert doc["format"] == old["format"] == "loom-m4-c10-records/1"
 
@@ -471,21 +479,22 @@ def test_a_rows_pass_is_read_from_the_row_not_the_plan() -> None:
 # ---------------------------------------------------------------------------- the report
 
 
-def test_the_report_holds_each_windows_facts_and_judges_none(
+def test_the_report_holds_each_windows_facts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx, _, _, box = setup(tmp_path, monkeypatch)
     box.shared_profiles = [{"gateway": {"ttft": 0.4, "fail": 5}, "direct": {"ttft": 0.2}}]
     res = run_c10(ctx)
-    # 200 ms between the paths in the shared windows, and failed requests: no verdict yet.
-    assert res.status == "PASS", res.notes
+    # 200 ms between the paths in the shared windows, and failed requests: rule (b) alone.
+    assert res.status == "FAIL", res.notes
     (attempt,) = res.numbers["attempts"]
-    assert attempt["rules"] == dict.fromkeys(["c", "r", "a", "b", "c2"], "pass")
-    assert attempt["gates"]["b"]["value"] == pytest.approx(300.0)  # the separate windows'
-    assert "recorded, not judged" in attempt["shared_note"]
-    assert any(load.SHARED_NOT_JUDGED in n for n in res.notes)
+    assert attempt["rules"] == {**dict.fromkeys(["c", "r", "a", "c2"], "pass"), "b": "miss"}
+    assert attempt["gates"]["b"]["value"] == pytest.approx(400.0)  # the shared windows'
+    assert attempt["gates"]["b_separate_windows"]["gateway"] == pytest.approx(300.0)
+    assert attempt["shared_note"] == load.SHARED_JUDGED
+    assert any(load.SHARED_JUDGED in n for n in res.notes)
     assert res.numbers["shared_windows"] == {
-        "run": True, "judged": False, "note": load.SHARED_NOT_JUDGED,
+        "run": True, "judged": True, "note": load.SHARED_JUDGED,
         "request_set_sha256": sset_of(ctx).info["sha256"], "assignment": "loom-m4-c10-shared/1",
         "traces": [3, 4, 5], "duration_s": 18.0, "warmup_s": 2.0, "pass_s": 8.0,
         "drain_timeout_s": 2.0, "rate_req_s": SHORT_SHARED.rate_req_s,
@@ -511,7 +520,8 @@ def test_the_report_holds_each_windows_facts_and_judges_none(
         assert path["client_saturated_count"] == 0 and path["send_lag_p99_ms"] == 0.0
         assert path["loop_lag_ms"]["p99"] == 2.0 and path["cached_prompt_fraction"] == 0.0
     assert g["connections"]["upstream_new_in_window"] == 2
-    assert g["connections"]["client"]["new_in_window"] == d["connections"]["new_in_window"] == 2
+    assert g["connections"]["client"]["new_in_window"] == 2
+    assert d["connections"]["new_in_window"] == 1
     # The gateway log's own timing, joined by request id, beside.
     assert g["out_of_pod"]["missing"] == 0 and g["out_of_pod"]["ms"]["p95"] == 5.0
     assert d["out_of_pod"]["ms"]["p95"] == 3.5
@@ -564,14 +574,16 @@ def test_the_observer_sees_the_gateway_in_a_shared_window_as_in_a_repetition(
 ) -> None:
     """The gateway at its CPU limit, reloading its certificate, not answering its metrics
     page, or a missing stats sample, in the first shared window only: listed in that
-    window's record. The verdict is still the separate windows' (not judged yet)."""
+    window's record, and read by the verdict (a miss; the missing sample, an invalid
+    attempt)."""
     cool, hot = stats_lines(), stats_lines("99%")
 
     def first_window(name: str, change: Callable[[Any], Any]) -> dict[str, Any]:
         ctx, _, _, box = setup(tmp_path / name, monkeypatch)
         change(box)
         res = run_c10(ctx)
-        assert res.status == "PASS", (name, res.notes)
+        verdict = res.numbers["attempts"][0]["verdict"]
+        assert verdict == ("invalid" if name == "stats" else "miss"), (name, res.notes)
         first, *rest = res.numbers["attempts"][0]["shared"]
         assert all(r["observer"]["product_events"] == [] for r in rest), name
         assert all(r["observer"]["stats_missing"] == [] for r in rest), name
@@ -618,6 +630,7 @@ def test_a_window_with_no_ready_replica_does_not_run_and_says_why(
     last = res.numbers["attempts"][0]["shared"][2]
     assert last["ran"] is False and last["pod"] is None
     assert last["why"] == "no ready replica for the direct path"
+    assert res.numbers["attempts"][0]["verdict"] == "miss"  # the pod missing: a product event
     assert len(box.shared_calls) == 2
 
 
@@ -645,13 +658,17 @@ def test_the_real_clients_output_is_what_the_driver_needs(
         return json.dumps({**out, "t0_unix": planned}, default=str) + "\n"
 
     k.runner.scripts["c10-shared"] = real
+    # The stand-ins answer without a cached share, so (b)'s windows are not valid (no second
+    # attempt here: it would load for real again); the client printed all the driver needs.
+    monkeypatch.setattr(load, "INVALID_RERUNS", 0)
     res = run_c10(ctx)
-    assert res.status == "PASS", res.notes
+    assert not any("shared-window client" in n for n in res.notes), res.notes
     shared = res.numbers["attempts"][0]["shared"]
     assert [s["run_id"] for s in shared] == ids and len(ids) == 3
     for s in shared:
         for path in ("gateway", "direct"):
             assert s[path]["sends"]["planned"] == s[path]["sends"]["sent"]
+            assert s["checks"]["V1"]["ok"] is True
             assert s[path]["counts"]["ok"] == 5 and s[path]["not_ok_by_status"] == {}
             assert all(v > 0 for v in s[path]["pass_ttft_p95_ms"])
         assert s["t0_gap_ms"] >= 0 and s["duration_s"] == pytest.approx(0.8)

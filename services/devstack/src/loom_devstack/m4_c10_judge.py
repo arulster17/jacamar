@@ -3,7 +3,8 @@ functions of what an attempt measured, so the rules are tested without a run.
 
 The owner decided on 2026-12-12 (18:42Z), by name, that rules (a) and (c) are judged
 against a bare-engine arm on the same pod plus an allowance, not against the October Lab
-row; that rule (b), c2, (r) and the error limits stay as they are; that the Lab row and
+row; that rule (b), c2, (r) and the error limits stay as they are (for (b) until the
+owner's decision of 2026-12-24, below); that the Lab row and
 each arm's reading against it are information only; and that sessions without a bare arm
 are NOT RUN, never a pass. The allowances, B's validity numbers and classes, and the
 bounding rule for an incomplete B below are the package of 2026-12-12, approved by the
@@ -18,6 +19,14 @@ owner's own decision by name. One such decision: the owner's decision A of
 (`BARE_TTFT_ALLOWANCE_MS`, `TTFT_ALLOWANCE_DECIDED_ON`). Their values live in one block
 below.
 
+Rule (b) reads the gateway and the direct path from shared windows since the owner's
+decision by name of 2026-12-24T03:55:34.677Z (`RULE_B_DECIDED_ON`; M4 spec §9 item 37):
+after each repetition's windows one client process sends a new trace on both paths at
+once, twice, each measured request on the other path in the second pass (`judge_shared`).
+The limit stays 10 ms at p95. Not shown to be at least as strict: the gateway carries
+about half its request rate in a shared window; the owner decided it by name. c2, (r), (a),
+(c) and the bare arm keep the separate windows.
+
 The noise rule (`noise_ms`, `term_inconclusive`; the owner's decision B, item 1, of
 2026-12-14T00:44:10.460Z, exact: "1. A C10 miss smaller than the run's own measured noise
 is INCONCLUSIVE, not FAIL, and may be measured again on the same release. A pass still
@@ -27,8 +36,9 @@ the operator's proposal, approved by the owner's yes of 2026-12-14T04:28:36.556Z
 WORDING.md, with your readings and your five choices as they are. B7: agreed, not in this
 release."; M4 spec §9 item 30). Only the TTFT and TPOT terms of rules (a), (b), (c) and
 c2: for each, d_i is the term's left figure minus its right figure in repetition i (the
-rule's fixed additions left out; (a)'s TTFT reads D'_i, (b) D as measured, and with B
-incomplete B_i are the figures of the B the miss stands on); the noise is the sample
+rule's fixed additions left out; (a)'s TTFT reads D'_i, (b) both figures of shared window
+i, D as measured, and with B incomplete B_i are the figures of the B the miss stands
+on); the noise is the sample
 standard deviation (n - 1) of d_1 to d_3 over the square root of 3, from the unrounded
 per-repetition figures; a missing repetition figure gives no noise figure (the miss is a
 miss). A term's miss (its combined left figure, as recorded, minus its bound) is
@@ -77,17 +87,30 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
 - The Lab row is no pass limit in (a) or (c): each arm's reading against it is recorded as
   information (`m4_items_load.bare_beside_rules`); it stays the source of the request set,
   its rate and its window.
-- (b) the gateway's budget: G TTFT p95 <= D TTFT p95 + 10 ms.
+- (b) the gateway's budget: G_S TTFT p95 <= D_S TTFT p95 + 10 ms, from the 3 shared windows
+  only (`judge_shared`): in each window the exact p95 of the one client's TTFT over each
+  path's measured requests of both passes, combined as G and D are. No gateway timer
+  enters it. On each path, measured requests that did not end ok, those cancelled at the
+  drain's end included, <= 1% over the 3 windows. Fewer than 3 windows with figures: "not
+  run". The separate windows' G - D (this rule until 2026-12-24) is recorded and named in
+  C10's result line when it is over 10 ms, never judged (`separate_form`).
 - (c2) next to (b), never instead of it (the user's decision D3, 2026-12-09): per request,
   the time outside the pod round trip (client TTFT minus the pod round trip's first byte:
   on the gateway path the gateway log's `upstream_first_byte_ms` joined by the request
   id, on the direct path the direct client's own first byte), its exact p95 per
   repetition, combined as (b) combines TTFT p95s: G2 <= D2 + 10 ms (`out_of_pod`,
-  `c2_figures`). Its inputs' validity is (b)'s. A measured request without its value
+  `c2_figures`), on the separate windows. Its inputs' validity is the separate pair's
+  (`pair_checks`), which was (b)'s too until 2026-12-24. A measured request without its value
   (not joined, a field missing) makes c2 "not run": never a pass, never re-run.
 - (r) connection reuse, per pair (G's and D's repetition n): the new gateway-to-pod
   connections in the gateway repetition's window exceed the direct repetition's by at
   most `reuse_slack`.
+
+A shared window's validity (V1 to V12 of the design of item 37; `shared_checks`): its own
+list, none of which can make a pass. A window that did not send what it was given makes (b)
+"not run"; one input that only makes (b) easier keeps a miss a miss and makes a would-be
+pass invalid; an unknown input makes (b) invalid. A shared client that failed, printed no
+figure or started late fails C10 before this module (`m4_items_load.shared_rep`).
 
 B's validity, in the package's three classes (approved 2026-12-13, §9 item 28; `bare_validity`):
 (1) B's test client fell behind or failed (saturated; no send-lag sample or send lag p99
@@ -132,9 +155,10 @@ inputs:
 
 1. Product events are misses whatever else was measured (`product`): the gateway at its
    CPU limit ("gateway CPU-bound"), the gateway restarted or reloaded its client
-   certificate in a window, the gateway did not answer its metrics page, the ready pod
-   changed or was missing (on any arm), gateway 5xx answers over 1%, a stall or compile
-   sign in a bare window.
+   certificate in a gateway or shared window, the gateway did not answer its metrics
+   page, the ready pod changed or was missing (on any arm), a shared window did not run,
+   gateway 5xx answers over 1% (of the gateway windows, and again of the shared ones), a
+   stall or compile sign in a bare window.
 2. A rule whose inputs are valid and that missed is a miss, whatever is invalid elsewhere,
    unless every one of its misses is an inconclusive term miss and none of its inputs is
    flagged (the noise rule above); no bare-arm reason turns a miss into anything else.
@@ -146,20 +170,23 @@ inputs:
    `acceptance` container at its CPU limit, a missing measurement (a docker-stats sample,
    send-lag samples, the generator's CPU slices, a figure the direct script must print);
    the like-for-like rules of the direct path (its generator, loop lag, cache share,
-   connections), which only judge (a), (b), (c2) and (r); B's test-client faults.
-4. Else, c2 without its per-request data, or (a) and (c) not measured for a bare-arm
-   reason (no bare arm at all in a paid session, B's class (2), a B preflight failed for
-   a cause other than the test client), makes the attempt "not run" (C10 NOT RUN, never a
-   pass, never re-run). The rehearsal has no bare arm (mock pods have no SSH); that is not
-   a bare-arm reason: its (a) and (c) check their errors only and are labelled "not
-   measured: no bare arm (errors within 1%)", never "pass".
+   connections), which only judge (a), (c2) and (r); a shared window's own, which judge
+   (b); B's test-client faults.
+4. Else, (b) without its 3 shared windows' figures, c2 without its per-request data, or
+   (a) and (c) not measured for a bare-arm reason (no bare arm at all in a paid session,
+   B's class (2), a B preflight failed for a cause other than the test client), makes the
+   attempt "not run" (C10 NOT RUN, never a pass, never re-run). The rehearsal has no bare
+   arm (mock pods have no SSH); that is not a bare-arm reason: its (a) and (c) check
+   their errors only and are labelled "not measured: no bare arm (errors within 1%)",
+   never "pass".
 5. Else pass.
 
-A (b) or (r) miss stands when its only invalid inputs make it easier to pass (a slow
+A (b), c2 or (r) miss stands when its only invalid inputs make it easier to pass (a slow
 direct generator, a gateway with more cache hits, a direct path with more new
 connections): the miss is then more certain, not less. So a pass needs every rule passed
 on valid inputs and no product event: everything the old rule needed on the same data,
-but for the Lab-row terms of (a) and (c), which the owner replaced by the bare arm, and
+but for the Lab-row terms of (a) and (c), which the owner replaced by the bare arm, the
+windows (b) reads, which the owner's decision of 2026-12-24 made the shared ones, and
 (a)'s new-connection term (D' in place of D in (a)'s TTFT), which the owner asked for at
 2026-12-12T23:41:01Z, and the TTFT allowance of (a) and (c), which the owner's decision A
 moved from 10 ms to 20 ms on 2026-12-14. An inconclusive attempt is never a pass either:
@@ -177,7 +204,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, TypeGuard
 
 from loom_bench.metrics.summary import Distribution, RunSummary
 from loom_bench.stats import log_mean_ci, percentile
@@ -210,6 +237,31 @@ LOOP_LAG_ASYM_MS = 1.0
 # core, as §5's container rule.
 GEN_CPU_AT_LIMIT_PCT = 95.0
 GEN_CPU_RUN = 3
+
+# ---- rule (b)'s shared windows (`judge_shared`; the client, `m4_c10_direct` mode
+# `c10-shared`; the driver, `m4_items_load.shared_rep`)
+# The time of the owner's decision by name that (b) reads them (M4 spec §9 item 37).
+RULE_B_DECIDED_ON = "2026-12-24T03:55:34.677Z"
+# How many (b) needs, one after each of C10's 3 repetitions. Who needs it: (b)'s combined
+# figure and its noise figure. Copied from the noise rule's `NOISE_REPETITIONS`, 3 (a test
+# pins the two equal). The rehearsal runs one.
+SHARED_WINDOWS = 3
+REHEARSAL_SHARED_WINDOWS = 1
+# V2: the two loops' starts at most this far apart. Who needs it: (b), whose passes must
+# see the same arrivals on both paths (the 8B's come about every 452 ms). Copied from the
+# send-lag limit, with its reason.
+SHARED_T0_GAP_MAX_MS = SEND_LAG_P99_MS
+# V9: no gateway load for at least this long before the window. Who needs it: (b), whose
+# two connection pools must both start cold. Copied from the gateway's own idle expiry,
+# `loom_gateway.routing.UPSTREAM_KEEPALIVE_S` (a test pins the two equal); the driver waits
+# 5 s more (`m4_items_load.GATEWAY_IDLE_S`), so this should not fire.
+SHARED_GATEWAY_IDLE_MIN_S = 60.0
+# V10: the shared client's loop lag p99 over the same repetition's direct window's. Who
+# needs it: (b), because a gateway that starves the box slows both paths and so hides
+# itself. Copied from the pair's loop-lag check.
+SHARED_LOOP_LAG_ASYM_MS = LOOP_LAG_ASYM_MS
+# A window's parts, as the driver counts the requests planned and sent (V1).
+SHARED_PARTS = ("warmup", "pass1", "pass2")
 
 # C10's same-pod bare arm B (`m4_c10_bare`; the owner's decision of 2026-12-12T18:42Z that
 # rules (a) and (c) are judged against it plus an allowance). Every allowance and validity
@@ -478,7 +530,7 @@ INCONCLUSIVE = "inconclusive"
 # the square root of 3"): C10's three repetitions (`m4_items_load.C10_ORDER` has three
 # slots; a test pins the two equal). Fewer figures (a repetition missing, or the
 # rehearsal's one pair) give no noise figure, so a miss stays a miss. Not a choice: the
-# proposal's own number.
+# proposal's own number. For (b) they are the three shared windows' (`SHARED_WINDOWS`).
 NOISE_REPETITIONS = 3
 # The terms the rule covers, each with the fixed allowance that caps an inconclusive miss
 # (the proposal's item (3): "smaller than the noise and also smaller than the term's own
@@ -657,6 +709,7 @@ def noise_terms(
     gates: Mapping[str, Any],
     plus: Mapping[tuple[str, str], float],
     a_reads_d_prime: bool,
+    b_d: Sequence[float | None],
     bound_b: float | None,
     bound_c2: float | None,
     missed: Mapping[tuple[str, str], bool],
@@ -666,7 +719,8 @@ def noise_terms(
     direct repetition's `a_ttft` record when rule (a) read D' (`a_reads_d_prime`; else D_i,
     the figure (a) read), B_i from B's summaries as read or, when the miss stands on B with
     its lost requests counted (`b_fig` "bounded" and that bound the larger, so the smaller
-    miss), from `bare_rep_bound`'s records (`rep_bounds`); c2's G2_i and D2_i from each
+    miss), from `bare_rep_bound`'s records (`rep_bounds`); (b)'s d_i are `b_d`, shared window
+    i's G_S - D_S (`judge_shared`, unrounded); c2's G2_i and D2_i from each
     repetition's out-of-pod record (the judge's own figures, made to 0.001 ms where they are
     made). A term's bound is the one its rule judged: for (a) and (c) B's combined figure +
     `plus`; for (b) and c2 the bound `judge_attempt` used. `missed`: the rule counted the
@@ -709,13 +763,11 @@ def noise_terms(
             rec_t["b_figure"] = source
             out[(rule, key)] = rec_t
     gate_b = gates.get("b")
-    d_b = [_minus(_p95(g_by.get(n), "ttft_p95_ms"), _p95(d_by.get(n), "ttft_p95_ms"))
-           for n in paths]  # fmt: skip
     out[("b", "ttft_p95_ms")] = noise_term(
-        "b", "ttft_p95_ms", d_b,
+        "b", "ttft_p95_ms", b_d,
         gate_b.get("value") if isinstance(gate_b, Mapping) else None, bound_b,
         missed=missed[("b", "ttft_p95_ms")],
-        why=None if bound_b is not None else "(b) has no figure on a path",
+        why=None if bound_b is not None else "(b) not run",
     )  # fmt: skip
 
     def oop(r: Mapping[str, Any] | None) -> float | None:
@@ -806,7 +858,35 @@ RULES = {
     " measured times and tokens and stays a reason of (2)); no bare-arm reason turns a miss"
     " into anything else; no bare arm in a paid session = (a) and (c) not measured, never"
     " a pass" + _APPROVED,
-    "b": f"gateway TTFT p95 <= direct TTFT p95 + {GATEWAY_BUDGET_MS:g} ms",
+    "b": f"gateway TTFT p95 <= direct TTFT p95 + {GATEWAY_BUDGET_MS:g} ms, both from the"
+    f" {SHARED_WINDOWS} shared windows only: in each, one client sends and times both paths"
+    " on one clock and plays one trace twice, each measured request on the other path in"
+    " the second pass; each path's exact p95 of the client's TTFT (every handshake in) over"
+    " its measured requests, combined as the geometric mean of the windows; no gateway"
+    " timer enters it; on each path, measured requests that did not end ok, those cancelled"
+    f" at the drain's end included, <= {MAX_ERROR_RATE:.0%} over the windows; fewer windows"
+    " with figures, or one that did not send what it was given = not run, never a pass; the"
+    " separate windows' gateway less direct TTFT p95 (this rule until 2026-12-24) is"
+    f" recorded, and named in C10's result line when over {GATEWAY_BUDGET_MS:g} ms, never"
+    f" judged (the owner's decision by name, {RULE_B_DECIDED_ON}, §9 item 37)",
+    "b_validity": "a shared window, V1 to V12; none can make a pass: each request once per"
+    " path in the pass the rule gave it, else (b) not run (V1); easier = a miss stands and a"
+    f" would-be pass is invalid: the loops' starts over {SHARED_T0_GAP_MAX_MS:g} ms apart or"
+    " not known (V2), the gateway's cached share over"
+    f" {CACHE_FRACTION_MAX:g} or over {CACHE_FRACTION_GAP:g} above the direct path's (V7),"
+    " the direct path's new connections over the gateway's +"
+    f" max({REUSE_SLACK_MIN}, {REUSE_SLACK_FRACTION:.0%}) or over {DIRECT_NEW_CONN_MAX:g} per"
+    f" request (V8), gateway load less than {SHARED_GATEWAY_IDLE_MIN_S:g} s before it (V9),"
+    f" the client's loop lag p99 over {SHARED_LOOP_LAG_ASYM_MS:g} ms above the same"
+    " repetition's direct window's (V10); invalid = re-run once unless a miss on valid"
+    f" inputs stands: the client saturated, its send lag p99 over {SEND_LAG_P99_MS:g} ms, its"
+    f" CPU at {GEN_CPU_AT_LIMIT_PCT:g}% for {GEN_CPU_RUN} slices of 5 s in a row or not"
+    f" covering the window (V5), the direct path's cached share over {CACHE_FRACTION_MAX:g}"
+    " (V7), a figure of V5, V7, V8 or V10 missing, the gateway container's CPU record"
+    f" incomplete (V11); a path over the {MAX_ERROR_RATE:.0%} limit = a miss (V6); a window"
+    " that did not run = a product event (V12); a client that started late, failed or"
+    " printed no figure fails C10 (V3, V4); in the rehearsal V7 and V10 are recorded, not"
+    " applied",
     "r": "per pair (G's and D's repetition n): gateway new upstream connections in the"
     f" window <= direct's +"
     f" max({REUSE_SLACK_MIN}, {REUSE_SLACK_FRACTION:g} x requests)",
@@ -818,7 +898,9 @@ RULES = {
     f" {GATEWAY_BUDGET_MS:g} ms. A measured request (not warm-up, ok, with a first token)"
     " without its value on either path: c2 not run, never a pass",
     "order": "product event (gateway CPU-bound, gateway restart or TLS reload, gateway"
-    " metrics page unanswered, pod changed or missing, gateway 5xx > 1%, a stall or"
+    " metrics page unanswered, in a gateway or shared window; pod changed or missing; a"
+    " shared window that did not run; gateway 5xx > 1% of the gateway windows or of the"
+    " shared ones; a stall or"
     " compile sign in a bare window) = miss; a rule missed on valid inputs = miss (a miss"
     " of (a) or (c): on B's figures as read and, with B incomplete, with B's lost requests"
     " counted as never answered), unless its every miss is an inconclusive term miss (the"
@@ -826,14 +908,17 @@ RULES = {
     " inconclusive, never re-run, C10"
     " INCONCLUSIVE (never a pass); any invalid input (test client: fell behind, send lag,"
     " acceptance at its CPU limit; missing measurement: stats sample, send lag, generator"
-    " CPU slices, direct figures; direct-path like-for-like; B's test-client causes) ="
-    " invalid, re-run once; c2 not run (its per-request data missing), or (a) and (c) not"
+    " CPU slices, direct figures; direct-path like-for-like; a shared window's own; B's"
+    " test-client causes) ="
+    " invalid, re-run once; (b) not run (its shared windows), c2 not run (its per-request"
+    " data missing), or (a) and (c) not"
     " measured for a bare-arm reason = not run, never re-run, C10 NOT RUN; else pass. A"
     " miss is a fail (§9 Q11), but for the noise rule's inconclusive one",
     "noise": "only the TTFT and TPOT terms of (a), (b), (c) and c2: d_i = the term's left"
     " figure minus its right figure in repetition i, the rule's fixed additions left out"
-    " ((a) TTFT: D'_i - B_i; (a) TPOT: D_i - B_i; (c): G_i - B_i; (b): G_i - D_i, D as"
-    " measured; c2: G2_i - D2_i; with B incomplete, B_i of the B figure the miss stands"
+    " ((a) TTFT: D'_i - B_i; (a) TPOT: D_i - B_i; (c): G_i - B_i; (b): G_S,i - D_S,i,"
+    " both of shared window i, D as measured; c2: G2_i - D2_i; with B incomplete, B_i of"
+    " the B figure the miss stands"
     " on); noise = the sample standard deviation (n - 1) of d_1 to d_3 / sqrt(3), from the"
     " unrounded per-repetition figures; a repetition's figure missing = no noise figure,"
     " a miss is a miss; a term's miss (its combined figure as recorded minus its bound) is"
@@ -852,13 +937,14 @@ RULES = {
 # measured for a bare-arm reason (never a pass, never re-run).
 NOT_RUN = "not run"
 C2_NOT_RUN = "not run: per-request data missing or not joined (never a pass)"
+B_NOT_RUN = "not run: no complete set of shared windows (never a pass)"
 
 
-def _num(v: Any) -> bool:
+def _num(v: Any) -> TypeGuard[int | float]:
     return isinstance(v, int | float) and not isinstance(v, bool)
 
 
-def _fin(v: Any) -> bool:
+def _fin(v: Any) -> TypeGuard[int | float]:
     """A number (`_num`) that is finite: not NaN, not infinite."""
     return _num(v) and math.isfinite(float(v))
 
@@ -1258,10 +1344,24 @@ def gen_cpu_at_limit(cpu_pct: Sequence[float]) -> bool:
     return False
 
 
-def gateway_5xx_rate(reps: Iterable[dict[str, Any]]) -> float:
-    """The share of the gateway repetitions' measured requests answered 5xx (from each
-    repetition's `failed_by_status`, "<status> <http status>"): the gateway's own errors,
-    counted whatever the test client's state."""
+def client_behind(saturated: int, lag_p99_ms: float | None, limit_ms: float) -> list[str]:
+    """§5's invalid-run rule for a test client: saturated, no send-lag sample, or a send lag
+    p99 over `limit_ms`. Read by `m4_items_load.judge_outcome` for every arm, and here for
+    a shared window's paths."""
+    out = []
+    if saturated > 0:
+        out.append(f"client_saturated_count {saturated} > 0")
+    if lag_p99_ms is None:
+        out.append("no send-lag samples: whether the client fell behind is not measured")
+    elif lag_p99_ms > limit_ms:
+        out.append(f"send lag p99 {lag_p99_ms:.1f} ms > {limit_ms:g} ms")
+    return out
+
+
+def gateway_5xx_rate(reps: Iterable[Mapping[str, Any]]) -> float:
+    """The share of the gateway repetitions' measured requests answered 5xx (or of the
+    shared windows' gateway sides; from each record's `failed_by_status`, "<status> <http
+    status>"): the gateway's own errors, counted whatever the test client's state."""
     total = 0
     bad = 0
     for r in reps:
@@ -1276,17 +1376,19 @@ def gateway_5xx_rate(reps: Iterable[dict[str, Any]]) -> float:
 
 def pair_checks(gw: dict[str, Any], direct: dict[str, Any], *, rehearsal: bool) -> dict[str, Any]:
     """(r) and the like-for-like rules of one pair (a gateway and a direct repetition of
-    the same plan). Returns {"r_miss", "r_invalid", "r_easier", "b_invalid", "b_easier",
-    "record"}: `*_invalid` inputs that make the rule's verdict unknown, `*_easier` inputs
-    that only make the rule easier to pass (a miss with only these still stands). In the
-    rehearsal, (b)'s loop-lag and prefix-cache guards (`b_guards`) are evaluated for the
-    record only (`record["b_guards"]`, "applied" False): they never enter the lists."""
+    the same plan), which guard c2 and (r); they guarded (b) too until it read the shared
+    windows (`shared_checks` has its own list since 2026-12-24). Returns {"r_miss",
+    "r_invalid", "r_easier", "c2_invalid", "c2_easier", "record"}: `*_invalid` inputs that
+    make the rule's verdict unknown, `*_easier` inputs that only make the rule easier to
+    pass (a miss with only these still stands). In the rehearsal, c2's loop-lag and
+    prefix-cache guards (`pair_guards`) are evaluated for the record only
+    (`record["c2_guards"]`, "applied" False): they never enter the lists."""
     out: dict[str, Any] = {
         "r_miss": [],
         "r_invalid": [],
         "r_easier": [],
-        "b_invalid": [],
-        "b_easier": [],
+        "c2_invalid": [],
+        "c2_easier": [],
     }
     rep = gw.get("rep")
     gc = gw.get("connections") or {}
@@ -1307,26 +1409,14 @@ def pair_checks(gw: dict[str, Any], direct: dict[str, Any], *, rehearsal: bool) 
     for name, v in (("the gateway's upstream", g_new), ("the direct path's", d_new)):
         if not isinstance(v, int | float):
             out["r_invalid"].append(f"rep {rep}: no count of {name} new connections")
-    if isinstance(g_new, int | float) and isinstance(d_new, int | float):
-        if g_new - d_new > slack:
-            out["r_miss"].append(
-                f"connection reuse (rep {rep}): the gateway opened {g_new:g} new upstream"
-                f" connections, the direct path {d_new:g} (slack {slack})"
-            )
-        if d_new - g_new > slack:
-            why = (
-                f"rep {rep}: the direct path opened {d_new:g} new connections, the gateway"
-                f" {g_new:g} (slack {slack}): not like-for-like"
-            )
-            out["r_easier"].append(why)
-            out["b_easier"].append(why)  # handshakes slow the direct path
-    if isinstance(d_new, int | float) and d_req and d_new / d_req > DIRECT_NEW_CONN_MAX:
-        why = (
-            f"rep {rep}: the direct path opened {d_new:g} new connections for {d_req}"
-            f" requests (> {DIRECT_NEW_CONN_MAX:g} per request)"
+    if _num(g_new) and _num(d_new) and g_new - d_new > slack:
+        out["r_miss"].append(
+            f"connection reuse (rep {rep}): the gateway opened {g_new:g} new upstream"
+            f" connections, the direct path {d_new:g} (slack {slack})"
         )
-        out["r_easier"].append(why)
-        out["b_easier"].append(why)
+    easier = direct_reopened(f"rep {rep}", g_new, d_new, g_req, d_req)
+    out["r_easier"] += easier
+    out["c2_easier"] += easier  # handshakes slow the direct path
     ttft_g, ttft_d = gw.get("ttft_p95_ms"), direct.get("ttft_p95_ms")
     if ttft_g is not None and ttft_d is not None:
         record["ttft_p95_diff_ms"] = round(float(ttft_g) - float(ttft_d), 3)
@@ -1335,49 +1425,80 @@ def pair_checks(gw: dict[str, Any], direct: dict[str, Any], *, rehearsal: bool) 
     record["loop_lag_p99_ms"] = {"gateway_client": lag_g, "direct": lag_d}
     cg, cd = gw.get("cached_prompt_fraction"), direct.get("cached_prompt_fraction")
     record["cached_prompt_fraction"] = {"gateway": cg, "direct": cd}
-    guards = b_guards(rep, lag_g, lag_d, cg, cd)
+    guards = pair_guards(rep, lag_g, lag_d, cg, cd)
     if rehearsal:
-        # These guard (b), which the rehearsal records only: what they would have said is
+        # These guard c2, which the rehearsal records only: what they would have said is
         # recorded beside the pair, and never changes the rehearsal's verdict.
-        record["b_guards"] = {"applied": False, **guards}
+        record["c2_guards"] = {"applied": False, **guards}
         return out
-    out["b_easier"] += guards["b_easier"]
-    out["b_invalid"] += guards["b_invalid"]
+    out["c2_easier"] += guards["c2_easier"]
+    out["c2_invalid"] += guards["c2_invalid"]
     return out
 
 
-def b_guards(rep: Any, lag_g: Any, lag_d: Any, cg: Any, cd: Any) -> dict[str, list[str]]:
-    """(b)'s like-for-like guards on one pair: the loop-lag asymmetry and the prefix-cache
-    shares. Returns {"b_easier", "b_invalid"} (`pair_checks`)."""
-    out: dict[str, list[str]] = {"b_easier": [], "b_invalid": []}
+def direct_reopened(tag: str, g_new: Any, d_new: Any, g_req: int, d_req: int) -> list[str]:
+    """The direct path opened more new connections than the gateway by more than the slack,
+    or on more than `DIRECT_NEW_CONN_MAX` of its requests: handshakes slow it, so a rule
+    that compares the gateway path with it is easier to pass."""
+    out: list[str] = []
+    if not isinstance(d_new, int | float):
+        return out
+    slack = reuse_slack(max(g_req, d_req))
+    if isinstance(g_new, int | float) and d_new - g_new > slack:
+        out.append(
+            f"{tag}: the direct path opened {d_new:g} new connections, the gateway"
+            f" {g_new:g} (slack {slack}): not like-for-like"
+        )
+    if d_req and d_new / d_req > DIRECT_NEW_CONN_MAX:
+        out.append(
+            f"{tag}: the direct path opened {d_new:g} new connections for {d_req}"
+            f" requests (> {DIRECT_NEW_CONN_MAX:g} per request)"
+        )
+    return out
+
+
+def pair_guards(rep: Any, lag_g: Any, lag_d: Any, cg: Any, cd: Any) -> dict[str, list[str]]:
+    """c2's like-for-like guards on one pair: the loop-lag asymmetry and the prefix-cache
+    shares. Returns {"c2_easier", "c2_invalid"} (`pair_checks`)."""
+    easier: list[str] = []
+    invalid: list[str] = []
     if lag_d is not None and lag_g is not None and lag_d > lag_g + LOOP_LAG_ASYM_MS:
-        out["b_easier"].append(
+        easier.append(
             f"rep {rep}: the direct generator's loop lag p99 {lag_d} ms > the gateway"
             f" client's {lag_g} ms + {LOOP_LAG_ASYM_MS:g} ms"
         )
     for name, lag in (("the direct generator", lag_d), ("the gateway path's client", lag_g)):
         if lag is None:
-            out["b_invalid"].append(f"rep {rep}: no loop-lag figure for {name}")
+            invalid.append(f"rep {rep}: no loop-lag figure for {name}")
+    cache_easier, cache_invalid = cache_guards(f"rep {rep}", cg, cd)
+    return {"c2_easier": easier + cache_easier, "c2_invalid": invalid + cache_invalid}
+
+
+def cache_guards(tag: str, cg: Any, cd: Any) -> tuple[list[str], list[str]]:
+    """The prefix-cache shares of the gateway path (`cg`) and the direct one (`cd`) in a
+    pair or a shared window: (inputs that only make the comparison easier to pass, inputs
+    that make it unknown)."""
+    easier: list[str] = []
+    invalid: list[str] = []
     for name, v in (("gateway", cg), ("direct", cd)):
         if v is None:
-            out["b_invalid"].append(
-                f"rep {rep}: no cached prompt share on the {name} path: the prefix-cache rule"
+            invalid.append(
+                f"{tag}: no cached prompt share on the {name} path: the prefix-cache rule"
                 " not checked"
             )
         elif v > CACHE_FRACTION_MAX:
             why = (
-                f"rep {rep}: {name} prefix-cache hits {v:.4f} of prompt tokens"
-                f" > {CACHE_FRACTION_MAX:g}"
+                f"{tag}: {name} prefix-cache hits {v:.4f} of prompt tokens > {CACHE_FRACTION_MAX:g}"
             )
-            # Gateway hits make the gateway path faster ((b) easier); direct hits make
-            # the direct path faster ((b) harder: its miss is not like-for-like).
-            out["b_easier" if name == "gateway" else "b_invalid"].append(why)
+            # Gateway hits make the gateway path faster (the rule easier); direct hits make
+            # the direct path faster (harder: its miss is not like-for-like).
+            (easier if name == "gateway" else invalid).append(why)
     if cg is not None and cd is not None and cg - cd > CACHE_FRACTION_GAP:
-        out["b_easier"].append(
-            f"rep {rep}: the gateway's prefix-cache hits ({cg:.4f}) exceed the direct"
+        easier.append(
+            f"{tag}: the gateway's prefix-cache hits ({cg:.4f}) exceed the direct"
             f" path's ({cd:.4f}) by more than {CACHE_FRACTION_GAP:g}"
         )
-    return out
+    return easier, invalid
 
 
 def judged(missed: Sequence[str], invalid: Sequence[str], easier: Sequence[str] = ()) -> str:
@@ -1411,8 +1532,8 @@ def rule_labels(
     b_recorded: bool,
 ) -> dict[str, str]:
     """The labels the report shows: `rules` with "pass" replaced where the check was not
-    made or not gated, and (a) and (c) "not run" named for their bare-arm reason. "miss"
-    and "invalid" stay as they are."""
+    made or not gated, (a) and (c) "not run" named for their bare-arm reason, and (b) and c2
+    "not run" named for theirs. "miss" and "invalid" stay as they are."""
     out = dict(rules)
     for key in ("a", "c"):
         if not bare_gated and out.get(key) == "pass":
@@ -1421,6 +1542,8 @@ def rule_labels(
             out[key] = BARE_NOT_MEASURED if bare_present else NO_BARE_ARM_NOT_RUN
     if not b_gated and out.get("b") == "pass":
         out["b"] = NOT_GATED if b_recorded else B_NOT_RECORDED
+    if out.get("b") == NOT_RUN:
+        out["b"] = B_NOT_RUN
     # c2 as (b): recorded, not gated, in the rehearsal; and never "pass" when not run.
     if not b_gated and out.get("c2") == "pass":
         out["c2"] = NOT_GATED
@@ -1434,9 +1557,9 @@ def verdict(*, product: Sequence[str], rules: dict[str, str]) -> str:
     state "miss": a miss that is not, as a whole, inconclusive, `noise_state`); else a rule
     whose misses are all inconclusive makes the attempt inconclusive (the noise rule:
     never a pass, never re-run, whatever is invalid or not run elsewhere); else any invalid
-    input makes the attempt invalid; else a rule not run (c2 without its per-request data,
-    (a) and (c) not measured for a bare-arm reason) makes it not run (never a pass, never
-    re-run); else pass."""
+    input makes the attempt invalid; else a rule not run ((b) without its shared windows,
+    c2 without its per-request data, (a) and (c) not measured for a bare-arm reason) makes
+    it not run (never a pass, never re-run); else pass."""
     if product:
         return "miss"
     states = set(rules.values())
@@ -1449,6 +1572,370 @@ def verdict(*, product: Sequence[str], rules: dict[str, str]) -> str:
     if NOT_RUN in states:
         return NOT_RUN
     return "pass"
+
+
+# ---------------------------------------------------------------------------- rule (b)
+
+# What a check of a shared window does to (b) when it does not hold. None can make a pass.
+EASIER = "easier"  # a miss stands, a would-be pass is invalid (`judged`)
+INVALID = "invalid"  # (b) is unknown: invalid, unless a miss on valid inputs stands
+MISS = "miss"
+PRODUCT_EVENT = "product event"  # a miss whatever else was measured
+THE_DRIVERS = "the driver's: a client that does not hold it fails C10 before the judge"
+
+
+def _block(doc: Mapping[str, Any], path: str) -> Mapping[str, Any]:
+    v = doc.get(path)
+    return v if isinstance(v, Mapping) else {}
+
+
+def _sends_differ(block: Mapping[str, Any], name: str) -> list[str]:
+    """V1 on one path: the parts whose requests sent are not exactly those planned (their
+    count and the sha256 of their ids), or not recorded."""
+    sends = _block(block, "sends")
+    planned, sent = _block(sends, "planned"), _block(sends, "sent")
+    out = []
+    for part in SHARED_PARTS:
+        p, q = _block(planned, part), _block(sent, part)
+        if not all(_num(x.get("n")) and x.get("sha256") for x in (p, q)):
+            out.append(f"the {name} path's {part} requests planned or sent are not recorded")
+        elif (p["n"], p["sha256"]) != (q["n"], q["sha256"]):
+            out.append(
+                f"the {name} path sent {q['n']} {part} requests, not exactly the {p['n']}"
+                " given to it"
+            )
+    return out
+
+
+def not_ok_counts(block: Mapping[str, Any]) -> tuple[int, int]:
+    """(b)'s error count on one path of a shared window: its measured requests that did not
+    end ok, those cancelled at the drain's end included (no tok/s rule reads these windows,
+    so nothing else would see them), and all its measured requests."""
+    counts = _block(block, "counts")
+    total = sum(int(v) for v in counts.values())
+    return total - int(counts.get("ok") or 0), total
+
+
+def _over_errors(not_ok: int, total: int) -> bool:
+    """No measured request at all is over the limit, as in `path_figures`."""
+    return total <= 0 or not_ok / total > MAX_ERROR_RATE
+
+
+def shared_checks(
+    doc: Mapping[str, Any], direct: Mapping[str, Any] | None, *, rehearsal: bool
+) -> dict[str, dict[str, Any]]:
+    """The validity of one shared window (`m4_items_load.shared_rep`'s record), V1 to V12 of
+    the design (M4 spec §9 item 37): {"ok", "found": [{"effect", "why"}]} for each, and
+    "applied" False for the two the rehearsal only records (V7 and V10, the cache and
+    loop-lag guards, as it does the pair's). `direct`: the separate direct repetition of
+    the repetition the window follows (V10). V6 is a rule over all the windows
+    (`judge_shared`): its entry here has this window's own counts. A window that did not
+    run has only V12; its other checks were not made ("ok" None)."""
+    tag = f"shared window {doc.get('index')}"
+    names = [f"V{i}" for i in range(1, 13)]
+    found: dict[str, list[dict[str, str]]] = {v: [] for v in names}
+
+    def add(v: str, effect: str, whys: Iterable[str]) -> None:
+        found[v] += [{"effect": effect, "why": f"{tag}: {w}"} for w in whys]
+
+    if doc.get("ran") is not True:
+        add("V12", PRODUCT_EVENT, [f"it did not run ({doc.get('why') or 'no reason recorded'})"])
+        return {
+            v: {"ok": False if v == "V12" else None, "found": found[v]} for v in names
+        }  # fmt: skip
+
+    g, d = _block(doc, "gateway"), _block(doc, "direct")
+    paths = (("gateway", g), ("direct", d))
+    for name, block in paths:
+        add("V1", NOT_RUN, _sends_differ(block, name))
+
+    gap = doc.get("t0_gap_ms")
+    if not _fin(gap):
+        add("V2", EASIER, ["how far apart its two loops started is not known"])
+    elif abs(gap) > SHARED_T0_GAP_MAX_MS:
+        add("V2", EASIER, [f"its two loops started {gap:g} ms apart (> {SHARED_T0_GAP_MAX_MS:g})"])
+
+    for name, block in paths:
+        sat, lag = block.get("client_saturated_count"), block.get("send_lag_p99_ms")
+        if not _num(sat):
+            add("V5", INVALID, [f"{name} path: no client_saturated_count"])
+            sat = 0
+        behind = client_behind(int(sat), float(lag) if _fin(lag) else None, SEND_LAG_P99_MS)
+        add("V5", INVALID, [f"{name} path: {w}" for w in behind])
+    generator = _block(doc, "generator")
+    missing, cpu = generator.get("missing"), generator.get("cpu_pct")
+    if not isinstance(missing, list) or not isinstance(cpu, list):
+        add("V5", INVALID, ["no record of the client's CPU"])
+    else:
+        add("V5", INVALID, missing)
+        if gen_cpu_at_limit(cpu):
+            add("V5", INVALID, ["the client sat at its CPU limit"])
+
+    rates = {name: not_ok_counts(block) for name, block in paths}
+
+    easier, invalid = cache_guards(
+        tag, g.get("cached_prompt_fraction"), d.get("cached_prompt_fraction")
+    )
+    found["V7"] += [{"effect": EASIER, "why": w} for w in easier]
+    found["V7"] += [{"effect": INVALID, "why": w} for w in invalid]
+
+    gc, dc = _block(g, "connections"), _block(d, "connections")
+    g_new, d_new = gc.get("upstream_new_in_window"), dc.get("new_in_window")
+    g_req, d_req = gc.get("requests_in_window"), dc.get("requests_in_window")
+    for what, v in (("the gateway's upstream", g_new), ("the direct path's", d_new)):
+        if not _fin(v):
+            add("V8", INVALID, [f"no count of {what} new connections"])
+    if not _num(g_req) or not _num(d_req) or not d_req:
+        add("V8", INVALID, ["no count of its requests: its new connections not compared"])
+    elif _fin(d_new):
+        reopened = direct_reopened(tag, g_new, d_new, int(g_req), int(d_req))
+        found["V8"] += [{"effect": EASIER, "why": w} for w in reopened]
+
+    idle = doc.get("gateway_idle_before_s")
+    if not _fin(idle):
+        add("V9", EASIER, ["how long the gateway had no load before it is not known"])
+    elif idle < SHARED_GATEWAY_IDLE_MIN_S:
+        add("V9", EASIER, [
+            f"the gateway had no load for {idle:g} s before it (< {SHARED_GATEWAY_IDLE_MIN_S:g})"
+        ])  # fmt: skip
+
+    # One event loop, its lag reported once per path: the larger of the two.
+    lag_of = [_block(block, "loop_lag_ms").get("p99") for _, block in paths]
+    lags = [float(x) for x in lag_of if _fin(x)]
+    beside = _block(direct or {}, "loop_lag_ms").get("p99")
+    if len(lags) < len(paths):
+        add("V10", INVALID, ["no loop-lag figure for its client"])
+    if not _fin(beside):
+        add("V10", INVALID, [
+            f"no loop-lag figure for the direct window of rep {doc.get('after_rep')}"
+        ])  # fmt: skip
+    elif len(lags) == len(paths) and max(lags) > beside + SHARED_LOOP_LAG_ASYM_MS:
+        add("V10", EASIER, [
+            f"its client's loop lag p99 {max(lags)} ms > the direct window's of rep"
+            f" {doc.get('after_rep')} {beside} ms + {SHARED_LOOP_LAG_ASYM_MS:g} ms"
+        ])  # fmt: skip
+
+    stats = _block(doc, "observer").get("stats_missing")
+    if not isinstance(stats, list):
+        add("V11", INVALID, ["no record of the gateway container's CPU samples"])
+    else:
+        add("V11", INVALID, stats)
+
+    out: dict[str, dict[str, Any]] = {v: {"ok": not found[v], "found": found[v]} for v in names}
+    for v in ("V3", "V4"):
+        out[v]["by"] = THE_DRIVERS
+    out["V6"] = {
+        "ok": not any(_over_errors(*r) for r in rates.values()),
+        "found": [],
+        "not_ok": {name: {"not_ok": n, "measured": total} for name, (n, total) in rates.items()},
+        "judged": "over all the windows together (gates.b.errors)",
+    }
+    if rehearsal:
+        for v in ("V7", "V10"):
+            out[v]["applied"] = False
+    return out
+
+
+def _found(checks: Mapping[str, Mapping[str, Any]], effect: str) -> list[str]:
+    """The reasons with one effect in a window's checks, without those the rehearsal only
+    records."""
+    return [
+        f["why"]
+        for c in checks.values()
+        if c.get("applied") is not False
+        for f in c["found"]
+        if f["effect"] == effect
+    ]
+
+
+@dataclass(frozen=True)
+class RuleB:
+    """Rule (b) as the shared windows read it (`judge_shared`)."""
+
+    gate: dict[str, Any]  # gates["b"]
+    beside: dict[str, Any]  # gates["b_beside"]: recorded, never judged
+    windows: list[dict[str, Any]]  # the attempt's `shared`, each with its `checks`
+    bound: float | None
+    ttft_miss: str | None
+    error_misses: list[str]
+    not_run: list[str]
+    sent_as_planned: bool
+    invalid: list[str]
+    easier: list[str]
+    product: list[str]
+    d_ms: list[float | None]  # G_S,i - D_S,i, unrounded (the noise rule)
+    rate_5xx: float
+
+    def state(self) -> str:
+        """(b)'s state before the noise rule. Without its three figures it is not run, but
+        the error limit stands alone: a path over it (none of its requests ended ok, say)
+        misses although it has no TTFT, when every window ran and sent what it was given."""
+        misses = [*([self.ttft_miss] if self.ttft_miss else []), *self.error_misses]
+        if self.not_run and not (self.error_misses and self.sent_as_planned):
+            return NOT_RUN
+        return judged(misses, self.invalid, self.easier)
+
+
+def judge_shared(
+    windows: Sequence[Mapping[str, Any]],
+    summaries: Sequence[Mapping[str, RunSummary]],
+    directs: Mapping[int, Mapping[str, Any]],
+    *,
+    rehearsal: bool,
+) -> RuleB:
+    """Rule (b) from the shared windows' records (`m4_items_load.shared_rep`) and each
+    path's summary of each, in the same order: G_S TTFT p95 <= D_S TTFT p95 +
+    `GATEWAY_BUDGET_MS`, each path's figure its windows' exact p95s combined as G and D are
+    (`estimate`); each path's measured requests that did not end ok <= `MAX_ERROR_RATE`
+    over the windows. `directs`: the separate direct repetitions by number (V10). In the
+    rehearsal (one window) both are recorded, not gated."""
+    want = REHEARSAL_SHARED_WINDOWS if rehearsal else SHARED_WINDOWS
+    not_run: list[str] = []
+    if len(windows) != want:
+        not_run.append(f"{len(windows)} shared windows, not {want}")
+    # Summaries that do not pair with the windows one to one belong to none of them.
+    by_window = list(summaries) if len(summaries) == len(windows) else [{}] * len(windows)
+    judged_windows: list[dict[str, Any]] = []
+    p95s: dict[str, list[float | None]] = {"gateway": [], "direct": []}
+    product: list[str] = []
+    invalid: list[str] = []
+    easier: list[str] = []
+    sent_as_planned = len(windows) == want
+    for doc, by_path in zip(windows, by_window, strict=True):
+        after = doc.get("after_rep")
+        direct = directs.get(after) if isinstance(after, int) else None
+        checks = shared_checks(doc, direct, rehearsal=rehearsal)
+        judged_windows.append({**doc, "checks": checks})
+        tag = f"shared window {doc.get('index')}"
+        events = _block(doc, "observer").get("product_events") or []
+        product += [f"{tag}: {e}" for e in events] + _found(checks, PRODUCT_EVENT)
+        unsent = _found(checks, NOT_RUN)
+        not_run += unsent
+        invalid += _found(checks, INVALID)
+        easier += _found(checks, EASIER)
+        ran = doc.get("ran") is True
+        sent_as_planned = sent_as_planned and ran and not unsent
+        for path, values in p95s.items():
+            v = _p95(by_path.get(path), "ttft_p95_ms") if ran else None
+            values.append(v)
+            if v is None:
+                not_run.append(f"{tag}: no TTFT p95 on the {path} path")
+    ran_windows = [w for w in windows if w.get("ran") is True]
+    rates = {}
+    for path in p95s:
+        pairs = [not_ok_counts(_block(w, path)) for w in ran_windows]
+        rates[path] = (sum(n for n, _ in pairs), sum(t for _, t in pairs))
+    error_misses = [
+        f"(b) {path} requests not ok in the shared windows {n} of {t} > {MAX_ERROR_RATE}"
+        for path, (n, t) in rates.items()
+        if ran_windows and _over_errors(n, t)
+    ]
+    gs, ds = estimate(p95s["gateway"]), estimate(p95s["direct"])
+    if (gs is None or ds is None) and not not_run:
+        not_run.append("a shared window's TTFT p95 is not positive")
+    errors = {
+        path: {"not_ok": n, "measured": t, "rate": round(n / t, 6) if t else None}
+        for path, (n, t) in rates.items()
+    }
+    gate: dict[str, Any] = {"value": None, "bound": None, "pass": False}
+    bound = ttft_miss = None
+    if not not_run and gs is not None and ds is not None:
+        bound = float(ds["mean"]) + GATEWAY_BUDGET_MS
+        gate, ttft_miss = _check("(b) gateway TTFT p95", gs, bound, "<=")
+        gate["direct"] = ds["mean"]
+    gate["pass"] = gate["pass"] and not error_misses
+    gate.update(
+        gated=not rehearsal,
+        windows=len(ran_windows),
+        errors={**errors, "bound": MAX_ERROR_RATE, "pass": not error_misses},
+    )
+    if not_run:
+        gate["not_run"] = not_run
+    return RuleB(
+        gate=gate,
+        beside=shared_beside(ran_windows),
+        windows=judged_windows,
+        bound=bound,
+        ttft_miss=ttft_miss,
+        error_misses=error_misses,
+        not_run=not_run,
+        sent_as_planned=sent_as_planned,
+        invalid=invalid,
+        easier=easier,
+        product=product,
+        d_ms=[_minus(x, y) for x, y in zip(p95s["gateway"], p95s["direct"], strict=True)],
+        rate_5xx=gateway_5xx_rate(_block(w, "gateway") for w in ran_windows),
+    )
+
+
+def shared_beside(windows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """What is recorded beside (b), never judged: per shared window the gateway's own TTFT
+    timer (its request log, exact; it cannot see the time before its handler starts) and
+    each path's TTFT p95 per pass (one pass regularly slower would not cancel exactly);
+    and c2's form from the shared windows."""
+    gws = {i: dict(_block(w, "gateway")) for i, w in enumerate(windows)}
+    directs = {i: dict(_block(w, "direct")) for i, w in enumerate(windows)}
+    g2, d2, missing = c2_figures(gws, directs)
+    g_ms, d_ms = (None if e is None else e["mean"] for e in (g2, d2))
+    per_window = []
+    for w in windows:
+        g, d = _block(w, "gateway"), _block(w, "direct")
+        per_window.append(
+            {
+                "index": w.get("index"),
+                "gateway_own_ttft_ms": _block(_block(g, "upstream_timing"), "log").get(
+                    "ttft_ms", NOT_AVAILABLE
+                ),
+                "pass_ttft_p95_ms": {
+                    "gateway": g.get("pass_ttft_p95_ms"),
+                    "direct": d.get("pass_ttft_p95_ms"),
+                },
+            }
+        )
+    return {
+        "judged": False,
+        "windows": per_window,
+        "c2_form": {
+            "gateway": g_ms,
+            "direct": d_ms,
+            "diff_ms": _rounded(_minus(g_ms, d_ms)),
+            "not_measured": missing,
+        },
+    }
+
+
+def separate_form(g: Mapping[str, Any], d: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Rule (b) as it was read until 2026-12-24: the separate windows' G TTFT p95 less D
+    TTFT p95, combined as before. Recorded, never judged. Over the budget (`over`), C10's
+    result line names it: it is the one sign of a gateway fault that shows only at the full
+    rate, which the gateway does not carry in a shared window."""
+    gt, dt_ = g.get("ttft_p95_ms"), None if d is None else d.get("ttft_p95_ms")
+    out: dict[str, Any] = {"judged": False, "gateway": None, "direct": None, "diff_ms": None,
+                           "budget_ms": GATEWAY_BUDGET_MS, "over": None}  # fmt: skip
+    if gt is None or dt_ is None:
+        out["note"] = "no TTFT on a path of the separate windows"
+        return out
+    gate, over = _check("", gt, float(dt_["mean"]) + GATEWAY_BUDGET_MS, "<=")
+    out.update(
+        gateway=gate["value"],
+        direct=dt_["mean"],
+        diff_ms=_rounded(gate["value"] - float(dt_["mean"])),
+        over=over is not None,
+    )
+    return out
+
+
+def separate_form_line(attempt: Mapping[str, Any]) -> str | None:
+    """What C10's result line says of the separate windows' form when it is over 10 ms."""
+    sep = (attempt.get("gates") or {}).get("b_separate_windows") or {}
+    if sep.get("over") is not True:
+        return None
+    return (
+        f"the separate windows' gateway TTFT p95 is {sep['diff_ms']:.3f} ms over the direct"
+        f" path's (over {GATEWAY_BUDGET_MS:g} ms), at the full request rate: shown, never"
+        " judged; rule (b) reads the shared windows, where the gateway carries about half"
+        " that rate, so this is the one sign of a gateway fault only at the full rate"
+    )
 
 
 # ---------------------------------------------------------------------------- the bare arm B
@@ -2111,6 +2598,14 @@ def against_b(
     return gates, misses
 
 
+def rule_b_state(rule_b: RuleB, *, rehearsal: bool) -> str:
+    """(b)'s state before the noise rule. The rehearsal records its misses and does not gate
+    them, but its window must have run and be valid, as the pair behind c2 must."""
+    if not rehearsal:
+        return rule_b.state()
+    return NOT_RUN if rule_b.not_run else judged([], rule_b.invalid, rule_b.easier)
+
+
 def judge_attempt(
     attempt: dict[str, Any],
     gw_summaries: Sequence[RunSummary],
@@ -2121,6 +2616,7 @@ def judge_attempt(
     lab: Any,
     rehearsal: bool,
     bare: BareArm | None,
+    shared_summaries: Sequence[Mapping[str, RunSummary]] = (),
 ) -> None:
     """Fill the attempt's `estimates`, `gates`, `misses`, `invalid_reasons`, `product`,
     `rules` (labels, `rule_labels`), `pairs`, `verdict` and `observations`.
@@ -2130,7 +2626,10 @@ def judge_attempt(
     `attempt["product_events"]` the attempt's own (the pod changed). `rtt_hist_p95_ms`
     is (c)'s RTT term, R_c. `bare` is the bare arm B (None: no bare arm, as in the
     rehearsal, where (a) and (c) check only their error rates; in a paid session (a) and
-    (c) are then not measured, never a pass). `lab` is information only: no rule reads it."""
+    (c) are then not measured, never a pass). `lab` is information only: no rule reads it.
+    `attempt["shared"]` holds the shared windows' records (each gains its `checks`) and
+    `shared_summaries` each one's summary by path, in the same order: rule (b) reads them
+    and nothing else (`judge_shared`); without them it is not run."""
     reps = attempt["reps"]
     gws = {r["rep"]: r for r in reps if r["path"] == "gateway"}
     directs = {r["rep"]: r for r in reps if r["path"] == "direct"}
@@ -2143,6 +2642,22 @@ def judge_attempt(
     gates["gateway_5xx_rate"] = round(rate_5xx, 6)
     if rate_5xx > MAX_ERROR_RATE:
         product.append(f"gateway 5xx rate {rate_5xx:.4f} > {MAX_ERROR_RATE}")
+    # Rule (b), from the shared windows alone. The 1% limit on the gateway's 5xx answers is
+    # read again for them, apart from the gateway windows'.
+    rule_b = judge_shared(
+        attempt.get("shared") or [], shared_summaries, directs, rehearsal=rehearsal
+    )
+    if rule_b.windows:
+        attempt["shared"] = rule_b.windows
+        gates["shared_gateway_5xx_rate"] = round(rule_b.rate_5xx, 6)
+    product += rule_b.product
+    if rule_b.rate_5xx > MAX_ERROR_RATE:
+        product.append(
+            f"gateway 5xx rate in the shared windows {rule_b.rate_5xx:.4f} > {MAX_ERROR_RATE}"
+        )
+    gates["b"] = rule_b.gate
+    gates["b_beside"] = rule_b.beside
+    gates["b_separate_windows"] = separate_form(g, d)
     # B's TTFT timed from the wire (`BARE_TTFT_FROM`, the owner's decision of 2026-12-20),
     # before its validity and figures, so the bounds, the bounded figures and the noise
     # rule's B_i all read it.
@@ -2183,7 +2698,6 @@ def judge_attempt(
     a_by_key: dict[str, str] = {}
     c_by_key: dict[str, str] = {}
     a_note: str | None = "(a) not judged against B"
-    bound_b: float | None = None
     bound_c2: float | None = None
     # Inputs of each rule that are invalid (unknown verdict) or only make it easier.
     c_invalid = [i for r in gws.values() for i in r.get("invalid") or []]
@@ -2193,11 +2707,13 @@ def judge_attempt(
         d_invalid += r.get("invalid") or []
     r_invalid = [i for r in gws.values() for i in r.get("invalid_new") or []]
     r_easier: list[str] = []
-    b_invalid: list[str] = []
-    b_easier: list[str] = []
+    c2_invalid: list[str] = []
+    c2_easier: list[str] = []
     c_misses: list[str] = []
     a_misses: list[str] = []
-    b_misses: list[str] = []
+    # The rehearsal records (b), it does not gate it.
+    b_ttft_miss = None if rehearsal else rule_b.ttft_miss
+    b_misses = [] if rehearsal else [*([b_ttft_miss] if b_ttft_miss else []), *rule_b.error_misses]
     r_misses: list[str] = []
     if g["error_rate"] > MAX_ERROR_RATE:
         c_misses.append(f"error rate {g['error_rate']:.4f} > {MAX_ERROR_RATE}")
@@ -2230,8 +2746,8 @@ def judge_attempt(
         r_misses += pc["r_miss"]
         r_invalid += pc["r_invalid"]
         r_easier += pc["r_easier"]
-        b_invalid += pc["b_invalid"]
-        b_easier += pc["b_easier"]
+        c2_invalid += pc["c2_invalid"]
+        c2_easier += pc["c2_easier"]
         pairs.append(pc["record"])
     if not pairs:
         r_invalid.append("no pair of repetitions: (r) not checked")
@@ -2270,27 +2786,20 @@ def judge_attempt(
                 attempt.setdefault("notes", []).append(
                     "no raw RTT sample on the direct path: (a) adds 0 ms of RTT"
                 )
-        gt, dtt = g["ttft_p95_ms"], d["ttft_p95_ms"]
-        if gt is not None and dtt is not None:
-            bound_b = float(dtt["mean"]) + GATEWAY_BUDGET_MS
-            gate_b, miss_b = _check("(b) gateway TTFT p95", gt, bound_b, "<=")
-            gates["b"] = {**gate_b, "gated": not rehearsal}
-            if miss_b and not rehearsal:
-                b_misses.append(miss_b)
-        elif not rehearsal:
-            b_invalid.append("(b): no TTFT on a path")
-    # (b) compares the two paths: the gateway path's invalid client makes G unknown. Of
-    # the direct path's invalid inputs only its generator at its CPU limit is known to
-    # make D slower (a late read stamps a late first byte), so (b) easier and a miss with
-    # it stands; any other (a saturated or late sender sends less at once, a failed or
-    # missing repetition leaves D from fewer requests, missing figures) can move D either
-    # way, so (b)'s verdict is unknown: invalid, re-run once (§9 Q11, the test client).
-    d_easier_b = [x for x in d_invalid if x.endswith(GEN_CPU_LIMIT_REASON)]
-    d_unknown_b = [x for x in d_invalid if not x.endswith(GEN_CPU_LIMIT_REASON)]
+        if not rehearsal and (g["ttft_p95_ms"] is None or d["ttft_p95_ms"] is None):
+            c2_invalid.append("c2: no TTFT on a path of the separate windows")
+    # c2 compares the separate windows' two paths: the gateway path's invalid client makes
+    # its left side unknown. Of the direct path's invalid inputs only its generator at its
+    # CPU limit is known to make the direct side slower (a late read stamps a late first
+    # byte), so c2 easier and a miss with it stands; any other (a saturated or late sender
+    # sends less at once, a failed or missing repetition leaves the direct side from fewer
+    # requests, missing figures) can move it either way, so c2's verdict is unknown:
+    # invalid, re-run once (§9 Q11, the test client). (b) had these too until it read the
+    # shared windows.
+    d_easier_c2 = [x for x in d_invalid if x.endswith(GEN_CPU_LIMIT_REASON)]
+    d_unknown_c2 = [x for x in d_invalid if not x.endswith(GEN_CPU_LIMIT_REASON)]
     # c2 (the user's decision D3, 2026-12-09), next to (b): the time outside the pod round
-    # trip, per request, at p95, gateway within 10 ms of direct. Its inputs' validity is
-    # (b)'s (the same clients on the same pairs), so it adds a miss or nothing: a c2 on
-    # an invalid input is invalid only where (b)'s inputs already make the attempt so.
+    # trip, per request, at p95, gateway within 10 ms of direct, on the separate windows.
     # Missing per-request data: c2 not run (never a pass, never re-run).
     c2_misses: list[str] = []
     g2, d2, c2_missing = c2_figures(gws, directs)
@@ -2343,9 +2852,9 @@ def judge_attempt(
         "c": against_bare("c", c_misses, c_invalid),
         "r": judged(r_misses, r_invalid, r_easier),
         "a": against_bare("a", a_misses, d_invalid),
-        "b": judged(b_misses, b_invalid + c_invalid + d_unknown_b, b_easier + d_easier_b),
+        "b": rule_b_state(rule_b, rehearsal=rehearsal),
         "c2": (
-            judged(c2_misses, b_invalid + c_invalid + d_unknown_b, b_easier + d_easier_b)
+            judged(c2_misses, c2_invalid + c_invalid + d_unknown_c2, c2_easier + d_easier_c2)
             if c2_measured
             else NOT_RUN
         ),
@@ -2370,14 +2879,15 @@ def judge_attempt(
             ("c", "tpot_p95_ms"): BARE_TPOT_ALLOWANCE_MS,
         },
         a_reads_d_prime=a_note is None,
-        bound_b=bound_b,
+        b_d=rule_b.d_ms,
+        bound_b=rule_b.bound,
         bound_c2=bound_c2,
         missed={
             ("a", "ttft_p95_ms"): "ttft_p95_ms" in a_by_key,
             ("a", "tpot_p95_ms"): "tpot_p95_ms" in a_by_key,
             ("c", "ttft_p95_ms"): "ttft_p95_ms" in c_by_key,
             ("c", "tpot_p95_ms"): "tpot_p95_ms" in c_by_key,
-            ("b", "ttft_p95_ms"): bool(b_misses),
+            ("b", "ttft_p95_ms"): b_ttft_miss is not None,
             ("c2", "out_of_pod_p95_ms"): bool(c2_misses),
         },
     )
@@ -2386,13 +2896,13 @@ def judge_attempt(
         ("a", "tpot_p95_ms"): a_by_key.get("tpot_p95_ms"),
         ("c", "ttft_p95_ms"): c_by_key.get("ttft_p95_ms"),
         ("c", "tpot_p95_ms"): c_by_key.get("tpot_p95_ms"),
-        ("b", "ttft_p95_ms"): b_misses[0] if b_misses else None,
+        ("b", "ttft_p95_ms"): b_ttft_miss,
         ("c2", "out_of_pod_p95_ms"): c2_misses[0] if c2_misses else None,
     }
     # A rule's flagged inputs: a term of it is never inconclusive while any is there (the
     # stricter reading, the operator's, of the approved "never ... anything NOT RUN or
     # invalid"; `noise_state`): its own invalid inputs (which already make a miss invalid),
-    # the inputs that only make (b) and c2 easier (before the noise rule such a miss stood:
+    # the inputs that only make (b) or c2 easier (before the noise rule such a miss stood:
     # "the miss is then more certain, not less"), for (a) and (c) B's test-client causes and
     # B's other reasons but those that only say B is incomplete (the approved wording
     # defines B_i "With B incomplete"), and an attempt-level invalid reason. Such a miss stays
@@ -2400,12 +2910,12 @@ def judge_attempt(
     attempt_invalid = [str(x) for x in attempt.get("invalid_attempt") or []]
     b_incomplete = set(bv["incomplete"]) if bv is not None else set()
     b_flagged = b_client + [x for x in b_other if x not in b_incomplete]
-    b_inputs = b_invalid + c_invalid + d_unknown_b + b_easier + d_easier_b
+    c2_inputs = c2_invalid + c_invalid + d_unknown_c2 + c2_easier + d_easier_c2
     flagged = {
         "c": c_invalid + b_flagged + attempt_invalid,
         "a": d_invalid + b_flagged + attempt_invalid,
-        "b": b_inputs + attempt_invalid,
-        "c2": b_inputs + attempt_invalid,
+        "b": rule_b.invalid + rule_b.easier + attempt_invalid,
+        "c2": c2_inputs + attempt_invalid,
     }
     inconclusive_texts: dict[str, list[str]] = {}
     inconclusive_lines: list[str] = []
@@ -2442,11 +2952,11 @@ def judge_attempt(
     ):  # fmt: skip
         if rules[key] == "miss":
             misses += found
-    invalid = c_invalid + d_invalid + r_invalid + b_invalid
-    # Inputs that only make (b) or (r) easier are invalid reasons only where the rule did
-    # not miss: a miss with them stands (an inconclusive (b) never has one: such an input is
-    # a flagged input of (b), which keeps its miss a miss).
-    invalid += [x for key, xs in (("r", r_easier), ("b", b_easier))
+    invalid = c_invalid + d_invalid + r_invalid + c2_invalid + rule_b.invalid
+    # Inputs that only make (b), c2 or (r) easier are invalid reasons only where the rule
+    # did not miss: a miss with them stands (an inconclusive rule never has one: such an
+    # input is a flagged input of it, which keeps its miss a miss).
+    invalid += [x for key, xs in (("r", r_easier), ("c2", c2_easier), ("b", rule_b.easier))
                 if rules[key] not in ("miss", INCONCLUSIVE) for x in xs]  # fmt: skip
     invalid += b_client  # B's test client: a would-be pass (or not run) is invalid
     invalid += list(attempt.get("invalid_attempt") or [])
@@ -2469,7 +2979,7 @@ def judge_attempt(
             bare_gated=not rehearsal,
             bare_present=bv is not None,
             b_gated=not rehearsal,
-            b_recorded="b" in gates,
+            b_recorded=rule_b.bound is not None,
         ),
         invalid_reasons=sorted(set(invalid)),
         misses=misses,
@@ -2482,11 +2992,14 @@ def judge_attempt(
 
 
 def not_run_reasons(attempt: Mapping[str, Any]) -> list[str]:
-    """Why an attempt is "not run": c2 without its per-request data, and (a) and (c) not
-    measured for a bare-arm reason (no bare arm, B's class (2))."""
+    """Why an attempt is "not run": (b) without its shared windows, c2 without its
+    per-request data, and (a) and (c) not measured for a bare-arm reason (no bare arm, B's
+    class (2))."""
     gates = attempt.get("gates") or {}
     rules = attempt.get("rules") or {}
     out: list[str] = []
+    if rules.get("b") == B_NOT_RUN:
+        out += [f"(b): {w}" for w in (gates.get("b") or {}).get("not_run") or []]
     if rules.get("c2") == C2_NOT_RUN:
         out += [f"c2: {w}" for w in (gates.get("c2") or {}).get("not_run") or []]
     if any(rules.get(k) in (NO_BARE_ARM_NOT_RUN, BARE_NOT_MEASURED) for k in ("a", "c")):
@@ -2526,10 +3039,18 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
         out.append(f"bare arm, not measured: {'; '.join(bare['not_measured'][:5])}")
     if bare.get("product"):
         out.append(f"bare arm, product events: {'; '.join(bare['product'][:5])}")
-    b = gates.get("b")
-    if b and not b["pass"] and b["value"] is not None:
+    b = gates.get("b") or {}
+    if b.get("value") is not None and b["value"] > b["bound"]:
         over = b["value"] - b["bound"] + GATEWAY_BUDGET_MS
-        out.append(f"(b): the gateway path's TTFT p95 is {over:.1f} ms over the direct path's")
+        out.append(
+            f"(b): the gateway path's TTFT p95 is {over:.1f} ms over the direct path's in the"
+            " shared windows"
+        )
+    if b.get("not_run"):
+        out.append(f"(b) not run: {'; '.join(b['not_run'][:5])}")
+    separate = separate_form_line(attempt)
+    if separate:
+        out.append(separate)
     c2 = gates.get("c2")
     if c2 and c2.get("value") is not None and not c2["pass"]:
         out.append(
@@ -2549,6 +3070,12 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
         statuses.update(r.get("failed_by_status") or {})
     if statuses:
         out.append(f"failed requests by status: {dict(sorted(statuses.items()))}")
+    for w in attempt.get("shared") or []:
+        not_ok = {
+            p: n for p in ("gateway", "direct") if (n := _block(w, p).get("not_ok_by_status"))
+        }
+        if not_ok:
+            out.append(f"shared window {w.get('index')}: requests not ok by status: {not_ok}")
     for r in attempt.get("reps") or []:
         log = (r.get("upstream_timing") or {}).get("log")
         ttft = log.get("ttft_ms") if isinstance(log, dict) else None
