@@ -4,8 +4,11 @@ A free diagnosis, not a test and not a gate. When a request sets
 `stream_options.continuous_usage_stats`, vLLM puts the token counts in every chunk. This
 measures what that costs on a CPU, without a GPU, a model or a server.
 
+Two parts: the chunk timing (`a2_time_chunk.py`, all sections but the last) and the same code
+behind a loaded server (`a2_http_load.py`, the last section).
+
 Workflow: `.github/workflows/a2-vllm-usage-chunk.yml` (push to branch `a2-vllm-usage-chunk`
-only; three identical jobs on `ubuntu-24.04`, x86_64). It checks out vLLM at exactly
+only; the chunk timing only when the head commit's message has `[micro]`; three identical jobs on `ubuntu-24.04`, x86_64). It checks out vLLM at exactly
 `ced6857afa0ea7b2e3f0846a62e1394e90f15607` (v0.30.0) and fails on any other commit.
 
 ## What is timed
@@ -45,8 +48,8 @@ streams per form, the three forms in a new random order for each stream.
   size is recorded, its time is not.
 - Many open streams, a colder CPU cache, threads sharing the GIL, and so any effect on time
   to first token.
-- `--http`: the script can also put the generator behind uvicorn with 55 open streams. That
-  part was **not run** for A2 (it is outside the check) and has not been tested on Linux.
+- `--http`: a first, never used try at the loaded server below. Kept only so that this script
+  stays the one the counted run used; `a2_http_load.py` replaces it.
 
 The exact pydantic version in the vLLM image is not known: 2.13.5 with pydantic-core 2.46.5 is
 what its unpinned requirement resolves to at the image's build time. Python is the runner's
@@ -90,3 +93,47 @@ reported beside it, never instead of it.
     `ok` does and does not show: "How to read the result".
   - `passes`: every pass's own figures; `..._of_medians` uses the median stream, not the mean.
   - `cpu_ns_per_chunk_of_every_stream`: every timed stream, by pass and form.
+
+## The loaded server (`a2_http_load.py`)
+
+Question: with about 55 streams open, does usage in every chunk delay a NEW request's response
+head or first chunk? Three jobs, each on its own runner with its own traffic, 5 passes a job.
+
+- **Server**, one thread on its own core: vLLM's own `completion_stream_generator`,
+  `RequestOutputCollector`, `merge_async_iterators` and `with_cancellation`, by AST, behind
+  FastAPI, CORS middleware, uvicorn, uvloop and httptools at the versions named above.
+- **Fake engine**, another process: a step every 27 ms on one clock; every open stream gets one
+  token a step, all handed over before any stream runs, new requests last, as vLLM's
+  `output_handler` does. A new request's first token comes with the first step at least 160 ms
+  after it was handed in.
+- **Client**, another process on another core: 55 streams already running at the start, each
+  with a random rest of its 1,024 tokens, then new requests at 2 a second (Poisson), ~5.1 kB
+  bodies, 1,024 tokens each, each on a new, already open connection. Its CPU and lag are recorded.
+- **Cells**: A = usage in every chunk, B = usage at the end; each `plain` and `padded`. All four
+  run in every pass, in random order, in fresh processes, on the same traffic. `padded` adds a
+  busy loop per token so that B costs 144 us of CPU a chunk, the 70B pod's figure for its bare
+  windows (29.2% of a CPU at 2,033 chunks a second). It was added because the plain stand-in
+  keeps its thread far less busy than the pod's, and waiting depends on how busy the thread is.
+
+Figures (`comparison.<level>.<figure>`; ms unless the name says otherwise):
+
+- `new.wire_to_head`, `head_to_first`, `wire_to_first`: at the client, for new requests.
+- `new.wire_to_handler`: until vLLM's handler would start; the wait for the loop is in it.
+- `new.handler_to_first_step_handled`: what vLLM's own TTFT covers.
+- `new.first_step_sent_to_first`: the engine's step to the first chunk at the client. It leaves
+  out the wait for a step, so it is the cleanest figure for the first chunk.
+- `burst.*`: one step's ~55 chunks at the client. uvloop writes at the end of a loop turn, so
+  they leave together after all are built: `step_sent_to_last_chunk` is the step's whole time.
+- `lag.server_ping`: messages sent at random times; how late the server's loop takes them.
+- `A-B`: pass by pass. `paired requests, A-B`: the same request in both forms.
+
+Left out of the server: the full `CompletionRequest` validation, tokenizing (a thread pool, so
+more trips through the loop before the head), the ZMQ hop, msgpack, detokenizing, statistics
+and Prometheus, the scaling and metrics middleware, the access log. `padded` stands for their
+CPU as a plain busy loop: not for their memory use, their threads' share of the GIL, or their
+own trips through the loop, and where the pod spends that CPU inside a step is not known. Also
+left out: a GPU engine whose steps get longer or slower, the pod's CPU, and the pod proxy as the
+client. Connections are the same in A and B here; on the pod they differ between the arms.
+
+Counted run: the first run of the final script in which all three jobs finish. A run whose
+commit says `[smoke]` is one 6-second pass and is never counted.

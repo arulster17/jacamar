@@ -51,7 +51,7 @@ PERIOD_NS = round(1e9 * STREAMS / RATE)  # one decode step, about 27 ms
 ARRIVALS_PER_S = 2.0
 PINGS_PER_S = 100.0
 PREFILL_NS = 160_000_000  # head to first token, bare arm p50 on the pod: 161-163 ms
-BODY_BYTES = 5094  # mean request body of the 70B's direct arm
+PROMPT_CHARS = 4800  # a body of about 5.1 kB (the pod's mean: 5,094); A's is 32 bytes longer
 TAIL_S = 0.7  # the engine keeps stepping after the window, so late arrivals get a token
 FORMS = {"A": "continuous", "B": "end"}
 # vLLM's chunk text (a2_time_chunk.EXPECTED_BYTES) plus 7 bytes of HTTP chunk framing.
@@ -176,7 +176,7 @@ def role_server(a):
         max_tokens: int
         request_id: str
         stream: bool
-        stream_options: ns["StreamOptions"]
+        stream_options: ns["StreamOptions"]  # noqa: F821
 
     async def generate(rid, max_tokens):
         """AsyncLLM.generate(): it runs, and so registers the request, at the first `anext`."""
@@ -259,7 +259,7 @@ def role_server(a):
         config = uvicorn.Config(app, log_level="warning", access_log=False, http="httptools")
         server = uvicorn.Server(config)
         task = asyncio.create_task(server.serve(sockets=[listen]))
-        while not server.started:
+        while not server.started:  # noqa: ASYNC110
             await asyncio.sleep(0.01)
         asyncio.get_running_loop().add_reader(control.fileno(), drain, control, handle)
         gc.collect()
@@ -276,7 +276,8 @@ def role_server(a):
 def role_client(a):
     import uvloop
 
-    rng = random.Random(f"{a.seed}-client")
+    # Two generators: nothing of the form may change the traffic, so A and B get the same.
+    rng, life = random.Random(f"{a.seed}-text"), random.Random(f"{a.seed}-life")
     stamps, counts, sizes = array("q"), array("q"), array("q")
     rows, pings, marks = {}, [], []
     pool, state = [], {"heads": 0, "bad": 0}
@@ -286,9 +287,8 @@ def role_client(a):
         body = {"model": MODEL, "prompt": "", "max_tokens": max_tokens, "temperature": 0,
                 "ignore_eos": True, "stream": True, "stream_options": options,
                 "cache_salt": "0123456789abcdef", "request_id": rid}  # fmt: skip
-        short = BODY_BYTES - len(json.dumps(body))
-        text = "".join(" " + rng.choice(micro.WORDS) for _ in range(short // 3))
-        body["prompt"] = text[:short]
+        text = "".join(" " + rng.choice(micro.WORDS) for _ in range(PROMPT_CHARS // 2))
+        body["prompt"] = text[:PROMPT_CHARS]
         raw = json.dumps(body).encode()
         return (b"POST /v1/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n"
                 b"Accept-Encoding: identity\r\nContent-Type: application/json\r\n"
@@ -365,8 +365,8 @@ def role_client(a):
         for _ in range(STREAMS + 10):
             await refill()
         for i in range(STREAMS):  # already running at t0, each somewhere in its 1,024 tokens
-            pool.pop(0).send(f"seed-{i}", request(f"seed-{i}", rng.randint(1, N_OUT)))
-        while state["heads"] < STREAMS:
+            pool.pop(0).send(f"seed-{i}", request(f"seed-{i}", life.randint(1, N_OUT)))
+        while state["heads"] < STREAMS:  # noqa: ASYNC110
             await asyncio.sleep(0.01)
         gc.collect()
         gc.freeze()
@@ -439,9 +439,10 @@ def cell(a, pin, tmp, form, pad_ns, seed, warm_s, window_s):
             p.kill()
     after = {r: steal(pin[r]) for r in before}
     s, c = (json.loads((tmp / r).read_text()) for r in ("server", "client"))
-    return measure(form, pad_ns, t0, warm_s, window_s, s, c, json.loads(said), {
-        r: round(100 * (after[r][0] - before[r][0]) / (after[r][1] - before[r][1]), 3) for r in before
-    })  # fmt: skip
+    lost = {
+        r: round(100 * (after[r][0] - x) / (after[r][1] - y), 3) for r, (x, y) in before.items()
+    }
+    return measure(form, pad_ns, t0, warm_s, window_s, s, c, json.loads(said), lost)
 
 
 def measure(form, pad_ns, t0, warm_s, window_s, s, c, engine, steal_pct):
@@ -508,8 +509,8 @@ def flat(x):
 
 def over(xs):
     sd = statistics.stdev(xs) if len(xs) > 1 else 0.0
-    return {"mean": round(statistics.mean(xs), 4), "min": round(min(xs), 4), "max": round(max(xs), 4),
-            "sd": round(sd, 4)}  # fmt: skip
+    figures = {"mean": statistics.mean(xs), "min": min(xs), "max": max(xs), "sd": sd}
+    return {k: round(v, 4) for k, v in figures.items()}
 
 
 def compare(passes):
@@ -537,11 +538,12 @@ def compare(passes):
 
 
 def table(host, pad_ns, natural, cmp):
-    lines = [f"CPU: {host['cpu']}, {host['cpus']} vCPU, pins {host['pins']}. Pad {pad_ns} ns a token "
-             f"(calibration cell: {natural} us a chunk without it).", ""]  # fmt: skip
+    lines = [f"CPU: {host['cpu']}, {host['cpus']} vCPU, pins {host['pins']}. Pad {pad_ns} ns "
+             f"a token (calibration cell: {natural} us a chunk without it).", ""]  # fmt: skip
     for level, rows in cmp.items():
         lines += [f"**{level}**, means over passes; A = usage in every chunk, B = at the end", "",
-                  "| figure (ms unless named) | A | B | A-B mean (min to max; sd) |", "|---|---|---|---|"]  # fmt: skip
+                  "| figure (ms unless named) | A | B | A-B mean (min to max; sd) |",
+                  "|---|---|---|---|"]  # fmt: skip
         for k, v in rows.items():
             if k != "paired requests, A-B":
                 d = v["A-B"]
@@ -591,14 +593,17 @@ def role_main(a):
                          f"{a.seed}-{i}", a.warm_s, a.window_s)  # fmt: skip
                 done[name] = x
                 bad += problems(f"pass {i} {name}", x)
-                print(f"pass {i} {name}: cpu {x['server_cpu_pct']}% {x['server_cpu_us_per_chunk']} us/chunk, "
-                      f"{x['chunks_per_s']} chunks/s, wire to head {x['new']['wire_to_head']}, "
-                      f"last chunk {x['burst']['step_sent_to_last_chunk']}", flush=True)  # fmt: skip
+                print(f"pass {i} {name}: server {x['server_cpu_pct']}% = "
+                      f"{x['server_cpu_us_per_chunk']} us/chunk, client {x['client_cpu_pct']}%, "
+                      f"{x['chunks_per_s']} chunks/s, steal {x['steal_pct']}, "
+                      f"wire to head {x['new']['wire_to_head']}, step sent to last chunk "
+                      f"{x['burst']['step_sent_to_last_chunk']}", flush=True)  # fmt: skip
             passes.append(done)
     cmp = compare(passes)
     result = {"host": host, "versions": versions, "seed": a.seed, "period_ns": PERIOD_NS,
-              "warm_s": a.warm_s, "window_s": a.window_s, "target_us": a.target_us, "pad_ns": pad_ns,
-              "calibration": calibration, "problems": bad, "comparison": cmp, "passes": passes}  # fmt: skip
+              "warm_s": a.warm_s, "window_s": a.window_s, "target_us": a.target_us,
+              "pad_ns": pad_ns, "calibration": calibration, "problems": bad, "comparison": cmp,
+              "passes": passes}  # fmt: skip
     with gzip.open(a.out, "wt") as f:
         json.dump(result, f)
     short = table(host, pad_ns, natural, cmp)
@@ -617,7 +622,7 @@ def main():
     ap.add_argument("--warm-s", type=float, default=3)
     ap.add_argument("--window-s", type=float, default=30)
     ap.add_argument("--target-us", type=float, default=144,
-                    help="CPU a chunk of B in the padded cells; the pod: 29.2%% of a CPU / 2,033 chunks/s")  # fmt: skip
+                    help="B's CPU a chunk, padded; the pod: 29.2%% / 2,033 a second")  # fmt: skip
     ap.add_argument("--seed", default="1", help="traffic; give every job its own")
     ap.add_argument("--out", type=Path, required=True, help="gzipped JSON")
     ap.add_argument("--summary", type=Path)
