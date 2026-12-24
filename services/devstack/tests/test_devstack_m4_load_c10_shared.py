@@ -205,17 +205,17 @@ def test_the_rehearsals_memory_figures_cover_the_shared_window(
     """The box's lowest free memory and the `acceptance` container's peak, both in the shared
     window: the rehearsal's summary says them, not the pair's."""
     ctx, _, _, box = setup(tmp_path, monkeypatch, phase="rehearse", lab_root=str(tmp_path / "no"))
-    free = {"kb": 1_500_000}
-    monkeypatch.setattr(load.DEPS, "meminfo", lambda: {"MemAvailable": free["kb"]})
-    high = stats_lines().replace("300MiB", "900MiB")
+    # Two docker stats in each of the pair's repetitions, then the window's four; the observer
+    # reads the free memory right after each, in the same thread. So the low is tied to the
+    # window's second sample, not to the client's thread, which may run after all four.
+    box.stats.extend([stats_lines()] * 4 + [stats_lines().replace("300MiB", "900MiB")])
 
-    def low(data: dict[str, Any]) -> None:
-        free["kb"] = 900_000
+    def meminfo() -> dict[str, int]:
+        return {"MemAvailable": 900_000 if len(box.docker_calls) == 6 else 1_500_000}
 
-    box.shared_hook = low
-    # Two docker stats in each of the pair's repetitions, then the window's.
-    box.stats.extend([stats_lines()] * 4 + [high])
+    monkeypatch.setattr(load.DEPS, "meminfo", meminfo)
     res = run_c10(ctx)
+    assert len(box.docker_calls) == 8
     (attempt,) = res.numbers["attempts"]
     assert [r["box_mem_available_min_kb"] for r in attempt["reps"]] == [1_500_000] * 2
     (s,) = attempt["shared"]
