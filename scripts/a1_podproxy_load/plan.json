@@ -1,5 +1,5 @@
 {
-  "mode": "counted",
+  "mode": "profile",
   "stub_gap_us": {"burst": 0, "spread": 160},
   "shapes": {
     "70b": {
@@ -36,6 +36,16 @@
       "70b": {"duration": 180, "warmup": 30, "drain": 90},
       "8b": {"duration": 255, "warmup": 45, "drain": 60}
     }
+  },
+  "profile": {
+    "replicas": [1],
+    "reps": [0, 1],
+    "idle_requests": 0,
+    "sampler_hz": 400,
+    "perf_hz": 1999,
+    "schedule_s": {"off1": [31, 46], "sampler": [47, 114], "off2": [116, 131], "perf": [132, 153]},
+    "windows": {"70b": {"duration": 155, "warmup": 30, "drain": 45}},
+    "cprofile_windows": {"70b": {"duration": 70, "warmup": 30, "drain": 45}}
   },
   "pod": {
     "70b": {"hop_mean_ms": [16.5, 20.4], "hop_p95_ms": 24.82, "us_per_chunk": [141, 226]},

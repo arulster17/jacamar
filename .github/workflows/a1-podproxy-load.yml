@@ -1,7 +1,8 @@
 # A1: the released pod proxy under C10's load shapes, with a stub engine (measurement only;
 # scripts/a1_podproxy_load, PLAN.md and README.md there). Branch-only: it runs on a push to
 # a1-podproxy-load that changes the harness, is never part of `ci` and never required. What
-# runs is plan.json's `mode`: "smoke" (short windows) or "counted" (three full jobs).
+# runs is plan.json's `mode`: "smoke" (short windows), "counted" (three full jobs) or
+# "profile" (one short job: where the proxy's CPU per chunk goes).
 name: a1-podproxy-load
 on:
   push:
@@ -64,6 +65,14 @@ jobs:
           /usr/bin/python3 -m venv --without-pip "$RUNNER_TEMP/proxy-venv"
           /usr/bin/python3 -m pip --python "$RUNNER_TEMP/proxy-venv/bin/python" install \
             --no-index --find-links "$(dirname "$wheel")" loom-podproxy
+      - name: The profilers
+        if: needs.plan.outputs.mode == 'profile'
+        run: |
+          uv venv "$RUNNER_TEMP/py-spy"
+          uv pip install --python "$RUNNER_TEMP/py-spy/bin/python" py-spy==0.4.4
+          sudo apt-get update -qq && sudo apt-get install -y -qq "linux-tools-$(uname -r)"
+          sudo perf --version
+          dpkg-query -W python3.12-minimal libssl3t64 "linux-tools-$(uname -r)"
       - name: Load
         run: |
           uv run --no-sync python scripts/a1_podproxy_load/a1_run.py \
@@ -81,7 +90,7 @@ jobs:
 
   side-by-side:
     needs: [plan, load]
-    if: always() && needs.plan.result == 'success'
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'profile'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

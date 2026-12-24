@@ -178,4 +178,17 @@ if __name__ == "__main__":
     if STAMPS:
         install()
     LOOP.append(asyncio.get_event_loop_policy().__class__.__name__)
-    px.main()
+    if os.environ.get("A1_CPROFILE") == "1":  # mode "profile" only: exact call counts
+        import cProfile
+
+        prof = cProfile.Profile()
+        prof.enable()
+        try:
+            px.main()
+        finally:
+            prof.disable()
+            prof.create_stats()
+            calls = [[*k, v[1], v[2], v[3]] for k, v in prof.stats.items()]  # type: ignore[attr-defined]
+            (OUT / "proxy-cprofile.json").write_text(json.dumps(calls))
+    else:
+        px.main()

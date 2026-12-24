@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
 
@@ -203,7 +204,7 @@ class Job:
     def __init__(self, args: argparse.Namespace) -> None:
         self.plan: Json = json.loads((HERE / "plan.json").read_text())
         self.mode = self.plan["mode"]
-        if self.mode not in ("smoke", "counted"):
+        if self.mode not in ("smoke", "counted", "profile"):
             raise SystemExit(f"plan.json mode {self.mode!r}")
         self.m: Json = self.plan[self.mode]
         if self.mode == "counted" and self.plan["limits"] is None:
@@ -221,6 +222,10 @@ class Job:
             "pairs_failed": {}, "planned_windows": {},
         }  # fmt: skip
         self.joined: dict[str, list[Json]] = {}
+        # Mode "profile" only (a1_profile.py): called in a thread with the proxy's pid and
+        # the open loop's start; extra environment for the proxy.
+        self.during: Callable[[int, float], None] | None = None
+        self.proxy_env: dict[str, str] = {}
         os.sched_setaffinity(0, {self.pins["harness"]})
 
     def one(
@@ -269,7 +274,7 @@ class Job:
             ], env={
                 "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/nonexistent",
                 "PYTHONDONTWRITEBYTECODE": "1",
-                "A1_OUT": str(raw), "A1_STAMPS": "1" if stamps else "0",
+                "A1_OUT": str(raw), "A1_STAMPS": "1" if stamps else "0", **self.proxy_env,
             })  # fmt: skip
             ctx = ssl.create_default_context(cafile=str(self.certs / "ca.crt"))
             ctx.load_cert_chain(str(self.certs / "gateway.crt"), str(self.certs / "gateway.key"))
@@ -301,6 +306,8 @@ class Job:
             sampler.start()
             client.stdin.write(f"{start!r}\n")
             client.stdin.flush()
+            if self.during is not None:
+                threading.Thread(target=self.during, args=(proxy.pid, start), daemon=True).start()
             code = client.wait(LEAD_S + win["duration"] + win["drain"] + 60)
             if code != 0:
                 raise RuntimeError(f"the client ended {code}: {procs.log('client')[-1500:]}")
@@ -350,6 +357,8 @@ class Job:
                 json.dump(doc, f, separators=(",", ":"))
         for f64 in raw.glob("proxy-lag_*.f64"):
             (d / f"{f64.name}.gz").write_bytes(gzip.compress(f64.read_bytes()))
+        if (raw / "proxy-cprofile.json").exists():
+            shutil.copy(raw / "proxy-cprofile.json", d)
         turns = {k: raw / f"proxy-turn_{k}.f64" for k in ("at", "wall", "cpu")}
         np = an.np
         at, wall, cpu = (np.fromfile(turns[k], dtype=np.float64) for k in ("at", "wall", "cpu"))
@@ -376,9 +385,7 @@ class Job:
             self.doc["pairs_failed"][condition] = traceback.format_exc()
             print(self.doc["pairs_failed"][condition], flush=True)
             return
-        self.doc["pairs"].append(
-            {"condition": condition, "direct": direct, "bare": bare, **found}
-        )
+        self.doc["pairs"].append({"condition": condition, "direct": direct, "bare": bare, **found})
         self.save()
 
     def save(self) -> None:
@@ -460,7 +467,12 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--replica", type=int, default=1)
     args = p.parse_args()
-    raise SystemExit(Job(args).run())
+    job = Job(args)
+    if job.mode == "profile":
+        import a1_profile
+
+        raise SystemExit(a1_profile.run(job))
+    raise SystemExit(job.run())
 
 
 if __name__ == "__main__":
