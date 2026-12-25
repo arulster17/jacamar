@@ -110,6 +110,7 @@ ahead (TCP and TLS, no request, no pod token), so a request at a new peak of loa
 wait for a handshake; below 8 it opens nothing ahead. A failed opening fails no request and
 pauses openings to that replica for 10 s (`loom_gateway/upstream_warm.py`; the numbers in
 `loom_platform/pod_transport.py`; contracts §9 "Transport", Spare connections).
+`LOOM_UPSTREAM_SPARES` (0 to 3, default 3) sets the number; 0 turns the spares off.
 
 ## Tests
 

@@ -41,6 +41,19 @@ def test_the_contract_states_the_numbers() -> None:
     ) == [UPSTREAM_SPARES]
 
 
+def test_the_contract_states_the_settings_range() -> None:
+    """`LOOM_UPSTREAM_SPARES`: 0 (off) to the contract's number, which is its default."""
+    assert re.findall(
+        r"`LOOM_UPSTREAM_SPARES` \(§2\) takes (\d+) to (\d+), default (\d+)", transport_section()
+    ) == [("0", str(UPSTREAM_SPARES), str(UPSTREAM_SPARES))]
+    [row] = re.findall(
+        r"^\| `LOOM_UPSTREAM_SPARES` \| (\d+) \((\d+) to (\d+)\)",
+        CONTRACTS.read_text("utf-8"),
+        re.M,
+    )
+    assert row == (str(UPSTREAM_SPARES), "0", str(UPSTREAM_SPARES))
+
+
 def test_the_gateway_closes_first() -> None:
     """An idle or unused connection ends before the pod proxy's own idle timeout."""
     proxy = ProxyConfig(token="t").idle_timeout_s

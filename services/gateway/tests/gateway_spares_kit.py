@@ -384,7 +384,9 @@ class Rig:
 
 
 @contextlib.asynccontextmanager
-async def rig(p: Pki, *, life_s: float = 60.0, cap: int = 2048) -> AsyncIterator[Rig]:
+async def rig(
+    p: Pki, *, life_s: float = 60.0, cap: int = 2048, spares: int = 3
+) -> AsyncIterator[Rig]:
     source = TlsSource(
         GatewaySettings(
             gateway_client_cert=str(p.gateway_file),
@@ -395,7 +397,7 @@ async def rig(p: Pki, *, life_s: float = 60.0, cap: int = 2048) -> AsyncIterator
     limits = httpx.Limits(
         max_connections=cap, max_keepalive_connections=cap, keepalive_expiry=life_s
     )
-    r = Rig(ReloadingTransport(source, limits), GatewayMetrics(), source)
+    r = Rig(ReloadingTransport(source, limits, spares), GatewayMetrics(), source)
     try:
         yield r
     finally:

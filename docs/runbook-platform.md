@@ -521,6 +521,26 @@ pulled from ECR again when it is applied; ECR keeps the last 20 images of each r
 (`infra/aws/platform/ecr.tf`), so a release whose images ECR has expired cannot be
 applied again.
 
+**Turning the gateway's spare connections off** (`LOOM_UPSTREAM_SPARES`, contracts §2 and
+§9), without a new release: if they misbehave on a real pod, or to rehearse a release
+without them. In the session, apply the current release with the variable set for
+`loom-deploy` (the helper `loom_deploy` does not pass it, and a pasted helper is easy to
+get wrong, so the whole command):
+
+```sh
+sudo env AWS_REGION=$AWS_REGION LOOM_UPSTREAM_SPARES=0 \
+  python3.12 -S /var/lib/loom/loom-deploy.py apply --release $SHA
+docker inspect -f '{{.Config.Env}}' loom-gateway-1 | tr ' ' '\n' | grep LOOM_UPSTREAM_SPARES
+```
+
+The apply recreates the gateway, as any change of its settings does (open streams get the
+shutdown grace). It holds until the next `apply` or `rollback` that updates the gateway
+without the variable: that one recreates the gateway with the default, 3, which is also how
+to turn the spares on again. So give the variable to every apply that must keep them off
+(a pod CA rollover's steps and a serving switch are applies too). `deploy.log` and
+`release.json` do not record it; the second command above does (no line: the default). A
+value other than 0 to 3 stops the gateway at start, so the apply fails at its health wait.
+
 **Changing the name or the domain.** Edit `terraform.tfvars` (`brand_name`, `domain`),
 `terraform apply` (it rewrites the SSM parameter `/loom/platform/site`), then
 `loom_deploy apply --release $SHA` (session helper, section 5) with the same release: it re-renders every service's

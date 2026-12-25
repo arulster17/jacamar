@@ -71,6 +71,7 @@ from test_gateway_pod_spares import (  # noqa: F401
     test_bursts_through_the_gateway_and_the_real_pod_proxy,
     test_left_over_spares_serve_the_first_requests_after_a_load,
     test_the_trust_probe_gets_no_spare_and_is_not_counted,
+    test_with_the_spares_off_every_burst_request_connects_for_itself,
 )
 from test_gateway_pod_spares_faults import (  # noqa: F401
     test_a_failed_opening_fails_no_request,

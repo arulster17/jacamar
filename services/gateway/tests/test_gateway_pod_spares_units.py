@@ -1,6 +1,6 @@
 """The arithmetic and the rules of `loom_gateway.upstream_warm` (contracts §9 "Spare
-connections"): what a refill opens, the connection cap, the take, and that a connection is
-counted once whoever opened it. The whole path: test_gateway_pod_spares.py."""
+connections"): the setting, what a refill opens, the connection cap, the take, and that a
+connection is counted once whoever opened it. The whole path: test_gateway_pod_spares.py."""
 
 from __future__ import annotations
 
@@ -13,8 +13,10 @@ from typing import Any, cast
 import httpcore
 import pytest
 from gateway_spares_kit import MODEL, pki, rig, spare_lines, stub_pod, until
+from pydantic import ValidationError
 
 from loom_gateway.metrics import GatewayMetrics
+from loom_gateway.routing import ReloadingTransport, upstream_client
 from loom_gateway.settings import GatewaySettings
 from loom_gateway.upstream_net import LoopStream
 from loom_gateway.upstream_timing import UpstreamTiming, connect_trace
@@ -34,6 +36,35 @@ ELSEWHERE = httpcore.Origin(b"https", b"127.0.0.1", 10)
 
 def test_the_pause_is_the_gateways_replica_penalty() -> None:
     assert GatewaySettings().replica_penalty_s == SPARE_PAUSE_S == 10.0
+
+
+# ------------------------------------------------------------------ the setting
+
+VAR = "LOOM_UPSTREAM_SPARES"
+
+
+@pytest.mark.parametrize(("value", "spares"), [(None, 3), ("0", 0), ("2", 2), ("3", 3)])
+async def test_the_setting_reaches_the_transport(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, spares: int
+) -> None:
+    monkeypatch.delenv(VAR, raising=False)
+    if value is not None:
+        monkeypatch.setenv(VAR, value)
+    s = GatewaySettings()
+    assert s.upstream_spares == spares
+    async with upstream_client(s) as client:
+        transport = client._transport
+        assert isinstance(transport, ReloadingTransport) and transport._gen.transport
+        assert transport._spares == transport._gen.transport.spares._spares == spares
+
+
+@pytest.mark.parametrize("value", ["4", "-1", "1.5", "off", ""])
+def test_a_value_out_of_range_is_refused_at_start(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv(VAR, value)
+    with pytest.raises(ValidationError, match="upstream_spares"):
+        GatewaySettings()
 
 
 # ------------------------------------------------------------------ refill
@@ -108,6 +139,14 @@ async def test_what_a_refill_opens(open_: int, conns: list[PoolConn], cap: int, 
     assert b.opening(pod.key) == 0
     b.refill(pod)  # closed: never again
     assert b.opening(pod.key) == 0
+
+
+async def test_a_smaller_number_opens_fewer() -> None:
+    b = Counting(ssl.create_default_context(), life_s=60, max_connections=2048, spares=1)
+    pod = load(8)
+    b.refill(pod)
+    assert b.opening(pod.key) == 1
+    await b.aclose()
 
 
 async def test_no_opening_during_the_pause() -> None:

@@ -9,7 +9,9 @@ handshake steps return at once. No private httpcore state is touched (only
 `pool.connections` and the connections' public methods are read).
 
 - While `UPSTREAM_SPARE_START` requests to a replica are open (`PodLoad.open`, counted by
-  `routing.ReloadingTransport`), `UPSTREAM_SPARES` connections to it are kept ready: idle
+  `routing.ReloadingTransport`), `UPSTREAM_SPARES` connections to it are kept ready
+  (`LOOM_UPSTREAM_SPARES` may set fewer; with 0 no request names its pod to this module, so
+  every request connects as with the plain `LoopBackend`): idle
   pooled ones count, and so do openings in progress. `refill` runs inside `connect_tcp`, at
   the moment a spare is taken (any later and the next request of a burst finds one less);
   when a request starts to be written, which is when a pooled connection it was given stops
@@ -155,11 +157,13 @@ class SpareBackend(LoopBackend):
         *,
         life_s: float,
         max_connections: int,
+        spares: int = UPSTREAM_SPARES,
         socket_options: Iterable[typing.Any] = (),
     ) -> None:
         self._ctx = ctx
         self._life_s = life_s
         self._max = max_connections
+        self._spares = spares
         self._options = list(socket_options)
         self.pool: httpcore.AsyncConnectionPool | None = None  # set once it is built
         # Whether a newer TLS context has replaced this one (`ReloadingTransport` sets it).
@@ -237,7 +241,7 @@ class SpareBackend(LoopBackend):
     # -------------------------------------------------------------- opening ahead
 
     def refill(self, pod: PodLoad) -> None:
-        """Open what is missing for `UPSTREAM_SPARES` ready connections to the pod."""
+        """Open what is missing for the wanted number of ready connections to the pod."""
         if self._closed or self.outdated() or pod.open < UPSTREAM_SPARE_START:
             return
         for spare in list(self._ready.get(pod.key, ())):
@@ -248,7 +252,7 @@ class SpareBackend(LoopBackend):
         loop = asyncio.get_running_loop()
         if loop.time() < pod.paused_until:
             return
-        missing = UPSTREAM_SPARES - self.ready(pod.key) - self.opening(pod.key)
+        missing = self._spares - self.ready(pod.key) - self.opening(pod.key)
         if missing > 0:
             missing -= self._idle(pod, missing)
         for _ in range(min(missing, self._max - self.total())):

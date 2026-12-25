@@ -39,7 +39,7 @@ from loom_gateway.upstream_warm import (
     current_pod,
 )
 from loom_platform import errors
-from loom_platform.pod_transport import UPSTREAM_KEEPALIVE_S
+from loom_platform.pod_transport import UPSTREAM_KEEPALIVE_S, UPSTREAM_SPARES
 from loom_platform.pool import PoolState, Replica, get_pool, request_wake
 from loom_platform.serving import load_serving, serving_path
 
@@ -290,7 +290,9 @@ class PodTransport(httpx.AsyncHTTPTransport):
     are moved to the next new connection: one slow handshake would delay every request
     that arrived during it."""
 
-    def __init__(self, ctx: ssl.SSLContext, limits: httpx.Limits) -> None:
+    def __init__(
+        self, ctx: ssl.SSLContext, limits: httpx.Limits, spares: int = UPSTREAM_SPARES
+    ) -> None:
         options = upstream_socket_options()
         super().__init__(
             verify=ctx, http2=False, limits=limits, trust_env=False, socket_options=options
@@ -303,6 +305,7 @@ class PodTransport(httpx.AsyncHTTPTransport):
             max_connections=UPSTREAM_MAX_CONNECTIONS
             if limits.max_connections is None
             else limits.max_connections,
+            spares=spares,
             socket_options=options,
         )
         self._pool = self.spares.pool = httpcore.AsyncConnectionPool(
@@ -321,8 +324,10 @@ class PodTransport(httpx.AsyncHTTPTransport):
         await super().aclose()
 
 
-def pod_transport(ctx: ssl.SSLContext, limits: httpx.Limits) -> PodTransport:
-    return PodTransport(ctx, limits)
+def pod_transport(
+    ctx: ssl.SSLContext, limits: httpx.Limits, spares: int = UPSTREAM_SPARES
+) -> PodTransport:
+    return PodTransport(ctx, limits, spares)
 
 
 Trace = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -346,11 +351,15 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
     connections are closed at once.
 
     It counts the open requests per pod (`PodLoad`), across TLS contexts, and has the
-    current transport's spares refilled as they start and end."""
+    current transport's spares refilled as they start and end. With `spares` 0
+    (`LOOM_UPSTREAM_SPARES`) it does neither: requests go straight to the transport."""
 
-    def __init__(self, source: TlsSource, limits: httpx.Limits) -> None:
+    def __init__(
+        self, source: TlsSource, limits: httpx.Limits, spares: int = UPSTREAM_SPARES
+    ) -> None:
         self._source = source
         self._limits = limits
+        self._spares = spares
         self._gen = self._generation()
         self._retired: list[_Generation] = []
         self._tasks: set[asyncio.Task[None]] = set()
@@ -360,7 +369,7 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
         version, ctx, _ = self._source.state
         if ctx is None:  # no context has loaded yet: requests fail, see handle_async_request
             return _Generation(version, None)
-        transport = pod_transport(ctx, self._limits)
+        transport = pod_transport(ctx, self._limits, self._spares)
         # From the reload on, not only from the request that swaps the generations: no
         # spare is opened with a certificate that has been replaced.
         transport.spares.outdated = lambda: self._source.state[0] != version
@@ -379,7 +388,10 @@ class ReloadingTransport(httpx.AsyncBaseTransport):
 
     def _pod(self, request: httpx.Request) -> PodLoad | None:
         """The pod `request` counts for; None for a request that names none (the trust
-        probe) and for plain http (dev only), which has no handshake to save."""
+        probe), for plain http (dev only), which has no handshake to save, and for every
+        request when the spares are off."""
+        if not self._spares:
+            return None
         ref = request.extensions.get(POD_EXTENSION)
         if not isinstance(ref, PodRef) or request.url.scheme != "https":
             return None
@@ -486,6 +498,7 @@ def upstream_client(s: GatewaySettings) -> httpx.AsyncClient:
                 max_keepalive_connections=UPSTREAM_MAX_CONNECTIONS,
                 keepalive_expiry=UPSTREAM_KEEPALIVE_S,
             ),
+            spares=s.upstream_spares,
         ),
         timeout=httpx.Timeout(
             connect=s.upstream_connect_timeout_s,

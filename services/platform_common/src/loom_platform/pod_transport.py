@@ -20,7 +20,8 @@ UPSTREAM_KEEPALIVE_S = 60.0
 # random arrivals at the 70B's measured load (300 windows): 2 spares left a request waiting
 # in 48 windows, 3 in 5, 4 in none (at the 8B's load: 62, 3 and none). With 4 the gateway
 # opened more connections than M4's rule (r) allows in 2 of the 70B's windows, with 3 in
-# none, if the direct path opens what the gateway did without spares.
+# none, if the direct path opens what the gateway did without spares. It is the default and
+# the most `LOOM_UPSTREAM_SPARES` allows (loom_gateway.settings); 0 there turns spares off.
 UPSTREAM_SPARES = 3
 
 # Open requests to one replica from which spares are opened ahead. Who needs it: mainly the

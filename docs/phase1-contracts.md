@@ -122,6 +122,7 @@ Settings are `LOOM_*` environment variables, read by `loom_platform.settings.Pla
 | `LOOM_CLOUD` / `LOOM_REGION` | `local` / empty | gateway (usage events) |
 | `LOOM_GATEWAY_CLIENT_CERT` / `_KEY`, `LOOM_POD_CA_CERT` | none | gateway (mTLS to pods; required outside `LOOM_ENV=dev`). *(M3)* Reloaded: the gateway checks the files every 60 s and uses a changed set for new upstream connections (§9). `LOOM_POD_CA_CERT` may hold several CA certificates (old and new during a rollover; any of them is trusted); *(M4-1)* on the box `loom-deploy` renders it from the secrets `pod-ca` and `pod-ca-next` (the trust bundle, `docs/m4-1-ca-rollover-spec.md`), and a change to it alone does not recreate the gateway. The client certificate and key may be the pool manager's combined file (key and certificate in one PEM, in `LOOM_POOLMGR_GATEWAY_CERT_DIR`) |
 | `LOOM_GATEWAY_CERT_CHECK_S` | 60 | *(M3)* gateway: how often (seconds, a positive number) it checks its client certificate file and `LOOM_POD_CA_CERT` for a change and reloads its TLS context for new upstream connections (§9); the checks run before an upstream request and at a metrics scrape, at most this often. Tests use 1 |
+| `LOOM_UPSTREAM_SPARES` | 3 (0 to 3) | gateway: spare connections kept ready to each busy pod (§9 "Transport", Spare connections); 0 turns them off. Any other value stops the gateway at start. On the box it is passed by `loom-deploy`'s own environment (`docs/runbook-platform.md` §6) |
 | `LOOM_CORS_ORIGINS` | `http://localhost:3000` | gateway |
 | `LOOM_REDIS_SOCKET_TIMEOUT_S` / `LOOM_REDIS_CONNECT_TIMEOUT_S` | 2 / 1 | gateway, billing: a frozen or unreachable Redis fails a call within this (gateway: 503 `service_unavailable`, `/ready` 503); billing raises the read timeout to its blocking read + 3 s |
 | `LOOM_SETTLE_SPOOL_PATH` | unset: a per-process temp file; image: `/var/lib/loom-gateway/settle-spool.jsonl` (a volume) | gateway: settles Redis refused, replayed until accepted (§6 "Settle spool"); required outside `LOOM_ENV=dev` |
@@ -1043,7 +1044,13 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
     wait for a TCP connect and a TLS handshake. From a model of random arrivals at the 70B's
     measured load (300 windows): 2 left a request waiting in 48 windows, 3 in 5, 4 in none
     (at the 8B's load: 62, 3 and none). 4 went over M4's rule (r) in 2 of the 70B's windows,
-    3 in none, if the direct path opens what the gateway did without spares.
+    3 in none, if the direct path opens what the gateway did without spares. The setting
+    `LOOM_UPSTREAM_SPARES` (§2) takes 0 to 3, default 3; the gateway refuses to start with
+    anything else, because no more was approved and 4 is what went over rule (r). With 0 the
+    spares are off: nothing is opened ahead, counted or kept, and every request connects as
+    it did before spares existed. Who needs it: the operator, for a way back without a new
+    release if spares misbehave on a real pod, and to rehearse one release with and without
+    them.
   - 8: mainly the M4 checks that send one request at a time (C11's connection rotation,
     which expects exactly one new connection; C19's idle time of more than 60 s; the cold
     start of C10's shared windows; C10's preflight), which must see what they saw before. The

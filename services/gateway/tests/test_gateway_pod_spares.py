@@ -13,6 +13,7 @@ loom_gateway.upstream_warm).
 - An unused spare is closed at the end of its life and replaced only under load. Those a
   load leaves behind serve the next requests until then.
 - A request that takes an idle pooled connection leaves the stock full.
+- With `LOOM_UPSTREAM_SPARES=0` every request connects as before spares existed.
 - The trust probe's request (no pod named) gets no spare and is not counted.
 
 These run again on uvloop, production's loop (tests/uvloop/test_gateway_uvloop_stack.py).
@@ -29,7 +30,7 @@ from typing import Any
 import httpx
 import pytest
 from gateway_m3_cert_kit import issue, new_ca
-from gateway_spares_kit import pki, rig, stub_pod, until
+from gateway_spares_kit import pki, rig, spare_lines, stub_pod, until
 from gateway_testkit import HIGH_LIMITS, POD_TOKEN, replica, serve, set_ready
 from test_gateway_m4_conn_reuse import (
     GatedEngine,
@@ -62,6 +63,30 @@ async def test_bursts_at_a_new_peak_find_their_connections_open(tmp_path: Path) 
         await until(lambda: len(pod.conns) == opened, "the pod's handshakes")
         assert pod.requests == sent
         assert len(pod.unused()) == 3  # a handshake and then nothing: no request
+
+
+async def test_with_the_spares_off_every_burst_request_connects_for_itself(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """LOOM_UPSTREAM_SPARES=0: the burst test's sequence as before spares existed. Every
+    request at a new peak opens its own connection, and nothing else is opened, counted or
+    logged. Connections still go back to the pool and are used again."""
+    p = pki(tmp_path)
+    async with stub_pod(p) as pod, rig(p, spares=0) as r:
+        held = await r.hold(pod.port, 8)
+        for _ in range(BURSTS):
+            held += await r.hold(pod.port, BURST)
+        sent = 8 + BURSTS * BURST
+        assert Counter(h.kind for h in held) == {"new": sent}
+        pod.gate.set()
+        for h in held[:3]:
+            await h.finish()
+        assert [h.kind for h in await r.hold(pod.port, 3)] == ["pooled"] * 3
+        assert r.spares.total() == sent  # the pool's own: no spare, no opening
+        assert r.connects("tcp") == r.connects("tls") == r.new_connections() == sent
+        assert len(pod.conns) == sent and not pod.unused()
+        assert r.transport._pods == {}
+        assert spare_lines(caplog) == []
 
 
 async def test_a_fourth_request_at_once_opens_its_own(tmp_path: Path) -> None:
@@ -220,9 +245,11 @@ async def test_the_trust_probe_gets_no_spare_and_is_not_counted(tmp_path: Path) 
 
 @pytest.mark.postgres
 @pytest.mark.redis
+@pytest.mark.parametrize("spares", [3, 0])
 async def test_bursts_through_the_gateway_and_the_real_pod_proxy(
-    make_stack: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    make_stack: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture, spares: int
 ) -> None:
+    """With the default, and with LOOM_UPSTREAM_SPARES=0 (as before spares existed)."""
     ca = new_ca()
     server, gw = issue(ca, server=True), issue(ca, server=False)
     ca_pem, srv_crt, srv_key, gw_pem = (
@@ -233,7 +260,10 @@ async def test_bursts_through_the_gateway_and_the_real_pod_proxy(
     srv_key.write_bytes(server.key_pem())
     gw_pem.write_bytes(gw.combined())
     stack = await make_stack(
-        gateway_client_cert=str(gw_pem), gateway_client_key=str(gw_pem), pod_ca_cert=str(ca_pem)
+        gateway_client_cert=str(gw_pem),
+        gateway_client_key=str(gw_pem),
+        pod_ca_cert=str(ca_pem),
+        upstream_spares=spares,
     )
     engine = GatedEngine("behind-proxy")
     engine_port = await stack.track_server(serve(behind_the_pod_proxy(engine.app())))
@@ -248,6 +278,9 @@ async def test_bursts_through_the_gateway_and_the_real_pod_proxy(
         transport = stack.gateway.client._transport
 
         async def full() -> None:
+            if not spares:
+                return
+
             def check() -> bool:
                 [load] = transport._pods.values()
                 spares = transport._gen.transport.spares
@@ -281,15 +314,16 @@ async def test_bursts_through_the_gateway_and_the_real_pod_proxy(
                 f["upstream_connect_ms"] is None,
             )
             for f in fields
-        ) == {
-            ("ok", True, False, 1, False): 8,
-            ("ok", False, True, 0, True): BURSTS * BURST,
-        }
+        ) == (
+            {("ok", True, False, 1, False): 8, ("ok", False, True, 0, True): BURSTS * BURST}
+            if spares
+            else {("ok", True, False, 1, False): sent}
+        )
         assert len({f["upstream_local_port"] for f in fields}) == sent
         for phase in ("tcp", "tls"):
-            assert connects(stack, "pp", phase) == sent + 3
+            assert connects(stack, "pp", phase) == sent + spares
         new = sample(stack, "loom_gateway_upstream_new_connections_total", model=stack.small)
-        assert new == sent + 3
+        assert new == sent + spares
         proxied = [
             rec
             for rec in caplog.records
