@@ -4392,7 +4392,11 @@ answer recorded in 19 (2026-12-10: the probe pod).
     sessions). The cut-off that a repetition does have, the cancel at the drain's end, comes one
     loop turn after its timer, so both clients keep an answer that came in the timer's turn (a
     test pins it); the last stored B answer came 41.7 s (8B) and 70.8 s (70B) before it. Only
-    B's preflight has a nearer limit, 60 s a request.
+    B's preflight has a nearer limit, 60 s a request. There a whole answer that arrives in the
+    same loop turn as that timeout is now kept, which turns a failed B preflight into a passed
+    one: (a) and (c) can then be judged, and can pass, where every attempt read "not measured"
+    (and a FAIL can become INCONCLUSIVE, as above). Part of an answer still fails the preflight,
+    so it can only go that way.
 
     The direct client (the bench's) treats that edge as the old client did: it loses the
     answer. Its cancelled read never takes the bytes that had come (checked in memory with the
