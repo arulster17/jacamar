@@ -538,8 +538,10 @@ shutdown grace). It holds until the next `apply` or `rollback` that updates the 
 without the variable: that one recreates the gateway with the default, 3, which is also how
 to turn the spares on again. So give the variable to every apply that must keep them off
 (a pod CA rollover's steps and a serving switch are applies too). `deploy.log` and
-`release.json` do not record it; the second command above does (no line: the default). A
-value other than 0 to 3 stops the gateway at start, so the apply fails at its health wait.
+`release.json` do not record it; the second command above does (no line: the default).
+**A bad value (anything but 0 to 3, or the variable set to nothing) makes the gateway refuse
+to start, so the public API is down until an apply without the bad value has run: check the
+value before the apply.** The apply with the bad value fails at its health wait.
 
 **Changing the name or the domain.** Edit `terraform.tfvars` (`brand_name`, `domain`),
 `terraform apply` (it rewrites the SSM parameter `/loom/platform/site`), then
