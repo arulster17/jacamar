@@ -702,8 +702,10 @@ class Reply(asyncio.Protocol):
     the record, each stamped as its line is parsed. No reader object and no task wake-up per
     chunk: the request's task sleeps on `done` until the record is final, or `error` holds
     what ended the reading. Until 2026-12-25 an `asyncio.StreamReader` and the task did this
-    (M4 spec §9 item 44); the same bytes give the same record, but for the times
-    (`test_devstack_m4_c10_bare_read.py`, against a frozen copy of that read path).
+    (M4 spec §9 item 44); the same bytes give the same record, but for the times and three
+    cases (`test_devstack_m4_c10_bare_read.py`, against a frozen copy of that read path): the
+    whole answer, or part of it, in the same loop turn as the request's timeout is now kept
+    (it was lost), and a write that fails at once is told by its own error's text.
 
     Nothing is parsed before `start` (the request is written): what comes earlier is held."""
 

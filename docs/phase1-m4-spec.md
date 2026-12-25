@@ -4367,8 +4367,39 @@ answer recorded in 19 (2026-12-10: the probe pod).
     unflagged. B's stamps are then late by up to about that much, which makes (a) and (c)
     easier by under about 1 ms, against their 20 ms allowance. At 61 µs it would be about 0.9 to
     1.1 over with no fault, and 1.2 to 1.4 with it: flagged as before. A fault that puts the
-    client more than 1 ms over the direct one is always flagged. The
-    operator found nothing else lost: B is the engine alone, so a fault of the proxy, the
+    client more than 1 ms over the direct one is always flagged.
+
+    A second thing it could catch: an answer that comes right at the request's time limit.
+    Example: a B request's last bytes reach the client in the same loop turn in which its
+    timeout fires. The old client recorded it as timed out, although the answer had arrived, so
+    an engine that slow read as a failed B request and B was incomplete. This one records it as
+    answered (cases 1 and 2 under "How it is held"). What that can do to a verdict:
+
+    - The whole answer came (case 1): a C10 that the old client would have left "not measured"
+      (NOT RUN, which is not re-run and never a pass) can become a PASS, a miss or
+      INCONCLUSIVE, because B is now complete.
+    - The whole answer, or part of it with the usage (cases 1 and 2): a FAIL of (a) or (c) can
+      become INCONCLUSIVE. The lost request also failed the same-load check, which kept the
+      noise rule off; now it does not.
+    - A FAIL never becomes a PASS. With B incomplete a miss stands only when it misses against
+      B with the lost request counted as never answered. Its real times and tokens can only make
+      that bound stricter for the platform, so the miss stays a miss.
+
+    It cannot happen in a counting repetition as they are set. A request's limit is 600 s (the
+    bench's default, `LoadSpec.request_timeout_s`; the Lab's specs set no other), and a
+    repetition is over 315 s (8B) or 270 s (70B) after its start, its drain included. The
+    longest stored B request took 39.5 s on the 8B and 32.6 s on the 70B (MEASURED, five
+    sessions). The cut-off that a repetition does have, the cancel at the drain's end, comes one
+    loop turn after its timer, so both clients keep an answer that came in the timer's turn (a
+    test pins it); the last stored B answer came 41.7 s (8B) and 70.8 s (70B) before it. Only
+    B's preflight has a nearer limit, 60 s a request.
+
+    The direct client (the bench's) treats that edge as the old client did: it loses the
+    answer. Its cancelled read never takes the bytes that had come (checked in memory with the
+    installed httpx, httpcore and anyio, without TLS). So at that edge B and D now differ, where
+    they were alike.
+
+    The operator found nothing else lost: B is the engine alone, so a fault of the proxy, the
     network or the gateway is not in it, and an earlier stamp in B can only make such a fault
     look bigger in D − B and G − B. An engine fault is in all three arms, as before.
 
@@ -4394,24 +4425,18 @@ answer recorded in 19 (2026-12-10: the probe pod).
     **How it is held.** `test_devstack_m4_c10_bare_read.py` feeds the same bytes, in the same
     pieces, to this client and to a frozen copy of the old read path: whole, cut at every byte
     boundary, 1xx, 4xx and 5xx, cut mid-stream, no `[DONE]`, timeouts, resets. The records are
-    equal but for the times and three cases, each pinned by a test (1 and 2 with the timeout):
+    equal but for the times and three cases, each pinned by a test:
 
-    1. The whole answer arrives in the same loop turn as the request's timeout or cancel: the
-       old client lost it, this one keeps it, and the request is ok.
-    2. Part of the answer arrives in that turn: the request ends timed out or aborted in both,
-       but this client's row keeps what came (the HTTP status, tokens' times, usage).
+    1. The whole answer arrives in the same loop turn as the request's timeout: the old client
+       lost it, this one keeps it, and the request is ok.
+    2. Part of the answer arrives in that turn: the request is timed out in both, but this
+       client's row keeps what came (the HTTP status, tokens' times, usage).
     3. The request's write fails at once (the engine accepted, then reset): the error text was
        `ConnectionResetError: Connection lost`, now it names the write's own error, such as
        `BrokenPipeError: [Errno 32] Broken pipe`. Status `error`, no HTTP status, in both.
 
-    No rule reads a bare request's error text or class, so case 3 moves no verdict. In case 2
-    the request is not ok either way, so B is incomplete either way. One corner is left: if what
-    came in that turn held the usage but not yet `[DONE]`, the row's token counts now equal the
-    direct row's, so the same-load reason, which stood beside "incomplete", falls away; with no
-    other reason the noise rule may then read a miss of (a) or (c) as INCONCLUSIVE instead of
-    FAIL, never as a pass. In case 1 B is complete where it was incomplete, so (a) and (c) can
-    be judged where they were not measured. Both need the last bytes and the cut-off in one loop
-    turn. The agreement test (0.5 ms, item 28) passes unchanged.
+    What cases 1 and 2 can do to a verdict is above. Case 3 moves none: no rule reads a bare
+    request's error text or class. The agreement test (0.5 ms, item 28) passes unchanged.
 
 The questions as first asked:
 

@@ -346,6 +346,35 @@ def test_part_of_an_answer_and_a_timeout_in_the_same_turn(clock: VClock) -> None
     assert now["first_token_at_s"] is not None
 
 
+@pytest.mark.parametrize("module, connection", [(old, old_connection), (bare, new_connection)],
+                         ids=["old", "new"])  # fmt: skip
+def test_the_drain_s_end_loses_no_answer_that_came_in_its_turn(
+    module: Any, connection: Callable[[Wire], Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cut-off a repetition does have (its requests' own timeout is longer than it lasts):
+    an answer that comes in the loop turn in which the drain's timer fires is kept by both
+    clients, because the cancel comes a turn later than the timer. The loop is held past both
+    times, so both fall in one turn, the answer's first, on any machine."""
+    protocols: list[Any] = []
+
+    async def connect(port: int) -> Any:
+        protocol, pair = await connection(Wire())
+        protocols.append(protocol)
+        return pair
+
+    async def main() -> dict[str, Any]:
+        loop = asyncio.get_running_loop()
+        loop.call_later(1.9, time.sleep, 0.2)
+        loop.call_later(1.95, lambda: protocols[0].data_received(FULL))
+        d = {"requests": [request(1, "completions")], "arrivals": [0.0], "duration_s": 1.0,
+             "warmup_s": 0.0, "drain_timeout_s": 1.0, "max_inflight": 4}  # fmt: skip
+        return await bare.open_loop(d, module.Client(1, MODEL, None, 600.0))
+
+    monkeypatch.setattr(module, "connect", connect)
+    (rec,) = asyncio.run(main())["records"]
+    assert (rec.status, rec.completion_tokens) == ("ok", 4)
+
+
 def test_a_write_that_fails_at_once(clock: VClock, monkeypatch: pytest.MonkeyPatch) -> None:
     """The engine accepted and then reset, so the write fails and the transport, closing,
     tells its protocol in the next turn, as asyncio's does. An error with no HTTP status in
