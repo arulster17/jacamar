@@ -39,7 +39,7 @@ from loom_devstack import m4_c10_bare as bare_client
 from loom_devstack import m4_c10_direct as client
 from loom_devstack import m4_items_load as load
 from loom_devstack.acceptance import AcceptanceError, ItemResult
-from loom_devstack.m4_requests import SHARED_TARGETS, SharedTarget
+from loom_devstack.m4_requests import SHARED_TARGETS, TARGETS, SharedTarget, set_file
 from loom_devstack.m4_session import (
     INCONCLUSIVE,
     MODEL_OF,
@@ -77,15 +77,13 @@ DIRECT = {**PROFILE, "ttft": 0.295, "rtt_ms": [20.0, 21.0, 22.0, 24.0], "cpu": [
 BARE = {**PROFILE, "ttft": 0.290, "rtt_ms": [], "cpu": [15.0] * 3, "oop_ms": 0.5,
         "throttle_rise": 0, "session": "end", "start_late_s": 0.0}  # fmt: skip
 BARE_PYTHON = "3.12.3"
-# The shared set's window in these tests (`setup` puts it in `SHARED_TARGETS`): a 2 s warmup
+# The shared sets' window in these tests (`setup` puts it in `SHARED_TARGETS`): a 2 s warmup
 # and passes of 8 s, as `write_set`'s windows; the pinned traces, seeds and rate.
-SHORT_SHARED = SharedTarget(
-    reps=SHARED_TARGETS["8b"].reps,
-    seeds=SHARED_TARGETS["8b"].seeds,
-    rate_req_s=SHARED_TARGETS["8b"].rate_req_s,
-    warmup_s=2.0,
-    pass_s=8.0,
-)
+SHORT = {
+    phase: SharedTarget(t.reps, t.seeds, t.rate_req_s, warmup_s=2.0, pass_s=8.0)
+    for phase, t in SHARED_TARGETS.items()
+}
+SHORT_SHARED = SHORT["8b"]
 SHARED_LIMITS = {"drain_timeout_s": 2.0, "request_timeout_s": 30.0, "max_inflight": 64}
 
 
@@ -96,11 +94,13 @@ def prompt(rep: int, i: int) -> str:
 
 
 def write_set(
-    d: Path, phase: str = "8b", *, rate: float = RATE_8B, reps: int = 3, duration: float = 10.0
+    d: Path, phase: str = "8b", *, rate: float | None = None, reps: int = 3, duration: float = 10.0
 ) -> None:
-    """A `loom-m4-requests/1` set: `duration` s windows, 2 s warmup, Poisson arrivals; the
-    8B's with a small shared set, which C0 asks for."""
+    """A `loom-m4-requests/1` set: `duration` s windows, 2 s warmup, Poisson arrivals at the
+    phase's Lab rate; with a small shared set, which C0 asks for. The bodies are chat ones for
+    both phases."""
     d.mkdir(parents=True, exist_ok=True)
+    rate = SHORT[phase].rate_req_s if rate is None else rate
     lines, meta = [], []
     for rep in range(reps):
         arrivals = poisson(rate, duration, np.random.default_rng(rep))
@@ -117,7 +117,7 @@ def write_set(
                 "max_tokens": 400,
                 "meta": {},
                 "body": {
-                    "model": MODEL_OF["8b"],
+                    "model": MODEL_OF[phase],
                     "messages": [{"role": "user", "content": prompt(rep, i)}],
                     "max_tokens": 400,
                     "ignore_eos": True,
@@ -126,13 +126,13 @@ def write_set(
             lines.append(json.dumps(row, sort_keys=True))
         meta.append({"rep": rep, "seed": 100 + rep, "requests": len(arrivals)})
     data = ("\n".join(lines) + "\n").encode()
-    name = f"chat-sharegpt-{phase}.jsonl"
+    name = set_file(phase)
     (d / name).write_bytes(data)
     info = {
         "file": name,
         "sha256": hashlib.sha256(data).hexdigest(),
         "bytes": len(data),
-        "workload": "chat-sharegpt",
+        "workload": TARGETS[phase].workload,
         "rate_req_s": rate,
         "duration_s": duration,
         "warmup_s": 2.0,
@@ -867,16 +867,17 @@ def setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *profiles: dict[str, Any], **kw: Any
 ) -> tuple[SessionCtx, Kit, FakeLoad, Box]:
     phase = kw.pop("phase", "8b")
-    if "8b" in SHARED_TARGETS:  # a test may have taken the shared set away (the 70B's case)
-        monkeypatch.setitem(SHARED_TARGETS, "8b", SHORT_SHARED)
+    set_phase = "70b" if phase == "70b" else "8b"  # the rehearsal's is the 8B's
+    if set_phase in SHARED_TARGETS:  # a test may have taken the shared set away
+        monkeypatch.setitem(SHARED_TARGETS, set_phase, SHORT[set_phase])
     kw.setdefault("lab_root", str(REPO))
     ctx, k = make_ctx(tmp_path, phase=phase, start=M4Start(started_at=T0), **kw)
-    write_set(Path(ctx.args.requests_dir), "8b")
+    write_set(Path(ctx.args.requests_dir), set_phase)
     ctx.tenant = Tenant("org-1", KEY)
     ctx.poolmgr.forbidden.add(KEY)
     k.platform.add_row(
-        "pod1", ready=True, gpu_count=1, public_ip="198.51.100.7", proxy_port=40001,
-        ssh_port=40022,
+        "pod1", model=ctx.model, ready=True, gpu_count=2 if phase == "70b" else 1,
+        public_ip="198.51.100.7", proxy_port=40001, ssh_port=40022,
     )  # fmt: skip
     k.platform.pools[ctx.model]["replicas"][0]["token"] = TOKEN
     fake = FakeLoad(*profiles)

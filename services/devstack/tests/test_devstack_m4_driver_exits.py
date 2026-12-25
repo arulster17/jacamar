@@ -36,8 +36,8 @@ from loom_platform.serving import ServingConfig
 
 @pytest.fixture(autouse=True)
 def _seventy_b_track(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The 70B's tests here run its code under M4's old figures (`hypothetical_70b_track`):
-    the owner has not set the 70B track; `test_devstack_nw_money.py` checks the refusal."""
+    """The 70B's tests here run its code under M4's old cap (`hypothetical_70b_track`);
+    `test_devstack_nw_money.py` checks the 70B track's own numbers."""
     hypothetical_70b_track(monkeypatch)
 
 

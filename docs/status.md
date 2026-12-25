@@ -64,7 +64,8 @@ How the lab measures, and what it found: [benchmark-lab.md](benchmark-lab.md#how
 - Attempt 1, earlier that day, stopped while its pod was starting: the driver's cold-start check failed, "weight download too slow" (RunPod took 697 s to show the pod running).
 - Attempt 1 is recorded as a slow-download bootstrap failure; C10 did not run in it.
 - The FAIL stands until a later session measures a pass.
-- The next planned step for the 70B is to fix what the diagnosis points at, then re-measure in one new paid 70B session ([what the diagnosis found](phase1-m4-acceptance.md#what-the-read-only-diagnosis-found-not-a-verdict)).
+- The next planned step for the 70B, decided 2026-12-24: one paid 70B session that counts, on the next release, whose verdict stands either way. Nothing in the product is named as a fix for the direct-path miss ([M4 spec](phase1-m4-spec.md), §9 item 39; [what the diagnosis found](phase1-m4-acceptance.md#what-the-read-only-diagnosis-found-not-a-verdict)).
+- Two things are owed before that session is asked for: a gateway change (a connection pool) for the rule on the path through the gateway, and a free look at why the on-pod test client lagged (§9 item 41).
 
 #### Qwen3-8B on one L40S
 

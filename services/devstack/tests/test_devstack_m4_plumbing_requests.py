@@ -4,7 +4,7 @@ are the Lab's own requests at the Lab's own times.
 Offline: a generated ShareGPT-format file stands in for the 673 MB dataset and the bench's
 `SimpleTokenizer` for the models' tokenizers (`build_set`'s `tokenizer`, tests only). The
 experiment specs, the registry and the Lab leaderboards are the repository's. The `network`
-tests build the 70B set, and the 8B's with its shared traces, with the real tokenizers at
+tests build both phases' sets, with their shared traces, with the real tokenizers at
 their registry revisions. The shared traces' own tests: test_devstack_m4_shared_requests.py.
 
 What ties a set to the Lab run: the load value is the leaderboard row's `goodput_load`; the
@@ -96,6 +96,7 @@ def test_the_manifest_names_each_set_with_its_sha256_and_sources(
     assert sorted(p.name for p in out.iterdir()) == [
         "chat-sharegpt-8b-shared.jsonl",
         "chat-sharegpt-8b.jsonl",
+        "fixed-1k-1k-70b-shared.jsonl",
         "fixed-1k-1k-70b.jsonl",
         "manifest.json",
         "sets.json",
@@ -214,7 +215,7 @@ def test_the_two_sets_files_did_not_change_with_the_shared_traces(
         "70b": "f0228104d52ce6d4b4d5d6b6a49c209924e8e5d2b31766a4c6ffbe026aadcdc8",
     }
     assert {p: mr.sha256_file(out / mr.set_file(p)) for p in PHASES} == want
-    assert list(manifest["sets"]) == list(PHASES) and list(manifest["shared"]) == ["8b"]
+    assert list(manifest["sets"]) == list(PHASES) and list(manifest["shared"]) == list(PHASES)
 
 
 def test_the_command_builds_every_file_with_no_phase_and_verifies_them(
@@ -237,12 +238,17 @@ def test_the_command_builds_every_file_with_no_phase_and_verifies_them(
     assert mr.main([*argv, "--source-commit", "ab" * 20]) == 0
     printed = capsys.readouterr().out
     assert "8b shared: chat-sharegpt-8b-shared.jsonl 3049 requests" in printed
+    assert "70b shared: fixed-1k-1k-70b-shared.jsonl 1050 requests" in printed
     assert "loom-m4-c10-shared/1 (information only)" in printed and "26932932 gateway" in printed
+    assert "1435412897 gateway" in printed
     names = {"chat-sharegpt-8b-shared.jsonl", "chat-sharegpt-8b.jsonl", "fixed-1k-1k-70b.jsonl"}
+    names.add("fixed-1k-1k-70b-shared.jsonl")
     assert {p.name for p in out.iterdir()} == {*names, "sets.json", "manifest.json"}
     assert set(json.loads((out / "manifest.json").read_text())) == {*names, "sets.json"}
     assert mr.main(["verify", "--dir", str(out)]) == 0
-    assert "8b shared: chat-sharegpt-8b-shared.jsonl" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "8b shared: chat-sharegpt-8b-shared.jsonl" in printed
+    assert "70b shared: fixed-1k-1k-70b-shared.jsonl" in printed
 
 
 def test_verify_and_load_set(built: tuple[Path, dict[str, Any]]) -> None:
@@ -487,6 +493,12 @@ def test_the_70b_set_with_its_real_tokenizer(tmp_path: Path) -> None:
     assert all(r["expected_prompt_tokens"] == 1024 for r in rows)
     sample = rows[:: max(1, len(rows) // 20)]
     assert all(tok.count(r["body"]["prompt"]) == 1024 for r in sample)
+    # The shared windows' traces, read back as C10 reads them.
+    shared = mr.load_shared_set(tmp_path / "out", "70b")
+    assert shared is not None and shared.info["tokenizer"] == info["tokenizer"]
+    assert [len(t.trace.requests) for t in shared.traces] == [344, 362, 344]
+    assert all(r.max_tokens == 1024 for t in shared.traces for r in t.trace.requests)
+    print(mr.balance_table(shared))
 
 
 @pytest.mark.network

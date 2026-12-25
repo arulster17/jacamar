@@ -154,7 +154,7 @@ def test_a_cap_above_the_open_cap_refuses(tmp_path: Path) -> None:
         price=10_000_000,
     )
     problems = _money(probe.ProbePlan(), k.platform.rows)
-    assert any("> the new work's open cap $1.0000" in p for p in problems)
+    assert any("> the 8B track's open cap $1.0000" in p for p in problems)
     assert any("priced by a session's rule $2.9000" in p for p in problems)
 
 

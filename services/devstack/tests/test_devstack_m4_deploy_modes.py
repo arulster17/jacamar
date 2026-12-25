@@ -7,12 +7,10 @@
 - m3 (the default, and the mode of a box recorded before M4): the release's
   serving.m3.yaml as it is in <root>/run/loom/serving/serving.yaml, and compose.env sets the
   mock backend's three variables; the manager's M4 secrets are never read;
-- m4-8b: the release's template with the Elastic IP in its slot, the pod proxy bundle
+- m4-8b, m4-70b: the release's template with the Elastic IP in its slot, the pod proxy bundle
   the manifest names, compose.env's RunPod set (P8-P10), RUNPOD_API_KEY in poolmgr.env
   (P6), the SSH key (P7) and the lease writer's credentials file (P9) in the poolmgr's
   secrets, 0400;
-- m4-70b: refused before anything is written, until the owner sets the 70B track's cap
-  (the owner's answer of 2026-12-21, "Yes, refuse it (Recommended)", spec §9 item 33);
 - release.json records the mode; an apply without --serving keeps it; a switch reads
   serving_pods through the running poolmgr and is refused while a pod is live.
 """
@@ -153,7 +151,7 @@ def test_m3_never_reads_the_m4_secrets_even_when_they_exist(box: Box) -> None:
 # ---------------------------------------------------------------- m4-8b, m4-70b
 
 
-@pytest.mark.parametrize("which", [m for m in M4_MODES if m != "m4-70b"])
+@pytest.mark.parametrize("which", M4_MODES)
 def test_an_m4_mode_renders_the_runpod_set(box: Box, which: str) -> None:
     ok(box, "--serving", which)
     assert release_json(box).get("serving") == which
@@ -299,25 +297,13 @@ def test_m4_refuses_a_template_without_the_elastic_ip_slot(box: Box) -> None:
     assert_nothing_rendered(box)
 
 
-def test_m4_70b_is_refused_and_renders_nothing(box: Box) -> None:
-    """The 70B serving file still holds M4's guard 29.5, a number never chosen for the new
-    work: `apply` refuses the mode until the owner sets the 70B track's cap (the owner's
-    answer of 2026-12-21, "Yes, refuse it (Recommended)")."""
-    proc = refused(box, "--serving", "m4-70b")
-    assert "m4-70b is refused" in proc.stderr, ran(proc)
-    assert_nothing_rendered(box)
-    named = [c for c in box.calls("aws") if any(s in " ".join(c) for s in M4_SECRETS)]
-    assert not named, f"a refused m4-70b apply read an M4 secret: {named}"
-
-
-def test_a_box_recorded_in_m4_70b_must_switch_away(box: Box) -> None:
-    ok(box)
-    rec = release_json(box)
-    rec["serving"] = "m4-70b"
-    (box.var_lib / "release.json").write_text(json.dumps(rec))
-    proc = refused(box)  # no --serving: the recorded m4-70b
-    assert "m4-70b is refused" in proc.stderr, ran(proc)
+def test_a_box_recorded_in_m4_70b_keeps_it_or_switches_away(box: Box) -> None:
+    """Refused from 2026-12-21 to 2026-12-24 (spec §9 items 33 and 39): an apply without
+    --serving keeps the recorded m4-70b, as for the 8B, and a switch to m3 works."""
+    ok(box, "--serving", "m4-70b")
     set_live_pods(box, [])
+    ok(box)
+    assert release_json(box).get("serving") == "m4-70b"
     ok(box, "--serving", "m3")
     assert release_json(box).get("serving") == "m3"
 

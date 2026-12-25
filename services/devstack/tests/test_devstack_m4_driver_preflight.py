@@ -47,8 +47,8 @@ from loom_platform.serving import ServingConfig
 
 @pytest.fixture(autouse=True)
 def _seventy_b_track(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The 70B's tests here run its code under M4's old figures (`hypothetical_70b_track`):
-    the owner has not set the 70B track; `test_devstack_nw_money.py` checks the refusal."""
+    """The 70B's tests here run its code under M4's old cap (`hypothetical_70b_track`);
+    `test_devstack_nw_money.py` checks the 70B track's own numbers."""
     hypothetical_70b_track(monkeypatch)
 
 
@@ -70,10 +70,10 @@ def items_of(phase: str, **status: str) -> list[dict[str, Any]]:
 
 
 # The serving account's balance the billing fake answers in these C0 tests: above the
-# 70B's plan ($28.798 at $9.24/h with C10's bare arm, the package of 2026-12-12, approved
-# 2026-12-13; C0 refuses a balance under the plan) and at most $50 (P5). It was 24.5
-# while the 70B's plan was $23.87, and 23.5 while it was $21.75.
-BALANCE = "29.5"
+# 70B's plan ($36.96 at $9.24/h with C10's shared windows, spec §9 item 41; C0 refuses a
+# balance under the plan) and at most $50 (P5). It was 29.5 while the 70B's plan was
+# $28.798, 24.5 while it was $23.87, and 23.5 while it was $21.75.
+BALANCE = "37.5"
 
 GOOD_CUT = {"cut_fired": True, "bytes_at_cut": 2_000_000, "bytes_source": "gateway_log"}
 
@@ -159,11 +159,10 @@ def test_check_release() -> None:
 
 def test_the_committed_m4_serving_files_pass_their_own_session() -> None:
     # The 8B file holds the new work's 8B track guard, $50.00 (the owner's decision of
-    # 2026-12-22, "$50, as I proposed", spec §9 item 35); the 70B file M4's old $29.50,
-    # which passes only under the test-only 70B track (`hypothetical_70b_track`, autouse
-    # here).
+    # 2026-12-22, "$50, as I proposed", spec §9 item 35); the 70B file the 70B track's,
+    # $50.00 too (the owner's answer of 2026-12-24, item 39; M4's $29.50 before).
     assert serving("8b").spend.monthly_cap_usd == float(TRACK_GUARD_USD["8b"]) == 50.0
-    assert serving("70b").spend.monthly_cap_usd == 29.5
+    assert serving("70b").spend.monthly_cap_usd == float(TRACK_GUARD_USD["70b"]) == 50.0
     for phase in ("8b", "70b"):
         assert m4.check_serving(serving(phase), phase, elastic_ip=EIP) == []
     wrong = m4.check_serving(serving("8b"), "70b", elastic_ip=EIP)
@@ -242,7 +241,7 @@ def write_lab_set(
 ) -> None:
     """A `loom-m4-requests/1` set for `phase` as C10 reads it (`m4_requests.load_set`): the
     Lab row's rate, §5's window and 3 repetitions unless overridden (two requests a
-    repetition: C0 reads the layout, not the load), built from `source_commit`; the 8B's
+    repetition: C0 reads the layout, not the load), built from `source_commit`; the phase's
     traces for the shared windows with it, as `loom-m4-requests build` writes them."""
     d.mkdir(parents=True, exist_ok=True)
     duration, warmup, drain = window or load.LAB_WINDOW[phase]
@@ -334,7 +333,8 @@ def test_check_request_sets(tmp_path: Path) -> None:
     assert m4.check_request_sets(d, "rehearse", RELEASE) == []
     assert m4.check_request_sets(d, "rehearse", None) == []  # a local rehearsal: no release
     assert m4.check_request_sets(d, "70b", RELEASE) == [
-        "no fixed-1k-1k-70b.jsonl request set (P13)"
+        "no fixed-1k-1k-70b.jsonl request set (P13)",
+        "no fixed-1k-1k-70b-shared.jsonl request set (P13)",
     ]
     got = m4.check_request_sets(d, "8b", "b" * 40)
     assert got == [
@@ -847,13 +847,13 @@ def test_c0_takes_a_serving_balance_up_to_50(
     assert (ctx.acceptance_dir / START_FILE).exists()
 
 
-@pytest.mark.parametrize(("balance", "ok"), [("28.7980", True), ("28.7979", False)])
+@pytest.mark.parametrize(("balance", "ok"), [("36.9600", True), ("36.9599", False)])
 def test_the_70b_c0_needs_a_balance_of_at_least_the_sessions_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, balance: str, ok: bool
 ) -> None:
     # P5: RunPod stops the pods when the balance runs out, so C0 takes no less than the
-    # session's own plan: on the 70B its box and a lease, 11220 s x $9.24/h = $28.798
-    # (§6, with C10's bare arm; above the reaper's tail, $23.10).
+    # session's own plan: on the 70B its box and a lease, 14400 s x $9.24/h = $36.96
+    # (§6, with C10's shared windows; above the reaper's tail, $23.10).
     start = M4Start(started_at=T0, balance_baseline_usd=Decimal(balance), balance_baseline_at=T0)
     ctx, k = make_ctx(tmp_path, phase="70b", start=start)
     box_ready(tmp_path, ctx, k, "70b", monkeypatch)
@@ -862,12 +862,12 @@ def test_the_70b_c0_needs_a_balance_of_at_least_the_sessions_plan(
     confirm = CONFIRM_70B
     answer_manual(ctx, k.clock, "c0", confirm, at=5)
     res = m4.run_item(ctx, "c0", m4.c0)
-    assert res.numbers["plan"]["estimate_usd"] == "28.7980"
+    assert res.numbers["plan"]["estimate_usd"] == "36.9600"
     if ok:
         assert res.status == "PASS", res.notes
     else:
         assert res.status == "FAIL"
-        assert any("< the session's plan $28.7980" in n for n in res.notes), res.notes
+        assert any("< the session's plan $36.9600" in n for n in res.notes), res.notes
         # §9 answer 21: the driver keeps the smoke runs it was given, a failed C0 too.
         kept = M4Start.load(ctx.acceptance_dir / START_FILE)
         assert [r.run_id for r in kept.fp8_smoke_runs] == ["smoke-run-7"]
@@ -1589,13 +1589,14 @@ def test_a_refused_runs_host_pod_whose_terminate_failed_is_kept_with_that_fact(
 
 
 def serving_row(usd: str) -> PodRow:
-    """A finished 8B pod that cost `usd` (one hour at that rate), after M4's start."""
+    """A finished 70B pod that cost `usd` (one hour at that rate), after the start: the
+    smoke spends under the 70B track's cap, which counts no 8B pod (2026-12-24)."""
     return PodRow(
-        id="r8b",
-        model_id="qwen3-8b",
+        id="r70b",
+        model_id="llama-3.3-70b-instruct-fp8",
         state="terminated",
         created_at=T0,
-        pod_id="p8b",
+        pod_id="p70b",
         cost_per_hr_micros=int(Decimal(usd) * 1_000_000),
         terminated_at=T0 + dt.timedelta(hours=1),
     )
@@ -1605,11 +1606,11 @@ NOW = T0 + dt.timedelta(hours=5)
 
 
 def test_the_first_smoke_run_may_start_with_two_caps_held_out() -> None:
-    # The 8B's open cap: $52.50 - 2 x $1.25 = $50.00; at it, the first run may start.
+    # The open cap: $52.50 - 2 x $1.25 = $50.00; at it, the first run may start.
     v = m4.smoke_room_verdict([serving_row("50.00")], M4Start(started_at=T0), NOW)
     assert v.ok and v.smoke_runs_left == 2
     doc = v.to_json()
-    assert (doc["new_work_to_date_usd"], doc["held_out_usd"], doc["refused"]) == (
+    assert (doc["track_to_date_usd"], doc["held_out_usd"], doc["refused"]) == (
         "50.0000",
         "2.5000",
         None,
@@ -1617,7 +1618,7 @@ def test_the_first_smoke_run_may_start_with_two_caps_held_out() -> None:
 
 
 def test_a_refused_run_is_not_held_out_so_the_next_run_can_be_stopped() -> None:
-    # The 8B took M4 to $50.00 (its open cap, $52.50 - 2 x $1.25); one refused run of
+    # Pods took the track to $50.00 (its open cap, $52.50 - 2 x $1.25); one refused run of
     # $0.30 then leaves $50.30 + 2 x $1.25 = $52.80 > $52.50: stop and report, though no
     # counted run has run.
     refused = SmokeRun("smoke-run-1", Decimal("0.30"), ({"pod": "p1", "reason": "misplaced"},))

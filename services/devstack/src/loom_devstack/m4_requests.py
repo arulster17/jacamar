@@ -26,11 +26,11 @@ model's `chat_template_kwargs` merged as the runner merges them. Every repetitio
 requests are kept: warmup (arrivals before `warmup_s`) and the measured window; drain sends
 nothing new.
 
-The 8B has a second file, for C10's shared windows (`SHARED_TARGETS`): three more traces of
-the same workload, profile and rate, 45 s of warmup and 420 s measured, with the seeds of
-the repetitions after the Lab's three. They are not a Lab run and no other window sends
-them. `assign_paths` says which path (gateway or direct) each request takes; `shared_sends`
-turns a trace into the two paths' request lists. The 70B has none.
+Each phase has a second file, for C10's shared windows (`SHARED_TARGETS`): three more traces
+of the same workload, profile and rate (the 8B's: 45 s of warmup and 420 s measured; the
+70B's: 30 s and 150 s), with the seeds of the repetitions after the Lab's three. They are not
+a Lab run and no other window sends them. `assign_paths` says which path (gateway or direct)
+each request takes; `shared_sends` turns a trace into the two paths' request lists.
 
 Files (the interface `loom-m4-acceptance` reads, docs/phase1-m4-spec.md §7 "Layout"):
 
@@ -39,8 +39,8 @@ Files (the interface `loom-m4-acceptance` reads, docs/phase1-m4-spec.md §7 "Lay
   "arrival_s", "warmup", "endpoint", "path", "expected_prompt_tokens", "max_tokens",
   "meta", "body"}`, `body` ready to POST to the gateway (`model` the registry id, `stream`
   and `stream_options.include_usage` as the bench's client sets them);
-- `<workload>-<phase>-shared.jsonl` (`chat-sharegpt-8b-shared.jsonl`): the shared windows'
-  traces, the same lines, `rep` 3 to 5;
+- `<workload>-<phase>-shared.jsonl` (`chat-sharegpt-8b-shared.jsonl`,
+  `fixed-1k-1k-70b-shared.jsonl`): the shared windows' traces, the same lines, `rep` 3 to 5;
 - `sets.json`: `{"format", "source_commit", "sets": {<phase>: ...}, "shared": {<phase>:
   ...}}`, each set's sha256, size, counts, seeds, window and sources (experiment, seed,
   profile hash, Lab row, tokenizer and dataset revisions); a shared set's entry also names
@@ -146,8 +146,7 @@ class SharedTarget:
 
 
 # Each number: who needs it, why, and where it comes from (the design of C10's shared
-# windows, 2026-12-24). No 70B entry: the owner sets the 70B's pass length when its hold
-# lifts, and until then its rule (b) has no shared set to read.
+# windows, 2026-12-24; the 70B's: M4 spec §9 item 41).
 SHARED_TARGETS = {
     "8b": SharedTarget(
         # Rule (b) reads three figures, one per trace, as the Lab's 3 repetitions. 0 to 2 are
@@ -165,6 +164,26 @@ SHARED_TARGETS = {
         # The owner needs it: it brings rule (b)'s estimated noise to 3.0 to 3.9 ms. From
         # the design study: twice the Lab's 210 s measured window.
         pass_s=420.0,
+    ),
+    "70b": SharedTarget(
+        # As the 8B's: rule (b) reads three figures, and 0 to 2 are the Lab's own.
+        reps=(3, 4, 5),
+        # The bench's own per-repetition seeds for them; `build_set` derives them again and
+        # refuses others.
+        seeds=(1435412897, 851590322, 18418030),
+        # For the engine to be loaded as in the other windows: copied from the Lab row's
+        # goodput_load (the 70B set's rate), for both paths together; `build_set` refuses
+        # another.
+        rate_req_s=2.0,
+        # For the engine to be in the same state as in the other windows: copied from the
+        # Lab's window.
+        warmup_s=30.0,
+        # The owner needs it: it sets rule (b)'s noise (5.6 to 5.9 ms, 7.9 by the engine
+        # model: ESTIMATES from the one stored 70B session) against the plan's money. The
+        # owner's answer of 2026-12-24, exact in part: "150 s passes, three windows, 10 ms
+        # unchanged, cap $43.00", from the design's three lengths (150, 240 and 420 s). It is
+        # as long as the Lab's 150 s measured window.
+        pass_s=150.0,
     ),
 }
 
@@ -707,9 +726,9 @@ def shared_sends(t: SharedTrace) -> dict[SendPath, list[SharedSend]]:
 
 
 def load_shared_set(d: Path, phase: str) -> SharedSet | None:
-    """The phase's traces for C10's shared windows, checked; None for a phase that has none
-    (`SHARED_TARGETS`: the 70B). `RequestSetError` when the phase must have them and they
-    are missing or wrong."""
+    """The phase's traces for C10's shared windows, checked; None for a phase that has none in
+    `SHARED_TARGETS` (both paid phases do). `RequestSetError` when the phase must have them
+    and they are missing or wrong."""
     if phase not in SHARED_TARGETS:
         if phase not in TARGETS:
             raise RequestSetError(f"no phase {phase!r}")

@@ -1,8 +1,8 @@
 """`loom-m4-acceptance`'s money rules (docs/phase1-m4-spec.md §3 "Stop rules", §6, as
 PR #37 has them). Since the new work (2026-12-20) a session spends under its track's cap
-(the 8B track's $11, no smoke held out; `test_devstack_nw_money.py`); the 70B track has
-none, so its tests here give it M4's old figures (`hypothetical_70b_track`), which keep
-the 70B code tested: M4's cap ($52.50, the user's answer of 2026-12-11; $35 before), the
+(the 8B track's $11, no smoke held out; the 70B track's $43.00, spec §9 item 41: both in
+`test_devstack_nw_money.py`). The 70B's tests here keep the figures they were written on
+(`hypothetical_70b_track`): M4's cap ($52.50, the user's answer of 2026-12-11; $35 before), the
 serving guard ($29.50, the same day), M4-to-date since `m4-start.json` with every FP8 smoke
 run, the open cap $52.50 − M4-to-date − $1.25 x r (r the
 smoke runs still allowed: 2 before the first, the smoke and one retry), the
@@ -56,10 +56,20 @@ HOUR = dt.timedelta(hours=1)
 REPO = Path(__file__).resolve().parents[3]
 
 
-def row(pod: str, price: int, created: dt.datetime, ended: dt.datetime | None = None) -> PodRow:
+MODEL_70B = "llama-3.3-70b-instruct-fp8"
+
+
+def row(
+    pod: str,
+    price: int,
+    created: dt.datetime,
+    ended: dt.datetime | None = None,
+    *,
+    model: str = "qwen3-8b",
+) -> PodRow:
     return PodRow(
         id=pod,
-        model_id="qwen3-8b",
+        model_id=model,
         state="terminated" if ended else "ready",
         created_at=created,
         pod_id=pod,
@@ -103,12 +113,12 @@ def test_the_guard_lies_between_the_70bs_wake_and_the_lost_manager_bound(tmp_pat
     plan_70b = m4.plan_verdict(
         "70b", m4.run_order("70b"), [], M4Start(), T0, lease_ttl_s=lease
     ).estimate_micros
-    # With C10's bare arm (the package of 2026-12-12's §6, approved 2026-12-13): $28.798 ($23.87
-    # before it, whose lower bound was 26.13 + 2.9267 = 29.0567).
-    assert plan_70b == usd_micros("28.798")
+    # With C10's shared windows (spec §9 item 41): $36.96. With its bare arm alone it was
+    # $28.798 (lower bound 24.1287), and before that $23.87 (26.13 + 2.9267 = 29.0567).
+    assert plan_70b == usd_micros("36.96")
     balance = usd_micros(SERVING_BALANCE_MAX_USD)
     guard = usd_micros(SERVING_GUARD_USD)
-    lower = balance - plan_70b + reserve  # 21.202 + 2.9267 = 24.1287
+    lower = balance - plan_70b + reserve  # 13.04 + 2.9267 = 15.9667
     assert lower <= guard
     tail = step_need_micros(
         [], 0, 0, create_per_hr_micros=usd_micros(PRICE_CEILING_USD_PER_H["70b"])
@@ -153,8 +163,8 @@ def test_m4_to_date_counts_rows_since_m4_start_plus_the_smoke() -> None:
 
 
 def test_open_cap_holds_out_a_smoke_cap_per_run_still_allowed() -> None:
-    # The open-cap formula with M4's cap and its smoke hold-out (the rule a 70B track would
-    # use; the new work's 8B track holds none out, `held_smoke_runs`).
+    # The open-cap formula with M4's cap and its smoke hold-out (the rule the 70B track
+    # uses; the new work's 8B track holds none out, `held_smoke_runs`).
     m4_cap = usd_micros(M4_CAP_USD)
     assert open_cap_micros(0, smoke_runs_left=2, cap_micros=m4_cap) == 50_000_000
     assert open_cap_micros(0, smoke_runs_left=1, cap_micros=m4_cap) == 51_250_000
@@ -229,7 +239,7 @@ def test_require_budget_refuses_and_records(
 ) -> None:
     hypothetical_70b_track(monkeypatch)
     ctx, k = make_ctx(tmp_path, phase="70b", start=M4Start(started_at=T0 - 10 * HOUR))
-    k.platform.rows.append(row("old", 37_500_000, T0 - 10 * HOUR, T0 - 9 * HOUR))
+    k.platform.rows.append(row("old", 37_500_000, T0 - 10 * HOUR, T0 - 9 * HOUR, model=MODEL_70B))
     k.platform.add_row("pod70", model="llama-3.3-70b-instruct-fp8", price=PRICE_70B, ready=True)
     # Open cap 52.50 - 37.50 - 2 x 1.25 = $12.50; C10 (900 s) + 1200 s at $9.24/h = $5.39:
     # fits.
@@ -250,7 +260,7 @@ def test_the_ratio_price_70b_stops_near_the_spec_point(
 ) -> None:
     """§3: with the 70B up at $9.24/h the rule stops the run at cap − 1200 s x $9.24/h
     less the step: at $52.50, the smoke recorded and one counted run still held out ($1.25,
-    §9 answer 21), $52.50 - $1.25 - $3.08 = $48.17 M4-to-date for a 0 s step."""
+    §9 answer 21), $52.50 - $1.25 - $3.08 = $48.17 to date for a 0 s step."""
     hypothetical_70b_track(monkeypatch)
     start = M4Start(
         started_at=T0 - 10 * HOUR,
@@ -260,9 +270,9 @@ def test_the_ratio_price_70b_stops_near_the_spec_point(
     ctx, k = make_ctx(tmp_path, phase="70b", start=start)
     k.platform.add_row("pod70", model="llama-3.3-70b-instruct-fp8", price=PRICE_70B, ready=True)
     ok_spend = 52_500_000 - 930_000 - 1_250_000 - 3_080_000  # exactly fits
-    k.platform.rows.append(row("old", ok_spend, T0 - 10 * HOUR, T0 - 9 * HOUR))
+    k.platform.rows.append(row("old", ok_spend, T0 - 10 * HOUR, T0 - 9 * HOUR, model=MODEL_70B))
     ctx.require_budget("edge", 0)
-    k.platform.rows[-1] = row("old", ok_spend + 1, T0 - 10 * HOUR, T0 - 9 * HOUR)
+    k.platform.rows[-1] = row("old", ok_spend + 1, T0 - 10 * HOUR, T0 - 9 * HOUR, model=MODEL_70B)
     with pytest.raises(SessionStop):
         ctx.require_budget("edge", 0)
 
@@ -289,10 +299,10 @@ def test_plan_fits_both_sessions_from_a_clean_start(monkeypatch: pytest.MonkeyPa
         lease_ttl_s=1200,
         smoke_runs=[SmokeRun("r1", Decimal("0.93"))],
     )
-    assert v70.ok and v70.session_s == 10020
-    # The 70B's box and a lease (11220 s) are above the reaper's tail (9000 s): 11220 s at
-    # $9.24/h, $28.798 ($23.87 before the bare arm).
-    assert v70.estimate_micros == usd_micros("28.798")
+    assert v70.ok and v70.session_s == 13200
+    # The 70B's box and a lease (14400 s) are above the reaper's tail (9000 s): 14400 s at
+    # $9.24/h, $36.96 ($28.798 before the shared windows, $23.87 before the bare arm).
+    assert v70.estimate_micros == usd_micros("36.96")
     # One counted run is still allowed (for a new 70B release, §9 answer 21): its $1.25
     # stays held out, so the open cap is $52.50 - $0.93 - $1.25 = $50.32.
     assert v70.to_date_micros == 930_000 and v70.smoke_runs_left == 1
@@ -319,9 +329,9 @@ def test_plan_refuses_with_exit_3_when_m4_to_date_is_high(
         fp8_smoke_runs=[SmokeRun("r1", Decimal("1.19"))],
         fp8_smoke_passed=True,
     )
-    spent = [row("p", 30_000_000, T0 - 5 * HOUR, T0 - 4 * HOUR)]
+    spent = [row("p", 30_000_000, T0 - 5 * HOUR, T0 - 4 * HOUR, model=MODEL_70B)]
     v = m4.plan_verdict("70b", m4.run_order("70b"), spent, start, T0, lease_ttl_s=1200)
-    assert not v.ok  # 30 + 1.19 + 1.25 (one counted run still held out) + 28.798 > 52.50
+    assert not v.ok  # 30 + 1.19 + 1.25 (one counted run still held out) + 36.96 > 52.50
     doc = v.to_json()
     assert doc["ok"] is False and doc["cap_usd"] == "52.5000"
     # On the 70B the reaper's tail sets the floor: fewer steps still wake a pod, which a
@@ -335,7 +345,7 @@ def test_plan_refuses_with_exit_3_when_m4_to_date_is_high(
     ("phase", "full", "short", "edge_full", "edge_short"),
     [
         ("8b", "6.167334", "2.90", "4.832666", "8.10"),
-        ("70b", "28.798", "23.10", "21.522", "27.22"),
+        ("70b", "36.96", "23.10", "13.36", "27.22"),
     ],
 )
 def test_the_plan_is_the_box_or_the_reaper_tail(
@@ -347,14 +357,14 @@ def test_the_plan_is_the_box_or_the_reaper_tail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # §6 "Bounds": every session wakes a pod and counts at least the reaper's tail. Both
-    # boxes and a lease (8B 19140 s, 70B 11220 s; C10 with its bare arm, the
-    # package's §6, and the 8B's shared windows) are above the tail (9000 s), so a full
+    # boxes and a lease (8B 19140 s, 70B 14400 s; C10 with its bare arm, the
+    # package's §6, and its shared windows) are above the tail (9000 s), so a full
     # session costs more than a short one, which counts the tail. The open cap at the edge:
     # the 8B track's $11 less the
     # estimate (the new work, 2026-12-20); before the 70B (M4's old figures, test only)
     # the smoke passed at $0.93 and one counted run is still allowed for a new release (§9
     # answer 21), so r is 1 and the pods' edge is $52.50 - $0.93 - $1.25 - the estimate
-    # ($21.522 for the full session, $27.22 for a short one).
+    # ($13.36 for the full session, $27.22 for a short one).
     hypothetical_70b_track(monkeypatch)
     smoke = [SmokeRun("r1", Decimal("0.93"))] if phase == "70b" else []
     start = M4Start(started_at=T0 - 5 * HOUR)
@@ -363,7 +373,9 @@ def test_the_plan_is_the_box_or_the_reaper_tail(
         (m4.select_items(phase, "c13,c14"), short, Decimal(edge_short)),
     ):
         for spent_usd, ok in ((edge, True), (edge + Decimal("0.000001"), False)):
-            spent = [row("p", usd_micros(spent_usd), T0 - 5 * HOUR, T0 - 4 * HOUR)]
+            model = m4.MODEL_OF[phase]  # the phase's own pods: each cap counts its track's
+            created, ended = T0 - 5 * HOUR, T0 - 4 * HOUR
+            spent = [row("p", usd_micros(spent_usd), created, ended, model=model)]
             v = m4.plan_verdict(phase, items, spent, start, T0, lease_ttl_s=1200, smoke_runs=smoke)
             assert v.estimate_micros == usd_micros(tail)
             assert v.ok is ok
@@ -382,11 +394,11 @@ def test_each_time_box_holds_the_steps_and_one_c10_rerun(phase: str, slack: int)
     assert TIME_BOX_S[phase] + 1200 > REAPER_TAIL_S
 
 
-def shared_plan() -> load.SharedPlan:
-    """One shared window at the 8B set's pinned lengths (`SHARED_TARGETS`) and the Lab's
+def shared_plan(phase: str = "8b") -> load.SharedPlan:
+    """One shared window at the phase's pinned lengths (`SHARED_TARGETS`) and the Lab's
     drain."""
-    target = m4_requests.SHARED_TARGETS["8b"]
-    _, warmup, drain = load.LAB_WINDOW["8b"]
+    target = m4_requests.SHARED_TARGETS[phase]
+    _, warmup, drain = load.LAB_WINDOW[phase]
     assert target.warmup_s == warmup
     trace = m4_requests.SharedTrace(
         m4_requests.Repetition(3, 0, [], [], []),
@@ -396,31 +408,41 @@ def shared_plan() -> load.SharedPlan:
     )
     info = {"duration_s": target.duration_s, "warmup_s": warmup, "rate_req_s": target.rate_req_s,
             "drain_timeout_s": drain}  # fmt: skip
-    (plan,) = load.shared_plans(m4_requests.SharedSet("8b", info, [trace]), rehearsal=False)
+    (plan,) = load.shared_plans(m4_requests.SharedSet(phase, info, [trace]), rehearsal=False)
     return plan
 
 
-def test_a_shared_windows_planned_length() -> None:
-    """45 s of warm-up and two passes of 420 s; the lead, the planned wait, the drain and the
-    overhead of a repetition around it: 20 + 60 + 885 + 60 + 30 s."""
-    plan = shared_plan()
-    assert (plan.window.duration_s, plan.pass_split_s) == (885.0, 465.0)
-    assert load.attempt_planned_s([], bare=False, shared=[plan]) == 20 + 60 + 885 + 60 + 30 == 1055
+@pytest.mark.parametrize(
+    ("phase", "warmup", "pass_s", "drain", "planned"),
+    [("8b", 45, 420, 60, 1055), ("70b", 30, 150, 90, 530)],
+)
+def test_a_shared_windows_planned_length(
+    phase: str, warmup: int, pass_s: int, drain: int, planned: int
+) -> None:
+    """The warm-up and two passes; the lead, the planned wait, the drain and the overhead of a
+    repetition around it: 8B 20 + 60 + 885 + 60 + 30 s, 70B 20 + 60 + 330 + 90 + 30 s."""
+    plan = shared_plan(phase)
+    window = warmup + 2 * pass_s
+    assert (plan.window.duration_s, plan.pass_split_s) == (window, warmup + pass_s)
+    assert (
+        load.attempt_planned_s([], bare=False, shared=[plan])
+        == 20 + 60 + window + drain + 30
+        == planned
+    )
 
 
 @pytest.mark.parametrize(
-    ("phase", "planned", "two_paths", "bare_each", "shared"),
-    [("8b", 6420, 2160, 365, 3), ("70b", 2850, 1890, 320, 0)],
+    ("phase", "planned", "two_paths", "bare_each", "shared_each"),
+    [("8b", 6420, 2160, 365, 1055), ("70b", 4440, 1890, 320, 530)],
 )
 def test_c10s_step_is_every_arm_at_the_labs_window(
-    phase: str, planned: float, two_paths: float, bare_each: float, shared: int
+    phase: str, planned: float, two_paths: float, bare_each: float, shared_each: float
 ) -> None:
     """C10's planned length: `attempt_planned_s` of 3 repetitions at §5's window on the
     three arms, plus its preflights (30 s): the two paths' as before and the bare arm's
     3 x (window + drain + 30 s + 20 s), the package's §6 (8B 3 x 365, 70B 3 x 320); and
-    the 8B's 3 shared windows (one per trace of its shared set; the 70B has no set)."""
-    target = m4_requests.SHARED_TARGETS.get(phase)
-    assert shared == (0 if target is None else len(target.reps))
+    3 shared windows (one per trace of the phase's shared set)."""
+    assert len(m4_requests.SHARED_TARGETS[phase].reps) == 3
     duration, warmup, drain = load.LAB_WINDOW[phase]
     plans = [
         load.RepPlan(i, i, [], [], duration, warmup, drain, 600.0, 4096, 2.0) for i in range(3)
@@ -428,9 +450,9 @@ def test_c10s_step_is_every_arm_at_the_labs_window(
     assert load.attempt_planned_s(plans, bare=False) + 30 == two_paths
     nine = two_paths + 3 * bare_each
     assert load.attempt_planned_s(plans, bare=True) + 30 == nine
-    windows = [shared_plan()] * shared
+    windows = [shared_plan(phase)] * 3
     assert load.attempt_planned_s(plans, bare=True, shared=windows) + 30 == planned
-    assert planned == nine + shared * 1055
+    assert planned == nine + 3 * shared_each
     assert bare_each == duration + drain + load.C10_REP_OVERHEAD_S + load.BARE_START_LEAD_S
     step = next(s for s in m4.STEPS[phase] if s.key == "c10")
     assert step.planned_s == planned

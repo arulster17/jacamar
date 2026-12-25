@@ -128,25 +128,6 @@ STARTED_FORMAT = "{{.State.StartedAt}}"
 # `serving.<mode>.yaml` and a set of variables, rendered together.
 SERVING_MODES = ("m3", "m4-8b", "m4-70b")
 DEFAULT_SERVING = "m3"  # a box with no recorded mode runs M3's
-# `apply` refuses the mode m4-70b (any apply whose mode would be m4-70b: `--serving m4-70b`,
-# or a box whose release.json records it). Who needs it: the owner, whose answer of
-# 2026-12-21 is "Yes, refuse it (Recommended)" (docs/phase1-m4-spec.md §9 item 33). Why: the
-# 70B serving file still holds M4's guard of 29.5 (deploy/serving.m4-70b.yaml), a number
-# never chosen for the new work, and the 70B track has no cap or guard yet (the owner,
-# 2026-12-20: "The 70B track's cap is decided later, when its hold lifts."), so a manager
-# started in that mode would run under M4's number. Lifting it is part of the later PR that
-# sets the 70B track's numbers. No number of its own. Only `apply` (and `rollback`, which
-# applies in the recorded mode) refuses it: `acceptance --driver m4` on a box whose
-# release.json already records m4-70b is not refused here, but the driver refuses every 70B
-# step (m4_session.TRACK_70B_NOT_SET), and apply can no longer put a box into m4-70b.
-SERVING_REFUSED = {
-    "m4-70b": (
-        "the serving mode m4-70b is refused until the owner sets the 70B track's cap and spend"
-        " guard: deploy/serving.m4-70b.yaml still holds M4's guard 29.5, never chosen for the"
-        " new work (the owner's answer of 2026-12-21, docs/phase1-m4-spec.md §9 item 33);"
-        " apply --serving m3 or m4-8b"
-    ),
-}
 # The slot an m4 template has for the box's address (`gateway_egress_cidrs`).
 ELASTIC_IP_SLOT = "__LOOM_ELASTIC_IP__"
 # <root>/run/loom/serving, mounted read-only at /etc/loom/serving into gateway and poolmgr.
@@ -1120,8 +1101,7 @@ def choose_serving(
     serving: str | None, rec: dict[str, Any] | None, only: Collection[str] | None
 ) -> str:
     """The apply's mode: `--serving`, else the recorded one, else m3. A switch is a full
-    apply: the gateway and the manager take the serving file and the variables together.
-    A mode in `SERVING_REFUSED` (m4-70b) is refused before anything is written."""
+    apply: the gateway and the manager take the serving file and the variables together."""
     current = recorded_serving(rec)
     mode = serving or current or DEFAULT_SERVING
     if mode not in SERVING_MODES:
@@ -1129,8 +1109,6 @@ def choose_serving(
             f"release.json records the serving mode {mode!r}, which this loom-deploy does not "
             f"know: pass --serving ({', '.join(SERVING_MODES)})"
         )
-    if mode in SERVING_REFUSED:
-        raise Refused(SERVING_REFUSED[mode])
     if only is not None and current is not None and mode != current:
         raise Refused(
             f"--only cannot switch the serving mode ({current} to {mode}): a switch is a full "
@@ -3395,17 +3373,10 @@ def m4_mode_refusal(command: str, phase: str | None, mode: str | None) -> str | 
         )
     need = {"rehearse": "m3", "run": f"m4-{phase}"}.get(command)
     if need is not None and mode != need:
-        # A mode `apply` refuses (SERVING_REFUSED: m4-70b) is named with its refusal.
-        refused = (
-            " (refused until the owner sets the 70B track's cap and guard, docs/phase1-m4-spec.md"
-            " §9 item 33)"
-            if need in SERVING_REFUSED
-            else ""
-        )
         return (
             f"loom-m4-acceptance {command}{f' --phase {phase}' if phase else ''} runs "
             f"in the serving mode {need}, the box runs {mode}: apply --serving {need} first"
-            f"{refused} (docs/phase1-m4-spec.md §3)"
+            " (docs/phase1-m4-spec.md §3)"
         )
     return None
 
@@ -3601,8 +3572,7 @@ def parser() -> argparse.ArgumentParser:
         choices=SERVING_MODES,
         default=None,
         help="the serving mode: m3 (the mock backend), m4-8b or m4-70b (RunPod, one model; "
-        "docs/phase1-m4-spec.md §2 P10; m4-70b is refused until the owner sets the 70B "
-        "track's cap); default: the mode release.json records, else m3",
+        "docs/phase1-m4-spec.md §2 P10); default: the mode release.json records, else m3",
     )
     ap.add_argument(
         "--force-serving-switch",

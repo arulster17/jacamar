@@ -192,19 +192,17 @@ class FakeRunner:
 
 
 def hypothetical_70b_track(monkeypatch: Any) -> None:
-    """Give the 70B track a cap, a guard and a month for a test of the 70B code paths only.
-    NOT the owner's numbers: the owner has not set the 70B track's cap or guard
-    (`m4_session.TRACK_70B_NOT_SET`; the driver refuses the 70B). M4's old figures ($52.50,
-    with M4's FP8 smoke hold-out, and $29.50, the 70B serving file's value) stand in, so the
-    70B code keeps the tests it had until a code change with the owner's yes sets the track
-    (`test_devstack_nw_money.py` checks the refusal without this)."""
+    """Give the 70B track M4's old cap ($52.50) for a test of the 70B code paths only. NOT
+    the owner's number: the 70B track's cap is $43.00 (the owner's answer of 2026-12-24,
+    spec §9 item 41), and `test_devstack_nw_money.py` checks the 70B's money under it,
+    without this. The tests that use this were written on M4's figures (their edges are
+    sums at $52.50), so they keep them. The guard is not touched: it is the committed one."""
     from decimal import Decimal
 
     from loom_devstack import m4_session
 
     monkeypatch.setitem(m4_session.TRACK_CAP_USD, "70b", Decimal("52.50"))
     monkeypatch.setitem(m4_session.TRACK_CAP_REASON, "70b", "test only: M4's old cap")
-    monkeypatch.setitem(m4_session.TRACK_GUARD_USD, "70b", Decimal("29.50"))
 
 
 @dataclass
