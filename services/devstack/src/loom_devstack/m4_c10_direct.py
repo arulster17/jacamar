@@ -40,9 +40,10 @@ request's times sit next to its bench record (bench `CURRENT_RECORD`), and the o
 holds a row per request (`requests`: send, wire, headers, first byte, first token, last
 token, tokens, status, request id, and the min_rtt (ms) of its connection when the
 response headers arrived): the driver joins the gateway path's rows to the gateway's
-request log by that id (C10's rule c2) and stores them all. Rule (a) reads the row's
-min_rtt on rows with `new_conn` (`m4_c10_judge.direct_a_ttft`, the spec's §9 item 28:
-two of it off each direct request that had to open its own connection); otherwise it is
+request log by that id (C10's rule c2) and stores them all. Rules (a), (b) and c2 read the
+direct rows' min_rtt on rows with `new_conn` (`m4_c10_judge.own_handshakes`, the spec's §9
+items 28 and 43: two of it off each direct request that had to open its own connection);
+otherwise it is
 information only ((a)'s RTT term comes from the `rtt_per_request_ms` /
 `rtt_per_connection_ms` lists); on the gateway path it is the round trip to the gateway
 on the Docker bridge, not to the pod. A repetition's output also
@@ -144,9 +145,9 @@ POD_REQUEST_ID_HEADER = "X-Loom-Request-Id"
 GATEWAY_REQUEST_ID_HEADER = "X-Jacamar-Request-Id"
 # A row per request in the output's `requests` (times in ms from the run's t0, rounded to
 # the µs; None when not reached). `min_rtt_ms`: the connection's TCP_INFO min_rtt (ms, to
-# the µs) read when the response headers arrived; None when it was not read. Rule (a)
-# reads it on rows with `new_conn` (`m4_c10_judge.direct_a_ttft`, §9 item 28); otherwise
-# information only.
+# the µs) read when the response headers arrived; None when it was not read. Rules
+# (a), (b) and c2 read it on direct rows with `new_conn` (`m4_c10_judge.own_handshakes`, §9
+# items 28 and 43); otherwise information only.
 REQUEST_FIELDS = (
     "request_id", "x_request_id", "status", "http_status", "warmup", "scheduled_ms",
     "sent_ms", "wire_ms", "headers_ms", "first_byte_ms", "first_token_ms", "last_token_ms",
@@ -509,9 +510,9 @@ def request_rows(records: list[Any], transport: Any) -> dict[str, Any]:
     whose record the transport saw (each record goes through the transport once, unless
     it never reached it: a cancelled send, a refused connection pool). `min_rtt_ms`: the
     min_rtt (ms) of the connection when the headers arrived, None when it was not read or
-    the transport never saw the record; rule (a) reads it on rows with `new_conn`
-    (`m4_c10_judge.direct_a_ttft`, §9 item 28), otherwise information only (on the gateway
-    path, the round trip to the gateway on the Docker bridge)."""
+    the transport never saw the record; rules (a), (b) and c2 read it on direct rows with
+    `new_conn` (`m4_c10_judge.own_handshakes`, §9 items 28 and 43), otherwise information
+    only (on the gateway path, the round trip to the gateway on the Docker bridge)."""
     by_rec = {id(s.record): s for s in transport.samples if s.record is not None}
     offsets = _t0_bounds(transport)
     t0 = min(offsets) if offsets else None

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -162,10 +163,18 @@ def rule_b(tmp_path: Path, *, in_gateway: float = 0.0, in_engine: float = 0.0) -
     gateway = Gateway(in_gateway, engine)
     with engine, gateway:
         outs = [one_window(trace(i, s), gateway, engine, tmp_path) for i, s in enumerate(seeds)]
+    sums = [
+        {p: RunSummary.model_validate(o[p]["summary"]) for p in ("gateway", "direct")} for o in outs
+    ]
+    windows = [shared.window(i) for i in range(3)]
+    for w, out, by_path in zip(windows, outs, sums, strict=True):
+        ttft = by_path["direct"].ttft_ms
+        w["direct"]["b_ttft"] = judge.direct_b_ttft(out["direct"]["requests"], ttft.p95, ttft.n)
+        if not sys.platform.startswith("linux"):  # TCP_INFO min_rtt is read on Linux only
+            w["direct"]["b_ttft"]["client_faults"] = []
     b = judge.judge_shared(
-        [shared.window(i) for i in range(3)],
-        [{p: RunSummary.model_validate(o[p]["summary"]) for p in ("gateway", "direct")}
-         for o in outs],
+        windows,
+        sums,
         {i: {"loop_lag_ms": {"p99": 2.0}} for i in range(3)},
         rehearsal=False,
     )  # fmt: skip

@@ -81,7 +81,8 @@ def path_rep(path: str, n: int) -> dict[str, Any]:
         "cached_prompt_fraction": 0.0, "invalid": [], "invalid_new": [], "product": [],
         "engine": {"ttft": {"p95_ms": 500.0, "mean_ms": 180.0}}, "longest_chunk_gap_ms": 40.0,
         "out_of_pod": {"path": path, "population": 36, "joined": 36, "missing": 0,
-                       "ms": {"n": 36, "p50": 2.0, "p95": 4.0, "p99": 4.0}},
+                       "ms": {"n": 36, "p50": 2.0, "p95": 4.0, "p99": 4.0},
+                       **shared.own_handshakes(path)},
     }  # fmt: skip
 
 

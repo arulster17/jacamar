@@ -14,6 +14,24 @@ from typing import Any
 from loom_bench.metrics.summary import RunSummary
 
 
+def own_handshakes(path: str, *faults: str) -> dict[str, Any]:
+    """The part of a c2 record (`m4_c10_judge.out_of_pod`) that says the direct client's own
+    handshakes are known (or, with `faults`, are not); nothing on the gateway path."""
+    return {"own_handshakes": {"client_faults": list(faults)}} if path == "direct" else {}
+
+
+def b_ttft(p95_ms: float | None, *, whole: float | None = None) -> dict[str, Any]:
+    """Rule (b)'s direct figure (`m4_c10_judge.direct_b_ttft`): `p95_ms`, by default of a
+    window where no measured request had to open its own connection (`whole`: the p95 as
+    measured, when some had)."""
+    return {
+        "p95_ms": p95_ms,
+        "as_measured_ms": p95_ms if whole is None else whole,
+        "source": "as measured" if whole is None else "rows",
+        "client_faults": [],
+    }
+
+
 def _path(path: str, lag: Any) -> dict[str, Any]:
     parts = {p: {"n": 18, "sha256": f"{path}-{p}"} for p in ("warmup", "pass1", "pass2")}
     conns: dict[str, Any] = {"requests_in_window": 36}
@@ -31,7 +49,11 @@ def _path(path: str, lag: Any) -> dict[str, Any]:
         "pass_ttft_p95_ms": [300.0, 301.0],
         "connections": conns,
         "sends": {"planned": parts, "sent": copy.deepcopy(parts)},
-        "out_of_pod": {"path": path, "ms": {"n": 36, "p95": 4.0 if path == "gateway" else 3.0}},
+        "out_of_pod": {
+            "path": path,
+            "ms": {"n": 36, "p95": 4.0 if path == "gateway" else 3.0},
+            **own_handshakes(path),
+        },
     }
 
 
@@ -58,7 +80,8 @@ def mirrored(
 ) -> list[Mapping[str, RunSummary]]:
     """Give the attempt `a` valid shared windows (3, or the rehearsal's one) and return their
     summaries: window i's figures are `g[i]` and `d[i]`, by default a test's own separate
-    windows', so (b) reads the figures it read before 2026-12-24. Each follows a repetition
+    windows', so (b) reads the figures it read before 2026-12-24 (no measured request of
+    these windows opened its own connection: D_S' is D_S). Each follows a repetition
     of `a` and has its direct window's loop lag."""
     direct = {r["rep"]: r for r in a["reps"] if r["path"] == "direct"}
     docs = []
@@ -66,5 +89,6 @@ def mirrored(
         after = i if i in direct or not direct else max(direct)
         lag = ((direct.get(after) or {}).get("loop_lag_ms") or {}).get("p99", 2.0)
         docs.append(window(i, after_rep=after, lag=lag))
+        docs[-1]["direct"]["b_ttft"] = b_ttft(d[i].ttft_ms.p95)
     a["shared"] = docs
     return [{"gateway": g[i], "direct": d[i]} for i in range(len(docs))]

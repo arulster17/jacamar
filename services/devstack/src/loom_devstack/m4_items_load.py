@@ -13,8 +13,9 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   §9 Q3's 10 ms (c), the direct path against B with its raw RTT (a) (the package's
   allowances, approved 2026-12-13; the Lab row information only), the gateway path
   against the direct path + 10 ms in the shared windows (b), each request's time outside
-  the pod round trip, gateway within 10 ms of direct at p95 (c2, §9 Q14), connection reuse
-  per pair (r). §9 Q11 ("A miss is a fail"): a product event (the gateway CPU-bound,
+  the pod round trip, gateway within 10 ms of direct at p95 (c2, §9 Q14), both direct
+  figures without the direct client's own handshakes (§9 item 43), connection reuse per
+  pair (r). §9 Q11 ("A miss is a fail"): a product event (the gateway CPU-bound,
   restarted, reloading its certificate or not answering its metrics, in a gateway or
   shared window, the pod changed, a shared window that did not run, gateway 5xx, a stall
   or compile sign in a bare window) or a rule missed on valid inputs is a miss and fails
@@ -2191,6 +2192,8 @@ def direct_rep(
         # Rule (a)'s TTFT p95 for this repetition without the direct client's own
         # handshake round trips (§9 item 28; `m4_c10_judge.direct_a_ttft`).
         a_ttft=judge.direct_a_ttft(parsed.get("requests"), summary.ttft_ms.p95, summary.ttft_ms.n),
+        # The same handshakes out for (b)'s separate-window form (§9 item 43).
+        b_ttft=judge.direct_b_ttft(parsed.get("requests"), summary.ttft_ms.p95, summary.ttft_ms.n),
         invalid_new=invalid,
         **_client_record(parsed, cpu),
     )
@@ -2490,7 +2493,10 @@ def shared_rep(
                 **conn,
             }
             _, oop = judge.out_of_pod(block["requests"], None, path="direct")
+            ttft = summaries[path].ttft_ms
             fig.update(
+                # The direct figure rule (b) reads: this client's own handshakes out.
+                b_ttft=judge.direct_b_ttft(block["requests"], ttft.p95, ttft.n),
                 salted=True,
                 rtt_raw=judge.rtt_raw(
                     block.get("rtt_per_request_ms") or [], block.get("rtt_per_connection_ms") or []
@@ -3931,7 +3937,8 @@ def _rep_figures(reps: Sequence[dict[str, Any]], path: str) -> dict[str, Any]:
     """Each repetition's TTFT p95 and its rule-c2 record (population, joined, missing,
     the exact p95 outside the pod round trip) on one path, by repetition number; on the
     direct path also rule (a)'s new-connection record next to its TTFT p95 (`a_ttft`:
-    the figure (a) reads, its source, the counts and the time taken off)."""
+    the figure (a) reads, its source, the counts and the time taken off), (b)'s (`b_ttft`)
+    and c2's (`own_handshakes`)."""
     out: dict[str, Any] = {}
     for r in reps:
         if r.get("path") != path:
@@ -3940,13 +3947,14 @@ def _rep_figures(reps: Sequence[dict[str, Any]], path: str) -> dict[str, Any]:
         oop = oop if isinstance(oop, dict) else {}
         out[str(r.get("rep"))] = {
             "ttft_p95_ms": r.get("ttft_p95_ms"),
-            **({"a_ttft": r.get("a_ttft")} if path == "direct" else {}),
+            **({k: r.get(k) for k in ("a_ttft", "b_ttft")} if path == "direct" else {}),
             "out_of_pod": {
                 "population": oop.get("population"),
                 "joined": oop.get("joined"),
                 "missing": oop.get("missing"),
                 "p95_ms": (oop.get("ms") or {}).get("p95"),
                 "not_measured": oop.get("not_measured"),
+                **({"own_handshakes": oop.get("own_handshakes")} if path == "direct" else {}),
             },
             "loop_lag_p99_ms": (r.get("loop_lag_ms") or {}).get("p99"),
             "cached_prompt_fraction": r.get("cached_prompt_fraction"),
@@ -4007,10 +4015,12 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
     recorded, not gated (PR #92: a rehearsal label never says pass for a check not made;
     whether the rehearsal gates them is the user's decision, not made). (b): each path's
     TTFT p95 in the shared window, and the gateway's minus the direct path's; beside it
-    (b)'s form until 2026-12-24, the same from the separate pair (`separate_windows`). c2:
+    (b)'s windows until 2026-12-24, the same from the separate pair (`separate_windows`). c2:
     each path's p95 outside the pod round trip in the separate pair, per repetition (with
     its population and joined count) and combined, and the difference. The pooled form
-    (every request in one p95 per path) is information only, as in the paid C10. (a) and (c)
+    (every request in one p95 per path) is information only, as in the paid C10. Every
+    direct figure is without the direct client's own handshakes, as (b) and c2 read it (M4
+    spec §9 item 43), with the figure as measured beside it (`direct_as_measured_ms`). (a) and (c)
     need the bare arm: their labels say not measured. With them: which attempt they come
     from (`attempt`, from 0), its verdict and invalid reasons; each repetition's and the
     shared window's loop lag p99, prefix-cache share and mock step clock (`mock_clock`); and
@@ -4021,12 +4031,8 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
     same fields, so a reader of the list sees an invalid shared window as it sees an
     invalid pair."""
     gates = attempt.get("gates") or {}
-    est = attempt.get("estimates") or {}
     reps = attempt.get("reps") or []
     rules = attempt.get("rules") or {}
-
-    def mean(e: Any) -> float | None:
-        return float(e["mean"]) if isinstance(e, dict) and e.get("mean") is not None else None
 
     def diff(g: float | None, d: float | None) -> float | None:
         return None if g is None or d is None else round(g - d, 3)
@@ -4034,8 +4040,10 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
     b = gates.get("b") or {}
     g_ttft = float(b["value"]) if isinstance(b.get("value"), int | float) else None
     d_ttft = float(b["direct"]) if isinstance(b.get("direct"), int | float) else None
-    separate_g = mean((est.get("gateway") or {}).get("ttft_p95_ms"))
-    separate_d = mean((est.get("direct") or {}).get("ttft_p95_ms"))
+    # The direct figure as (b) reads it, the client's own handshakes out (the judge's
+    # `separate_form`); as measured beside it.
+    sep = gates.get("b_separate_windows") or {}
+    separate_g, separate_d = sep.get("gateway"), sep.get("direct")
     c2 = gates.get("c2") or {}
     g2 = float(c2["value"]) if isinstance(c2.get("value"), int | float) else None
     d2 = float(c2["direct"]) if isinstance(c2.get("direct"), int | float) else None
@@ -4079,6 +4087,7 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
             "label": rules.get("b"),
             "gateway_ttft_p95_ms": g_ttft,
             "direct_ttft_p95_ms": d_ttft,
+            "direct_as_measured_ms": b.get("direct_as_measured"),
             "diff_ms": diff(g_ttft, d_ttft),
             "source": "the shared window",
             "errors": b.get("errors"),
@@ -4087,7 +4096,9 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
                 "judged": False,
                 "gateway_ttft_p95_ms": separate_g,
                 "direct_ttft_p95_ms": separate_d,
+                "direct_as_measured_ms": sep.get("direct_as_measured"),
                 "diff_ms": diff(separate_g, separate_d),
+                "note": sep.get("note"),
             },
         },
         "c2": {
@@ -4095,6 +4106,7 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
             "label": rules.get("c2"),
             "gateway_out_of_pod_p95_ms": g2,
             "direct_out_of_pod_p95_ms": d2,
+            "direct_as_measured_ms": c2.get("direct_as_measured"),
             "diff_ms": diff(g2, d2),
             "not_run": c2.get("not_run"),
         },
