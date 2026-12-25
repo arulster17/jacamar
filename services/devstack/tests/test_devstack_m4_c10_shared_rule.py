@@ -3,7 +3,7 @@ decision by name of 2026-12-24T03:55:34.677Z, M4 spec §9 item 37): the limit is
 at p95 and still needs three figures; a shared window's checks V1 to V12, each just inside,
 just outside and with its input missing, with its effect, and none a pass; the error limit
 with cancelled requests in it; the product events; the noise rule on the shared windows'
-differences; c2's own checks; what is shown and never judged; the 70B and a stored report
+differences; c2's own checks; what is shown and never judged; a stored report
 without shared windows; the rehearsal's forms. Pure functions, but for the last part's fakes.
 """
 
@@ -138,7 +138,7 @@ def test_rule_b_s_source_is_exempt_by_the_owners_decision_of_2026_12_24_only() -
 
 @pytest.mark.parametrize("n", [0, 1, 2])
 def test_fewer_than_three_windows_is_not_run_never_a_pass(n: int) -> None:
-    """None: the 70B, and a report stored before the shared windows. Never a verdict of its
+    """None: a report stored before the shared windows. Never a verdict of its
     own: C10 is NOT RUN at best, and a miss elsewhere still stands."""
     assert judge.SHARED_WINDOWS == judge.NOISE_REPETITIONS == len(load.C10_ORDER) == 3
     a = judged(windows=n)
@@ -673,17 +673,38 @@ def test_the_forms_name_a_lost_mock_shape_and_a_path_over_the_error_limit() -> N
 # ---------------------------------------------------------------------------- the whole item
 
 
-def test_the_70b_has_no_shared_window_so_its_c10_is_not_run(
+def test_the_70bs_rule_b_is_read_from_its_own_three_shared_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Since 2026-12-24 (spec §9 item 41) the 70B has a shared set: three windows of its own
+    traces, read by the same rule at the same 10 ms."""
+    for name, gateway_ttft, status in (("near", 0.304, "PASS"), ("over", 0.320, "FAIL")):
+        ctx, _, _, box = setup(tmp_path / name, monkeypatch, phase="70b")
+        box.shared_profiles = [{"gateway": {"ttft": gateway_ttft}}]
+        res = run_c10(ctx)
+        assert res.status == status, res.notes
+        (attempt,) = res.numbers["attempts"]
+        assert [(s["index"], s["after_rep"], s["rep"], s["seed"]) for s in attempt["shared"]] == [
+            (0, 0, 3, 1435412897), (1, 1, 4, 851590322), (2, 2, 5, 18418030),
+        ]  # fmt: skip
+        b = attempt["gates"]["b"]
+        assert b["windows"] == 3 and b["bound"] == b["direct"] + judge.GATEWAY_BUDGET_MS
+        assert judge.GATEWAY_BUDGET_MS == 10.0
+        assert attempt["rules"]["b"] == ("pass" if status == "PASS" else "miss")
+        shown = res.numbers["shared_windows"]
+        assert shown["run"] is True and shown["judged"] is True and shown["rate_req_s"] == 2.0
+
+
+def test_a_phase_with_no_shared_set_is_not_run_never_a_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from loom_devstack import m4_requests
 
-    monkeypatch.delitem(m4_requests.SHARED_TARGETS, "8b")  # the 70B's case: no shared set
+    monkeypatch.delitem(m4_requests.SHARED_TARGETS, "8b")
     ctx, _, _, _ = setup(tmp_path, monkeypatch)
     res = run_c10(ctx)
     assert res.status == "NOT RUN" and res.numbers["verdict"] == NOT_RUN
     assert any("(b): 0 shared windows, not 3" in n for n in res.notes), res.notes
-    assert "70b" not in m4_requests.SHARED_TARGETS
 
 
 def test_the_result_line_names_the_separate_form_and_the_verdict_does_not_move(

@@ -924,7 +924,11 @@ when M4-to-date (the serving pods since M4's start and every smoke run given, re
 too) + $1.25 x the counted runs not yet used is at most M4's cap ($52.50 since
 2026-12-11, M4 spec §9 answer 23; $35 before). Exit 3: do not start the smoke; stop and
 report to the owner. $1.25 is the smoke's cap and the cap is M4's (both M4 spec §3; the
-driver reads it from `M4_CAP_USD`); the check adds no new number. Run the FP8 smoke from a clean checkout of the
+driver read it from `M4_CAP_USD`); the check adds no new number. For the new work (M4 spec §9
+items 39 and 41) the runs are its own two, the record is kept in `new-work-start.json`, the to-date
+is the 70B track's own (its pods and the smoke runs, no 8B pod) and the cap is the 70B track's
+$43.00 (`m4_session.TRACK_CAP_USD`); never give
+the driver M4's smoke record of 2026-12-14. Run the FP8 smoke from a clean checkout of the
 box's release commit (the `release` in the box's `release.json`): the driver takes a
 run's commit only from a record whose `git_dirty` is false, and a counted run whose
 commit is not the release of the start it answered (or that has no clean commit) is
