@@ -33,7 +33,9 @@ handshake steps return at once. No private httpcore state is touched (only
   the gateway's side of the handshake is done, so a spare to it opens and then ends. That
   is seen by a refill under load or by a request that tries to take the spare; one that
   ends unseen (the load fell, or its life was over first) is closed with no line.
-- Every opening counts in the connect metrics like a request's own (`count_connect`).
+- Every opening counts in the connect metrics like a request's own (`count_connect`), and
+  also in `loom_gateway_upstream_spare_openings_total`. A request that takes a spare counts
+  in `loom_gateway_upstream_used_connections_total`, as one that opens its own does.
 
 Everything runs on one event loop, and the stock changes only between awaits.
 """
@@ -277,6 +279,7 @@ class SpareBackend(LoopBackend):
             )
             t1 = time.perf_counter()
             count_connect(ref.metrics, ref.model, ref.replica, "tcp", t1 - t0)
+            ref.metrics.upstream_spare_openings.labels(ref.model).inc()
             # What httpcore sets before its own handshakes (HTTP/1.1 only).
             self._ctx.set_alpn_protocols(["http/1.1"])
             stream = await tcp.start_tls(self._ctx, pod.server_name, limit)

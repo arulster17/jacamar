@@ -8,7 +8,8 @@ Measured beside `loom_gateway_overhead_seconds`, never inside it:
   connection fires neither, and a `.failed` records nothing (a failed handshake still
   has its `tcp` sample: the connect completed). A connection opened ahead of its first
   request (loom_gateway.upstream_warm) was observed when it was opened (`count_connect`),
-  so its first request only marks `UpstreamTiming.opened_ahead`.
+  so its first request only marks `UpstreamTiming.opened_ahead`. Either way the request
+  counts once in `loom_gateway_upstream_used_connections_total` (`count_used`).
 - `min_rtt_s` reads the kernel's minimum TCP RTT (Linux `TCP_INFO` min_rtt) of the
   connection that carried a response, for `loom_gateway_upstream_rtt_seconds`. It holds
   no gateway or pod processing time; being a minimum, it is a floor that shows no
@@ -26,6 +27,7 @@ Measured beside `loom_gateway_overhead_seconds`, never inside it:
 
 from __future__ import annotations
 
+import contextlib
 import socket
 import struct
 import sys
@@ -110,6 +112,15 @@ def count_connect(
         pass
 
 
+def count_used(metrics: GatewayMetrics, model: str) -> None:
+    """A request got a connection no request had used: one it opened (counted when its TCP
+    connect completes, as in the connect series, so also if the handshake then fails) or one
+    opened ahead that it took. So with spares or without, the same requests give the same
+    count. Never raises."""
+    with contextlib.suppress(Exception):
+        metrics.upstream_used_connections.labels(model).inc()
+
+
 def connect_trace(
     metrics: GatewayMetrics,
     model: str,
@@ -137,6 +148,8 @@ def connect_trace(
                 started[phase] = clock()
             elif event == "complete" and phase in started:
                 begun = started.pop(phase)
+                if phase == "tcp":
+                    count_used(metrics, model)
                 if getattr(info.get("return_value"), "opened_ahead", False):
                     if timing is not None:
                         timing.opened_ahead = True

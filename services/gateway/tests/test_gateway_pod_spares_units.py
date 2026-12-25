@@ -246,6 +246,8 @@ async def test_the_trace_does_not_count_a_connection_opened_ahead() -> None:
         await trace(f"connection.{step}.started", {})
         await trace(f"connection.{step}.complete", {"return_value": ahead})
     assert timing.opened_ahead and timing.connects == 0 and timing.connect_s is None
+    used = "loom_gateway_upstream_used_connections_total"
+    assert m.registry.get_sample_value(used, {"model": MODEL}) == 1
     assert (
         m.registry.get_sample_value("loom_gateway_upstream_new_connections_total", {"model": MODEL})
         is None

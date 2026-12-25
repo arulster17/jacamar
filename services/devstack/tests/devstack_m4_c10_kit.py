@@ -308,6 +308,8 @@ def gateway_page(n: int, connects: float, cert_expiry: float | None) -> str:
             f"{cn}_count{{{lab_c}}} {connects}",
             f"{cn}_sum{{{lab_c}}} {0.03 * connects}",
         ]
+    used = "loom_gateway_upstream_used_connections_total"
+    lines += [f"# TYPE {used} counter", f'{used}{{model="{model}"}} {connects}']
     ph = "loom_gateway_upstream_phase_seconds"
     lab_p = f'model="{model}",stream="true",phase="headers"'
     lines += [f"{ph}_count{{{lab_p}}} {10 * n}", f"{ph}_sum{{{lab_p}}} {0.05 * n}"]

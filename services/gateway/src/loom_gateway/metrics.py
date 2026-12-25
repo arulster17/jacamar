@@ -170,6 +170,22 @@ class GatewayMetrics:
             ["model"],
             registry=r,
         )
+        self.upstream_used_connections = Counter(
+            "loom_gateway_upstream_used_connections",
+            "New upstream TCP connections that a request was the first to use, by model: those "
+            "it opened itself and those opened ahead that it took. Without spare connections, "
+            "the same as loom_gateway_upstream_new_connections_total",
+            ["model"],
+            registry=r,
+        )
+        self.upstream_spare_openings = Counter(
+            "loom_gateway_upstream_spare_openings",
+            "New upstream TCP connections the gateway opened ahead of any request, by model, "
+            "whether a request then used them or not; counted in "
+            "loom_gateway_upstream_new_connections_total too",
+            ["model"],
+            registry=r,
+        )
         self.upstream_phase = Histogram(
             "loom_gateway_upstream_phase_seconds",
             "Per-request upstream times, of the attempt whose response was used: wait = "

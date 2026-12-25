@@ -376,6 +376,12 @@ class Rig:
         for spare in list(self.spares._ready.get(pod.key, ())):
             self.spares._expire(pod, spare)
 
+    def counted(self, name: str) -> int:
+        v = self.metrics.registry.get_sample_value(
+            f"loom_gateway_upstream_{name}_total", {"model": MODEL}
+        )
+        return int(v or 0)
+
     def end_pause(self, name: str = SERVER_NAME) -> None:
         """As if the pause after a failed opening had passed."""
         pod = self.pod(name)

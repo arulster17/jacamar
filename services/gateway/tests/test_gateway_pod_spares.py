@@ -60,6 +60,9 @@ async def test_bursts_at_a_new_peak_find_their_connections_open(tmp_path: Path) 
         sent = 8 + BURSTS * BURST
         opened = sent + 3  # each once: a request's own, or ahead (3 are still unused)
         assert r.connects("tcp") == r.connects("tls") == r.new_connections() == opened
+        # Apart: what a request was the first to use, and what was opened ahead.
+        assert r.counted("used_connections") == sent
+        assert r.counted("spare_openings") == opened - 8
         await until(lambda: len(pod.conns) == opened, "the pod's handshakes")
         assert pod.requests == sent
         assert len(pod.unused()) == 3  # a handshake and then nothing: no request
@@ -84,6 +87,8 @@ async def test_with_the_spares_off_every_burst_request_connects_for_itself(
         assert [h.kind for h in await r.hold(pod.port, 3)] == ["pooled"] * 3
         assert r.spares.total() == sent  # the pool's own: no spare, no opening
         assert r.connects("tcp") == r.connects("tls") == r.new_connections() == sent
+        # The used count is the same as with the spares on, for the same requests.
+        assert (r.counted("used_connections"), r.counted("spare_openings")) == (sent, 0)
         assert len(pod.conns) == sent and not pod.unused()
         assert r.transport._pods == {}
         assert spare_lines(caplog) == []
@@ -223,6 +228,8 @@ async def test_an_unused_spare_is_replaced_at_the_end_of_its_life_under_load(
         await until(lambda: len(pod.conns) >= 8 + 3 + 3, "a second set of spares")
         old = [c for c in pod.conns if not c.requests][:3]
         await until(lambda: all(c.closed for c in old), "the first set closed")
+        # Renewals count as openings, never as used.
+        assert r.counted("used_connections") == 8 and r.counted("spare_openings") >= 6
         assert pod.requests == 8 and sum(c.requests > 0 and not c.closed for c in pod.conns) == 8
 
 
@@ -324,6 +331,9 @@ async def test_bursts_through_the_gateway_and_the_real_pod_proxy(
             assert connects(stack, "pp", phase) == sent + spares
         new = sample(stack, "loom_gateway_upstream_new_connections_total", model=stack.small)
         assert new == sent + spares
+        used = sample(stack, "loom_gateway_upstream_used_connections_total", model=stack.small)
+        ahead = sample(stack, "loom_gateway_upstream_spare_openings_total", model=stack.small)
+        assert (used, ahead) == (sent, sent + spares - 8 if spares else 0)
         proxied = [
             rec
             for rec in caplog.records

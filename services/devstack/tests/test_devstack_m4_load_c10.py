@@ -211,6 +211,7 @@ def test_c10_passes_on_both_paths_and_hands_over_windows_and_substrings(
     assert gw[0]["rtt"]["pod1"]["p95_ms"] == pytest.approx(23.5)
     assert gw[0]["gateway_overhead"]["pre_dispatch"]["n"] == 5
     assert gw[0]["connections"]["upstream_new_in_window"] == 2
+    assert gw[0]["connections"]["upstream_used_in_window"] == 2
     assert gw[0]["upstream_timing"]["phase_means_ms"]["headers"]["mean_ms"] == pytest.approx(5.0)
     assert gw[0]["cpu"]["loom-gateway-1"]["max_pct"] == 20.0
     assert "other-web-1" not in gw[0]["cpu"]

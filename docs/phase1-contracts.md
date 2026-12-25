@@ -1167,7 +1167,14 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   in flight on a dropped replica can add its series back; the next pool change drops it
   again. `loom_gateway_upstream_new_connections_total{model}` counts the same TCP
   connects per model, connections opened ahead included, without the replica label, so pool
-  changes never remove it.
+  changes never remove it. Two more counters split it, also per model.
+  `loom_gateway_upstream_spare_openings_total{model}`: the connections opened ahead, whether
+  a request then used them or not. `loom_gateway_upstream_used_connections_total{model}`: the
+  connections a request was the first to use, those it opened itself (counted when the TCP
+  connect completes, so also if the handshake then fails) and those opened ahead that it took
+  (counted when it takes one). So the same requests give the same used count with spares or
+  without, and a spare nobody took (a renewal, one left over) counts only as a spare opening.
+  M4's guard on its separate pairs reads the used count (`docs/phase1-m4-spec.md` §9 item 42).
   - **Per-request upstream timing** *(M4)*: once a request was dispatched, its `request`
     log line carries the fields below, present (null when not known) unless computing
     them failed (then all are absent and `upstream timing fields failed` is logged at
