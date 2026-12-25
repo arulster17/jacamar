@@ -1038,7 +1038,8 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   too, without making it longer. The pause and the line also come from a
   spare the pod ended before a request used it (how a pod that refuses the client
   certificate shows under TLS 1.3), if the gateway finds it so while 8 requests are open or
-  when a request tries to take it. One that nothing looked at before its 60 s were over is
+  when a request tries to take it; such a pod sends no TLS alert, so that line has `trust` false
+  and only the pod proxy's own log names the refusal. One that nothing looked at before its 60 s were over is
   closed with no line and no pause. Each step of an opening has the connect timeout of a
   request (`LOOM_UPSTREAM_CONNECT_TIMEOUT_S`). A fourth new connection needed within one
   handshake's time is opened by its own request, as before. The numbers, who needs each and

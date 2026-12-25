@@ -228,7 +228,13 @@ async def test_a_pod_that_refuses_the_client_certificate_pauses_the_openings(
         await until(lambda: all(s.ended() is not None for s in streams), "the refusals seen")
         assert (await r.send(f.port)).kind == "new"
         assert strict.requests == 0
-        assert len(spare_lines(caplog)) == 1
+        [line] = spare_lines(caplog)
+        # Under TLS 1.3 the pod checks the gateway's certificate after the gateway's side of
+        # the handshake is done, and closes without a TLS alert. So this line cannot name the
+        # refusal; the pod proxy's own log does (`CERTIFICATE_VERIFY_FAILED`). If this fails
+        # because a later Python or proxy sends the alert, revisit the expectation.
+        assert line["trust"] is False
+        assert line["tls"] is None and line["tls_reason"] is None
         await paused_then_refilled(r, f.port, caplog)
 
 
