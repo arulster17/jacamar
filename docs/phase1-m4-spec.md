@@ -3682,11 +3682,11 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | V11 | The gateway container's CPU record is complete (the window's docker-stats record, by the gateway windows' rule) | Else, or not recorded: invalid | The product event "the gateway at its CPU limit" | Copied from the gateway windows |
     | V12 | All 3 shared windows ran | A window that did not run (no ready pod): a product event, a miss. A client fault: V4. A count of windows other than 3: (b) not run | Rule (b) needs 3 figures | The existing rule for the other windows |
 
-    (2026-12-25, item 42: V5 has one more reason, a direct request whose own handshake is not
-    known, with the effect "easier". No number changed.)
-
     V3 and V4 keep the hard side the gateway client has today. The price: a crash of the
     test client costs the session, about $2.55 (ESTIMATE).
+
+    (2026-12-25, item 42: V5 has one more reason, a direct request whose own handshake is not
+    known, with the effect "easier". No number changed.)
 
     *The two misses.* A path over the 1% limit is a miss. When every window ran, sent what
     it was given and has its counts, it is a miss even without a TTFT figure on that path
@@ -4414,8 +4414,8 @@ answer recorded in 19 (2026-12-10: the probe pod).
     change. Sessions on earlier releases are judged by their own release's rules.
 
     **Not established.** How often a direct request opens a connection in a real shared window;
-    the real gateway figures with the pool; what makes a few 70B handshakes take 30 to 40 ms more
-    than two round trips (most take 3 to 9).
+    the real gateway figures with the pool; what a 70B handshake spends beyond its two round
+    trips (55 of the 85 on file took under 9 ms more, 3 took 30 to 40).
 
 The questions as first asked:
 
