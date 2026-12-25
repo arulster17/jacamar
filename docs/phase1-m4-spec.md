@@ -4195,8 +4195,9 @@ answer recorded in 19 (2026-12-10: the probe pod).
     "If you want that sub-bullet to stand on your own words and not on my reading, it is a one-line records change for your yes, or something for the redesign session to settle."
     The owner, exact:
     "idk put it on my words and just toss it in with the other stuff u were changing no?"
-    (Until then this passage was the operator's reading that items 1 and 2 are the owner's
-    decision by name, confirmed by the yes to #208.) The limit's number does not move: 10 ms
+    (Until then this passage was, exact: "The operator's reading: the answer's items 1 and 2 are
+    the owner's decision by name that this measures the right thing better; the owner's own yes
+    to the pull request that makes the change, #208, confirms it.") The limit's number does not move: 10 ms
     at p95. The change is fixed before the next run's data exists. Stored verdicts stay as
     recorded: the 70B's FAIL of 2026-12-15 on ac675c6 stands, and the new form cannot be
     computed on it, because that session has no shared window. No other rule, limit, validity
