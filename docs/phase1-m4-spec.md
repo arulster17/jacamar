@@ -942,7 +942,9 @@ path's new connections in each window, the gateway's upstream ones from its conn
 counter, and (r) compares them per pair: both pools start cold, see the same arrivals and
 keep idle connections 60 s. (Since the gateway's spare connections, contracts §9
 "Transport", the gateway's count includes those it opened ahead, used or not. Modelled for
-these separate windows: up to 6 more in a window, so (r) has less room. (r)'s text and
+these separate windows, the extra count from spares nobody used: 0 to 9 in the 8B's 210 s
+window, 0 to 6 in the 70B's 150 s one. So (r) has less room. The 8B's slack is about 10 and
+the 70B's 6 to 7, so on that count alone no verdict moves in the model. (r)'s text and
 slack are unchanged. The guard in the other direction, a direct path that opened far more
 than the gateway, reads only the gateway's connections that a request used: §9 item 42. V8 of
 the shared windows still reads every one: the note under §9 item 37's table.) The direct generator is a new process each repetition; the
@@ -4340,8 +4342,9 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | With spares, before this item: 5 spares nobody used are counted | 25 | 3 | silent: a would-be pass stood |
     | With spares, after it | 20 | 8 | fires |
 
-    So before, a direct path that opened up to about 6 more than the slack allows could pass
-    unseen; now it cannot. What the guard still cannot catch, as without spares: a direct path
+    So before, a direct path that opened more than the slack allows could pass unseen, by as
+    many as the spares nobody used: modelled, 0 to 9 in the 8B's 210 s window (its slack is
+    about 10) and 0 to 6 in the 70B's 150 s one. Now it cannot. What the guard still cannot catch, as without spares: a direct path
     that opened more, but within the slack. What it no longer does: it does not compare what
     each path opened in all. A gateway that opens far too many spares is seen by (r), which
     counts every opening, not by this guard.

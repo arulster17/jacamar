@@ -1167,7 +1167,8 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   in flight on a dropped replica can add its series back; the next pool change drops it
   again. `loom_gateway_upstream_new_connections_total{model}` counts the same TCP
   connects per model, connections opened ahead included, without the replica label, so pool
-  changes never remove it. Two more counters split it, also per model.
+  changes never remove it. Two more counters, also per
+  model; a connection opened ahead that a request took counts in both.
   `loom_gateway_upstream_spare_openings_total{model}`: the connections opened ahead, whether
   a request then used them or not. `loom_gateway_upstream_used_connections_total{model}`: the
   connections a request was the first to use, those it opened itself (counted when the TCP
