@@ -408,6 +408,7 @@ def test_the_program_runs_on_the_oldest_python_it_accepts() -> None:
     assert got1["result"]["ok"] == 3
     assert got2["result"]["summary"]["counts"]["ok"] == 2
     assert got2["result"]["requests"]["joined"] == 2
+    assert got2["result"]["client_load"]["window_s"] == [0.0, 0.3]  # its load records too
 
 
 def test_the_real_loader_refuses_the_python_just_below_its_minimum() -> None:

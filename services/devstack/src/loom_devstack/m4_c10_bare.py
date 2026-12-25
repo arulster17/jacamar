@@ -75,10 +75,22 @@ The per-repetition result also holds `longest_chunk_gap_ms` (`longest_chunk_gap_
 `m4_c10_direct` reports it for the gateway and direct repetitions, but over B's window and
 drain, `chunk_gap_window`).
 
+How a response is read (`Reply`, since 2026-12-25): parsed in the socket's data callback, with
+no reader object and no task wake-up per chunk, so a step's chunks cost the client less CPU
+and each is stamped nearer to its arrival. Every stamp is still taken at the same point of
+the protocol: the send before the body is encoded, the wire just before the write, the
+headers once the response head is parsed, the first byte at the first body bytes, each token
+as its SSE line is parsed, the end at `[DONE]`. The headers', first byte's and tokens' stamps
+no longer wait for the request's task to wake after the loop has read the socket.
+
+It also holds `client_load` (`load_records`), information only: each loop-lag sample with its
+time, the chunks' bursts, chunks per loop turn, and the client's CPU time and wait for a CPU.
+
 Changes after the trial pod (the package of 2026-12-12, approved 2026-12-13): this module
 and the judge's B parts change only to fix a fault the trial's plumbing checks found, each
 fault named in the record with its evidence; never because of the trial's TTFT, TPOT or
-tok/s figures. The stub agreement test runs on the client as it ships.
+tok/s figures. The one exception is the change above, the owner's own decision by name
+(M4 spec §9 item 44). The stub agreement test runs on the client as it ships.
 
 Nothing in it may share code with the bench by import, so its tests pin the timing points,
 the body, the open loop and the summary against the bench's and `m4_c10_direct`'s own
@@ -101,8 +113,11 @@ import signal
 import sys
 import threading
 import time
+from array import array
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from itertools import pairwise
 from typing import Any
 
 # The oldest python3 the client runs on: the serving pod's interpreter as the repository
@@ -141,6 +156,7 @@ PREFLIGHT_SLACK_S = 30.0
 STOP_WAIT_S = 10.0
 READ_SIZE = 65536
 MAX_HEAD_BYTES = 65536
+HEAD_END = b"\r\n\r\n"
 MAX_ERROR_BODY = 65536
 FRAME_HEAD_MAX = 512
 OUT_LINE = 76  # base64 line length
@@ -156,6 +172,13 @@ REQUEST_FIELDS = (
     "done_ms", "prompt_tokens", "completion_tokens", "cached_tokens", "new_conn", "conn",
     "min_rtt_ms",
 )  # fmt: skip
+# `load_records`: chunks less than this apart are one burst. Read by nobody but whoever lays
+# the late ticks over the engine's steps; no rule reads it. The operator's number: on the
+# paid pods a step came every 26 to 37 ms, and the client took a step's chunks in within
+# about 3 to 4 ms (an estimate, 55 chunks at 70 µs; not observed there), so any value between
+# those two finds the same bursts.
+BURST_GAP_S = 0.005
+SCHEDSTAT = "/proc/self/schedstat"  # Linux: this thread's run time, wait for a CPU (ns), slices
 CGROUP_CPU_STAT = ("/sys/fs/cgroup/cpu.stat", "/sys/fs/cgroup/cpu/cpu.stat")  # v2, then v1
 # httpx's line splitting (`httpx._decoders.LineDecoder`): str.splitlines' line ends.
 NEWLINE_CHARS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
@@ -653,66 +676,216 @@ def charset_of(content_type: str) -> str:
     return "utf-8"
 
 
-async def read_head(reader: asyncio.StreamReader) -> tuple[int, dict[str, str]]:
-    """The status and the headers (names in lower case, repeats joined with ", ")."""
-    while True:
-        raw = await reader.readuntil(b"\r\n\r\n")
-        lines = raw.decode("iso-8859-1").split("\r\n")
-        parts = lines[0].split(" ", 2)
-        if len(parts) < 2 or not parts[0].startswith("HTTP/") or not parts[1].isdigit():
-            raise ValueError("a malformed status line")
-        status = int(parts[1])
-        headers: dict[str, str] = {}
-        for line in lines[1:]:
-            if not line:
-                continue
-            name, sep, value = line.partition(":")
-            if not sep:
-                raise ValueError("a malformed header line")
-            key = name.strip().lower()
-            headers[key] = f"{headers[key]}, {value.strip()}" if key in headers else value.strip()
-        if not 100 <= status < 200:
-            return status, headers
+def parse_head(raw: bytes) -> tuple[int, dict[str, str]]:
+    """The status and the headers (names in lower case, repeats joined with ", ") of one
+    response head, its blank line included."""
+    lines = raw.decode("iso-8859-1").split("\r\n")
+    parts = lines[0].split(" ", 2)
+    if len(parts) < 2 or not parts[0].startswith("HTTP/") or not parts[1].isdigit():
+        raise ValueError("a malformed status line")
+    status = int(parts[1])
+    headers: dict[str, str] = {}
+    for line in lines[1:]:
+        if not line:
+            continue
+        name, sep, value = line.partition(":")
+        if not sep:
+            raise ValueError("a malformed header line")
+        key = name.strip().lower()
+        headers[key] = f"{headers[key]}, {value.strip()}" if key in headers else value.strip()
+    return status, headers
 
 
-class Body:
-    """The response body's bytes as they arrive (chunked, by length, or to the close)."""
+class Reply(asyncio.Protocol):
+    """One response, read and parsed in the socket's data callback: the head, the body's
+    framing (chunked, by length, or to the close), the text decoding and the SSE lines into
+    the record, each stamped as its line is parsed. No reader object and no task wake-up per
+    chunk: the request's task sleeps on `done` until the record is final, or `error` holds
+    what ended the reading. Until 2026-12-25 an `asyncio.StreamReader` and the task did this
+    (M4 spec §9 item 44); the same bytes give the same record, but for the times and three
+    cases (`test_devstack_m4_c10_bare_read.py`, against a frozen copy of that read path): the
+    whole answer, or part of it, in the same loop turn as the request's timeout is now kept
+    (it was lost), and a write that fails at once is told by its own error's text.
 
-    def __init__(self, reader: asyncio.StreamReader, headers: dict[str, str]) -> None:
-        self.reader = reader
-        coding = headers.get("transfer-encoding", "").lower()
-        self.chunked = ChunkedDecoder() if "chunked" in coding else None
-        length = headers.get("content-length")
-        self.left = int(length) if self.chunked is None and length is not None else None
-        self.ended = False
+    Nothing is parsed before `start` (the request is written): what comes earlier is held."""
 
-    async def next(self) -> bytes | None:
-        """The next non-empty piece of the body, or None at its end."""
-        while not self.ended:
-            if self.left is not None and self.left <= 0:
-                self.ended = True
-                break
-            size = READ_SIZE if self.left is None else min(READ_SIZE, self.left)
-            data = await self.reader.read(size)
-            if not data:
+    def __init__(self) -> None:
+        self.done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self.error: Exception | None = None
+        self.stream: Stream | None = None  # set by `start`
+        self.t0 = 0.0
+        self.buf = b""  # the head as it arrives (and what came before `start`)
+        self.eof = False
+        self.lost: Exception | None = None
+        self.in_body = False
+        self.chunked: ChunkedDecoder | None = None
+        self.left: int | None = None
+        self.error_body: list[bytes] | None = None  # the body of a response that is not 2xx
+        self.error_size = 0
+        self.text: codecs.IncrementalDecoder | None = None
+        self.lines = LineDecoder()
+
+    def start(self, rec: Record, t0: float) -> None:
+        """The request is on its way: read its response into `rec`, timed from `t0`."""
+        self.t0 = t0
+        self.stream = Stream(rec)
+        if self.lost is not None:
+            self.finish(self.lost)
+            return
+        early, self.buf = self.buf, b""
+        if early:
+            self.data_received(early)
+        if self.eof:
+            self.eof_received()
+
+    def finish(self, error: Exception | None = None) -> None:
+        if not self.done.done():
+            self.error = error
+            self.done.set_result(None)
+
+    # -- asyncio.Protocol
+
+    def data_received(self, data: bytes) -> None:
+        if self.done.done():
+            return
+        if self.stream is None:
+            self.buf += data
+            return
+        try:
+            if self.in_body:
+                self._body(data, self.stream)
+            else:
+                self._head(data, self.stream)
+        except Exception as e:  # raised in the request's task, where `send` sorts it
+            self.finish(e)
+
+    def eof_received(self) -> bool:
+        self.eof = True
+        if self.stream is not None and not self.done.done():
+            try:
+                if not self.in_body:
+                    raise asyncio.IncompleteReadError(self.buf, None)
                 if self.chunked is not None or self.left is not None:
                     raise asyncio.IncompleteReadError(b"", None)
-                self.ended = True
+                self._end(self.stream)
+            except Exception as e:
+                self.finish(e)
+        return True  # the connection stays open until `send` closes it
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        if exc is None:
+            self.eof_received()
+        elif self.stream is None:
+            self.lost = exc
+        else:
+            self.finish(exc)
+
+    # -- the response
+
+    def _head(self, data: bytes, stream: Stream) -> None:
+        self.buf += data
+        while True:
+            at = self.buf.find(HEAD_END)
+            if at < 0:
+                seen = len(self.buf) + 1 - len(HEAD_END)
+                if seen > MAX_HEAD_BYTES:  # asyncio's `readuntil`, its limit and its words
+                    raise asyncio.LimitOverrunError(
+                        "Separator is not found, and chunk exceed the limit", seen
+                    )
+                return
+            if at > MAX_HEAD_BYTES:
+                raise asyncio.LimitOverrunError(
+                    "Separator is found, but chunk is longer than limit", at
+                )
+            at += len(HEAD_END)
+            raw, self.buf = self.buf[:at], self.buf[at:]
+            status, headers = parse_head(raw)
+            if not 100 <= status < 200:
                 break
-            if self.chunked is not None:
-                data = self.chunked.feed(data)
-                if self.chunked.done:
-                    self.ended = True
-            elif self.left is not None:
-                self.left -= len(data)
-            if data:
-                return data
-        return None
+        rec = stream.rec
+        rec.headers_at_s = clock() - self.t0
+        rec.http_status = status
+        length = headers.get("content-length")
+        if "chunked" in headers.get("transfer-encoding", "").lower():
+            self.chunked = ChunkedDecoder()
+        elif length is not None:
+            self.left = int(length)
+        if 200 <= status < 300:
+            encoding = charset_of(headers.get("content-type", ""))
+            self.text = codecs.getincrementaldecoder(encoding)(errors="replace")
+        else:
+            self.error_body = []
+        self.in_body = True
+        rest, self.buf = self.buf, b""
+        if self.left is not None and self.left <= 0:
+            self._end(stream)
+        elif rest:
+            self._body(rest, stream)
+
+    def _body(self, data: bytes, stream: Stream) -> None:
+        """The body's next bytes, at most `READ_SIZE` at a time."""
+        if len(data) > READ_SIZE:
+            for i in range(0, len(data), READ_SIZE):
+                self._body(data[i : i + READ_SIZE], stream)
+                if self.done.done():
+                    return
+            return
+        ended = False
+        if self.chunked is not None:
+            data = self.chunked.feed(data)
+            ended = self.chunked.done
+        elif self.left is not None:
+            data = data[: self.left]
+            self.left -= len(data)
+            ended = self.left <= 0
+        if data:
+            self._piece(data, stream)
+        if ended and not self.done.done():
+            self._end(stream)
+
+    def _piece(self, data: bytes, stream: Stream) -> None:
+        if self.text is None:
+            assert self.error_body is not None
+            self.error_body.append(data)
+            self.error_size += len(data)
+            if self.error_size >= MAX_ERROR_BODY:
+                self._end(stream)
+            return
+        rec, t0 = stream.rec, self.t0
+        if rec.first_byte_at_s is None:
+            rec.first_byte_at_s = clock() - t0
+        decoded = self.text.decode(data)
+        if not decoded:
+            return
+        for line in self.lines.decode(decoded):
+            stream.line(line, clock() - t0)
+            if stream.finished:
+                self.finish()
+                return
+
+    def _end(self, stream: Stream) -> None:
+        """The body is over: an error's message, or a stream without `[DONE]`."""
+        if self.text is None:
+            stream.rec.status = "error"
+            stream.rec.error = _error_from_body(b"".join(self.error_body or []))
+            self.finish()
+            return
+        tail = self.text.decode(b"", True)
+        rest = self.lines.decode(tail) if tail else []
+        for line in [*rest, *self.lines.flush()]:
+            stream.line(line, clock() - self.t0)
+            if stream.finished:
+                break
+        else:
+            stream.end(clock() - self.t0)
+        self.finish()
 
 
-async def connect(port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def connect(port: int) -> tuple[Reply, asyncio.Transport]:
     """A new connection to the engine on loopback, one per request (the tests replace it)."""
-    return await asyncio.open_connection(ENGINE_HOST, port, limit=MAX_HEAD_BYTES)
+    loop = asyncio.get_running_loop()
+    transport, reply = await loop.create_connection(Reply, ENGINE_HOST, port)
+    return reply, transport
 
 
 class Job:
@@ -751,7 +924,7 @@ class Client:
         """Stream one request into `rec`, as the bench client's `send` does: failures are
         recorded, not raised; only the run's cancel goes on (the record ABORTED); its own
         timeout ends it TIMEOUT. A completed record stays OK whatever follows."""
-        writer: asyncio.StreamWriter | None = None
+        transport: asyncio.Transport | None = None
         # Stamped where the bench stamps it: before the body is encoded (httpx encodes it
         # inside `stream`) and before the connection (the Lab's: a new one per request).
         rec.sent_at_s = clock() - self.t0
@@ -759,21 +932,15 @@ class Client:
         try:
             body = request_body(req["payload"], self.model, self.salt)
             head = request_head(req["endpoint"], self.port, len(body))
-            reader, writer = await connect(self.port)
+            reply, transport = await connect(self.port)
             self.connected.append(clock() - self.t0)
             rec.conn = len(self.connected) - 1
             rec.wire_at_s = clock() - self.t0
-            writer.write(head + body)
-            await writer.drain()
-            status, headers = await read_head(reader)
-            rec.headers_at_s = clock() - self.t0
-            rec.http_status = status
-            stream = Body(reader, headers)
-            if 200 <= status < 300:
-                await self._consume(stream, rec, charset_of(headers.get("content-type", "")))
-            else:
-                rec.status = "error"
-                rec.error = _error_from_body(await self._read_all(stream))
+            transport.write(head + body)
+            reply.start(rec, self.t0)
+            await reply.done
+            if reply.error is not None:
+                raise reply.error
         except asyncio.CancelledError:
             if job.timed_out and not job.aborted:
                 if rec.status != "ok":
@@ -792,46 +959,10 @@ class Client:
             handle.cancel()
             if rec.finished_at_s is None:
                 rec.finished_at_s = clock() - self.t0
-            if writer is not None:  # at [DONE]: the Lab's client left each connection there
+            if transport is not None:  # at [DONE]: the Lab's client left each connection there
                 with contextlib.suppress(Exception):
-                    writer.close()
+                    transport.close()
         return rec
-
-    async def _consume(self, body: Body, rec: Record, encoding: str) -> None:
-        text = codecs.getincrementaldecoder(encoding)(errors="replace")
-        lines = LineDecoder()
-        stream = Stream(rec)
-        while True:
-            piece = await body.next()
-            if piece is None:
-                break
-            if rec.first_byte_at_s is None:
-                rec.first_byte_at_s = clock() - self.t0
-            decoded = text.decode(piece)
-            if not decoded:
-                continue
-            for line in lines.decode(decoded):
-                stream.line(line, clock() - self.t0)
-                if stream.finished:
-                    return
-        tail = text.decode(b"", True)
-        rest = lines.decode(tail) if tail else []
-        for line in [*rest, *lines.flush()]:
-            stream.line(line, clock() - self.t0)
-            if stream.finished:
-                return
-        stream.end(clock() - self.t0)
-
-    async def _read_all(self, body: Body) -> bytes:
-        got: list[bytes] = []
-        size = 0
-        while size < MAX_ERROR_BODY:
-            piece = await body.next()
-            if piece is None:
-                break
-            got.append(piece)
-            size += len(piece)
-        return b"".join(got)
 
 
 # ---------------------------------------------------------------------------- figures
@@ -1120,14 +1251,134 @@ class Run:
                 self.loop.call_soon_threadsafe(self.stop, why)
 
 
-async def _loop_lag(t0: float, window: tuple[float, float], out: list[float]) -> None:
-    """The bench's: every `LOOP_LAG_TICK_S`, how late the loop woke, in the window."""
+class LoadLog:
+    """What `load_records` needs from the running loop, information only: when each loop-lag
+    sample was taken, when each loop turn began, and the CPU marks at the window's ends. Per
+    turn one clock read and one append; per chunk nothing (their times are in the records)."""
+
+    def __init__(self) -> None:
+        self.t0 = 0.0
+        self.lag_at = array("d")  # s from t0
+        self.turns = array("d")  # the clock when `select` returned
+        self.cpu: list[dict[str, Any]] = []
+        self.handles: list[asyncio.TimerHandle] = []
+
+    def watch_turns(self, loop: asyncio.AbstractEventLoop) -> bool:
+        """Note when each turn of `loop` begins; False (no turns noted) on a loop without a
+        selector, as Windows' default one (the tests)."""
+        selector: Any = getattr(loop, "_selector", None)
+        if selector is None:
+            return False
+        real, now, begun = selector.select, clock, self.turns.append
+
+        def select(timeout: float | None = None) -> Any:
+            events = real(timeout)
+            begun(now())
+            return events
+
+        selector.select = select
+        return True
+
+    def begin(self, t0: float, window: tuple[float, float]) -> None:
+        self.t0 = t0
+        loop = asyncio.get_running_loop()
+        self.handles = [loop.call_later(t0 + at - clock(), self.mark_cpu) for at in window]
+
+    def mark_cpu(self) -> None:
+        self.cpu.append({"at_s": round(clock() - self.t0, 6), **cpu_used()})
+
+    def end(self) -> None:
+        """The load is over; it may end before the window does: its last mark is taken now."""
+        for h in self.handles:
+            h.cancel()
+        while len(self.cpu) < len(self.handles):
+            self.mark_cpu()
+
+
+def cpu_used() -> dict[str, Any]:
+    """This process's CPU time so far (s) and how long its main thread, the loop's, has run
+    and has waited for a CPU (ns, `SCHEDSTAT`; None where there is none)."""
+    out: dict[str, Any] = {"cpu_s": round(time.process_time(), 6), "run_ns": None, "wait_ns": None}
+    with contextlib.suppress(OSError, ValueError, IndexError), open(SCHEDSTAT) as f:
+        values = [int(v) for v in f.read().split()]
+        out.update(run_ns=values[0], wait_ns=values[1])
+    return out
+
+
+def _us_steps(times_s: Iterable[float]) -> list[int]:
+    """Times in whole µs, the first as it is and each later one as its step from the one
+    before (short numbers; adding them up gives the times back)."""
+    us = [round(t * 1e6) for t in times_s]
+    return us[:1] + [b - a for a, b in pairwise(us)]
+
+
+def load_records(
+    log: LoadLog, records: list[Record], lags_s: Sequence[float], window: tuple[float, float]
+) -> dict[str, Any]:
+    """The client's own load over the window, to lay its late ticks over the engine's steps
+    afterwards (M4 spec §9 item 44). Information only: no rule reads it. Times are µs from t0
+    (`_us_steps`), computed after the drain from what the run kept.
+
+    - `lag`: every loop-lag sample behind `loop_lag_ms`: when it was taken, how late it was.
+    - `bursts`: the content chunks of every request, warm-up ones included, as bursts (chunks
+      less than `BURST_GAP_S` apart): when each began, how long it lasted, its chunks.
+    - `chunks_per_turn`: how many loop turns took in 1, 2, ... content chunks, and the most in
+      one turn; None without a selector to watch.
+    - `cpu`: `cpu_used` at the window's two ends."""
+    lo, hi = window
+    chunks: list[float] = []
+    for r in records:
+        if r.first_token_at_s is None:
+            continue
+        t = r.first_token_at_s
+        chunks.append(t)
+        for g in r.itl_s:
+            t += g
+            chunks.append(t)
+    chunks = sorted(t for t in chunks if lo <= t < hi)
+    bursts: list[list[float]] = []  # first chunk, last chunk, chunks
+    for t in chunks:
+        if bursts and t - bursts[-1][1] < BURST_GAP_S:
+            bursts[-1][1] = t
+            bursts[-1][2] += 1
+        else:
+            bursts.append([t, t, 1])
+    per_turn = None
+    if log.turns:
+        # The turn a chunk was taken in: the last one begun by its time (0.5 µs for the
+        # rounding of the sums above; a turn's first chunk comes later than that).
+        turn_of = Counter(bisect_right(log.turns, log.t0 + t + 5e-7) for t in chunks)
+        counts = Counter(turn_of.values())
+        per_turn = {
+            "turns": {str(n): counts[n] for n in sorted(counts)},
+            "max": max(counts, default=0),
+        }
+    return {
+        "window_s": [lo, hi],
+        "lag": {"at_us": _us_steps(log.lag_at), "late_us": [round(v * 1e6) for v in lags_s]},
+        "bursts": {
+            "gap_us": round(BURST_GAP_S * 1e6),
+            "at_us": _us_steps(b[0] for b in bursts),
+            "long_us": [round((b[1] - b[0]) * 1e6) for b in bursts],
+            "chunks": [int(b[2]) for b in bursts],
+        },
+        "chunks_per_turn": per_turn,
+        "cpu": log.cpu,
+    }
+
+
+async def _loop_lag(
+    t0: float, window: tuple[float, float], out: list[float], at: array[float]
+) -> None:
+    """The bench's: every `LOOP_LAG_TICK_S`, how late the loop woke, in the window; `at`:
+    when each sample was taken (s from t0)."""
     while True:
         due = time.perf_counter() + LOOP_LAG_TICK_S
         await asyncio.sleep(LOOP_LAG_TICK_S)
         now = time.perf_counter()
         if window[0] <= now - t0 < window[1]:
             out.append(max(0.0, now - due))
+            at.append(now - t0)
 
 
 async def _cpu_slices(tstart: float, out: list[tuple[float, float]]) -> None:
@@ -1178,6 +1429,8 @@ async def open_loop(d: dict[str, Any], client: Client) -> dict[str, Any]:
     saturated = inflight = peak = 0
     window = (warmup, duration)
     lags: list[float] = []
+    log = LoadLog()
+    log.watch_turns(asyncio.get_running_loop())
 
     def released(_: object) -> None:
         nonlocal inflight
@@ -1187,7 +1440,8 @@ async def open_loop(d: dict[str, Any], client: Client) -> dict[str, Any]:
     t0 = client.t0 = clock()
     client.connected = []
     deadline = t0 + duration
-    lag_task = asyncio.ensure_future(_loop_lag(t0, window, lags))
+    log.begin(t0, window)
+    lag_task = asyncio.ensure_future(_loop_lag(t0, window, lags, log.lag_at))
     try:
         for i, offset in enumerate(offsets):
             delay = t0 + offset - clock()
@@ -1226,6 +1480,7 @@ async def open_loop(d: dict[str, Any], client: Client) -> dict[str, Any]:
     finally:
         for j in jobs:  # the run was cancelled: every request still running is aborted
             j.abort()
+        log.end()
         lag_task.cancel()
         await asyncio.gather(
             lag_task, *(j.task for j in jobs if j.task is not None), return_exceptions=True
@@ -1239,7 +1494,11 @@ async def open_loop(d: dict[str, Any], client: Client) -> dict[str, Any]:
         "peak_inflight_window": peak,
         "loop_lag_ms": lag_summary_ms(lags),
     }
-    return {"records": records, "saturated": saturated, "meta": meta}
+    try:
+        load = load_records(log, records, lags, window)
+    except Exception as e:  # information only: it never costs a measured repetition
+        load = {"failed": type(e).__name__}
+    return {"records": records, "saturated": saturated, "meta": meta, "load": load}
 
 
 def chunk_gap_window(warmup: float, duration: float, drain: float) -> tuple[float, float]:
@@ -1293,6 +1552,7 @@ def outcome(
         "errors": _errors(measured),
         "path": PATH,
         "requests": request_rows(records),
+        "client_load": ran["load"],
         **lists,
     }
 

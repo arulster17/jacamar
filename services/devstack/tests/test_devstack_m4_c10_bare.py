@@ -249,21 +249,6 @@ STREAMS: dict[str, list[tuple[float, bytes]]] = {
 END_AT = 0.2
 
 
-class _VReader:
-    """A chunked body for the bare client's `Body`: each piece at its virtual time."""
-
-    def __init__(self, clock: VClock, pieces: list[tuple[float, bytes]]) -> None:
-        self.clock = clock
-        self.reads = [(t, framed(b)) for t, b in pieces] + [(END_AT, b"0\r\n\r\n")]
-
-    async def read(self, n: int) -> bytes:
-        if not self.reads:
-            return b""
-        t, data = self.reads.pop(0)
-        self.clock.t = t
-        return data
-
-
 class _VStream(httpx.AsyncByteStream):
     def __init__(self, clock: VClock, pieces: list[tuple[float, bytes]]) -> None:
         self.clock = clock
@@ -284,7 +269,7 @@ def test_the_stream_records_what_the_bench_client_records(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The same body at the same virtual times through the bench client's `_consume` and
-    the bare client's: the same status, error, first token, gaps, end, tokens."""
+    the bare client's `Reply`: the same status, error, first token, gaps, end, tokens."""
     clock = VClock()
     monkeypatch.setattr(time, "perf_counter", clock)
     pieces = STREAMS[name]
@@ -297,10 +282,13 @@ def test_the_stream_records_what_the_bench_client_records(
 
     async def mine() -> bare.Record:
         rec = bare.Record("r", 0.0)
-        client = bare.Client(1, MODEL, None, 10.0)
-        client.t0 = 0.0
-        body = bare.Body(_VReader(clock, pieces), {"transfer-encoding": "chunked"})  # type: ignore[arg-type]
-        await client._consume(body, rec, "utf-8")
+        reply = bare.Reply()
+        reply.start(rec, 0.0)
+        reply.data_received(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n")
+        for t, data in [(t, framed(b)) for t, b in pieces] + [(END_AT, b"0\r\n\r\n")]:
+            clock.t = t
+            reply.data_received(data)
+        assert reply.done.done() and reply.error is None
         return rec
 
     want, got = asyncio.run(bench()), asyncio.run(mine())

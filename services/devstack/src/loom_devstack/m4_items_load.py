@@ -2008,7 +2008,8 @@ def _keep_requests(
 ) -> None:
     """The repetition's per-request rows, for C10's records file (`write_records`), with
     its longest all-stream chunk gap. The bare arm's also say that their t0_unix is the
-    pod's clock."""
+    pod's clock, and hold the client's own load (`m4_c10_bare.load_records`), information
+    only: no rule reads it, and its absence is no fault."""
     entry = {
         "attempt": ctx.shared.get("c10_attempt_no", 0),
         "path": path,
@@ -2020,6 +2021,7 @@ def _keep_requests(
     }
     if path == BARE_PATH:
         entry["clock"] = "pod"
+        entry["client_load"] = parsed.get("client_load")
     ctx.shared.setdefault("c10_requests", []).append(entry)
 
 
