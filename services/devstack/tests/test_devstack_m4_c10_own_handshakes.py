@@ -1,5 +1,5 @@
 """C10's rules (b) and c2 without the direct test client's own handshakes (the owner's
-decision by name of 2026-12-25, M4 spec §9 item 42; `m4_c10_judge.own_handshakes`,
+decision by name of 2026-12-25, M4 spec §9 item 43; `m4_c10_judge.own_handshakes`,
 `direct_b_ttft`, `out_of_pod`): the direct figure leaves them out as rule (a) does; the
 gateway's keeps every connection it waited for; a handshake that is not known is the test
 client's fault and never a pass; the limits, the noise formula and the other rules stay.
@@ -24,6 +24,7 @@ from test_devstack_m4_c10_shared_rule import OVER, PASS, judged
 
 from loom_bench.stats import percentile
 from loom_devstack import m4_c10_judge as judge
+from loom_devstack.m4_items_load import c10_outcome
 
 Rows = list[dict[str, Any]]
 
@@ -149,6 +150,40 @@ def test_a_handshake_that_is_not_known_is_the_clients_fault(why: str, over: dict
         assert max(values) == pytest.approx(66.0)  # whole
 
 
+EARLIER: list[tuple[str, dict[str, Any]]] = [
+    ("an earlier request failed on a connection not named",
+     {"status": "error", "conn": None, "new_conn": None, "first_token_ms": None}),
+    ("an earlier connection idle (no end)", {"done_ms": None}),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("why", "over"), EARLIER, ids=["failed", "no end"])
+def test_an_earlier_connection_that_is_not_known_is_the_clients_fault_too(
+    why: str, over: dict[str, Any]
+) -> None:
+    """One warm-up request that failed before its headers, or has no end (review of PR #211,
+    finding 1): whether the later request had to open its connection is not known. Its
+    handshake stays in, the easy side for (b) and c2, so the direct figure never rises
+    unflagged, and no pass rests on it. Rule (a) reads the whole TTFT, as before."""
+    warm = row(200, sent=9_000.0, ttft=50.0, conn=3, new=True, done=9_900.0, warmup=True)
+    rows = [{**warm, **over}, *at_rank()]
+    known = b_of(at_rank())
+    out = b_of(rows)
+    fault = f"the direct client's own handshake not known on 1 measured request(s): {why}"
+    assert out["p95_ms"] == 400.0 > known["p95_ms"] and out["client_faults"] == [fault]
+    values, rec = c2_of(rows)
+    assert max(values) == pytest.approx(66.0)
+    assert rec["own_handshakes"]["client_faults"] == [fault]
+    assert rule_a(rows)["p95_ms"] == 400.0 and "client_faults" not in rule_a(rows)
+
+    def window(w: dict[str, Any]) -> None:
+        w["direct"]["b_ttft"] = out
+
+    a = judged((390.0,) * 3, (400.0,) * 3, edit=window, g=300.0)
+    assert a["rules"]["b"] == "invalid" and a["shared"][1]["checks"]["V5"]["ok"] is False
+    assert judged((420.0,) * 3, (400.0,) * 3, edit=window)["rules"]["b"] == "miss"
+
+
 @pytest.mark.parametrize("rows", ["no table", "a field missing", "another count"])
 def test_rows_that_cannot_be_read_are_the_clients_fault(rows: str) -> None:
     fields = [f for f in FIELDS if f != "min_rtt_ms"]
@@ -206,6 +241,31 @@ def test_in_the_rehearsal_the_fault_makes_the_attempt_invalid() -> None:
 
     a = judged((300.0,), (295.0,), rehearsal=True, edit=fault)
     assert a["verdict"] == "invalid" and a["invalid_reasons"] == ["shared window 0: not known"]
+
+
+def test_a_fault_beside_a_rule_not_run_makes_the_attempt_invalid() -> None:
+    """Written down (review of PR #211, finding 2): the verdict's order puts an invalid input
+    before a rule not run, so a window that did not send what it was given (V1) and also has
+    the fault is run again, once, where V1 alone is NOT RUN. Any "easier" check does the
+    same. The second attempt is judged on its own: not run again is NOT RUN, never a pass."""
+
+    def unsent(w: dict[str, Any]) -> None:
+        w["gateway"]["sends"]["sent"]["pass1"]["sha256"] = "other"
+
+    def both(w: dict[str, Any]) -> None:
+        unsent(w)
+        w["direct"]["b_ttft"]["client_faults"] = ["not known"]
+
+    def both_v9(w: dict[str, Any]) -> None:
+        unsent(w)
+        w["gateway_idle_before_s"] = None
+
+    alone, first = judged(edit=unsent), judged(edit=both)
+    assert alone["verdict"] == judge.NOT_RUN and first["rules"]["b"] == judge.B_NOT_RUN
+    assert first["verdict"] == judged(edit=both_v9)["verdict"] == "invalid"
+    assert c10_outcome([alone["verdict"]]) == judge.NOT_RUN
+    assert c10_outcome([first["verdict"]]) is None  # run again
+    assert c10_outcome([first["verdict"], alone["verdict"]]) == judge.NOT_RUN
 
 
 # ---------------------------------------------------------------------------- the verdict
@@ -288,6 +348,27 @@ def test_an_old_miss_can_only_become_inconclusive_never_a_pass() -> None:
     assert a["rules"]["c2"] == a["verdict"] == judge.INCONCLUSIVE
     term = a["gates"]["noise"]["terms"]["c2.out_of_pod_p95_ms"]
     assert term["noise_ms"] == pytest.approx(50 / 3) and 9.0 < term["miss_ms"] < 10.0
+
+
+def test_c2_whose_direct_figure_falls_to_nothing_is_not_run_never_a_pass() -> None:
+    """The other loss (review of PR #211, finding 4): each direct request spent 70 ms before
+    the wire, all of it taken off (2 x 40 ms, capped), and its first byte was its first
+    token. A p95 of 0 has no geometric mean, so c2 is not run where the old form missed
+    (150 against 70 + 10)."""
+    rows = [
+        row(i, sent=10.0 * i, ttft=300.0, conn=i, new=True, rtt=40.0, wire=70.0, done=1e9)
+        for i in range(5)
+    ]
+    for r in rows:
+        r["first_byte_ms"] = r["first_token_ms"]
+    values, rec = c2_of(rows)
+    assert values == [0.0] * 5 and rec["own_handshakes"]["as_measured_ms"]["p95"] == 70.0
+    reps = c2_reps(150.0, 70.0)
+    assert judged(reps_over=reps)["verdict"] == "miss"
+    for n in range(3):
+        reps["direct", n]["out_of_pod"] = rec
+    a = judged(reps_over=reps)
+    assert a["rules"]["c2"] == judge.C2_NOT_RUN and a["verdict"] == judge.NOT_RUN
 
 
 # ---------------------------------------------------------------------------- the driver

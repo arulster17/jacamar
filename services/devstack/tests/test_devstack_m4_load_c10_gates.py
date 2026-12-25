@@ -914,7 +914,10 @@ def test_b_is_the_gateways_ten_ms(over: float, verdict: str) -> None:
     a = attempt(300.0 + over, 300.0)
     assert a["verdict"] == verdict, a["misses"]
     if verdict == "miss":
-        assert a["misses"] == [f"(b) gateway TTFT p95 {300.0 + over} > 310.000"]
+        assert a["misses"] == [
+            f"(b) gateway TTFT p95 {300.0 + over} > 310.000"
+            " (the direct path's without its client's own handshakes)"
+        ]
 
 
 def test_a_gates_the_direct_paths_tpot_and_tok_s_against_the_bare_arm() -> None:
@@ -1331,7 +1334,10 @@ def test_c2_misses_when_the_gateway_adds_over_ten_ms_outside_the_pod() -> None:
     a = attempt(300.0, 295.0, reps=_c2_reps([14.0] * 3, [3.0] * 3))
     assert a["rules"]["b"] == "pass" and a["rules"]["c2"] == "miss"
     assert a["verdict"] == "miss"
-    assert any(m.startswith("c2 gateway out-of-pod p95 14.0 > 13.000") for m in a["misses"])
+    assert a["misses"] == [
+        "c2 gateway out-of-pod p95 14.0 > 13.000"
+        " (the direct path's without its client's own handshakes)"
+    ]
     assert a["gates"]["c2"] == {
         "value": 14.0, "bound": 13.0, "pass": False, "direct": 3.0, "gated": True,
         "direct_as_measured": None,  # not in these made-up records

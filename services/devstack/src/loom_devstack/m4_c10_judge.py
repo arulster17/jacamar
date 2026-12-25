@@ -93,7 +93,7 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
   only (`judge_shared`): in each window the p95 of the one client's TTFT over each path's
   measured requests of both passes, combined as G and D are; on the direct path without
   the test client's own handshakes, as (a) has it (`direct_b_ttft`; the owner's decision
-  by name of 2026-12-25, `B_C2_HANDSHAKES_DECIDED_ON`, M4 spec §9 item 42). G_S keeps
+  by name of 2026-12-25, `B_C2_HANDSHAKES_DECIDED_ON`, M4 spec §9 item 43). G_S keeps
   every connection a gateway request waited for. No gateway timer
   enters it. On each path, measured requests that did not end ok, those cancelled at the
   drain's end included, <= 1% over the 3 windows. Fewer than 3 windows with figures: "not
@@ -509,7 +509,7 @@ A_IDLE_EXPIRY_MS = 60_000.0
 A_TTFT_LABEL = "D' TTFT p95 (the client's own handshake round trips out)"
 # Rule (b) and c2 leave the same handshakes out of their direct figures (`direct_b_ttft`,
 # `out_of_pod`), by the same mechanism and constants, and no number of their own: the
-# owner's decision by name of this date (M4 spec §9 item 42, whose words are quoted there;
+# owner's decision by name of this date (M4 spec §9 item 43, whose words are quoted there;
 # its time of day was not recorded). Their gateway figures keep every connection a request
 # waited for.
 B_C2_HANDSHAKES_DECIDED_ON = "2026-12-25"
@@ -755,7 +755,7 @@ def noise_terms(
     the figure (a) read), B_i from B's summaries as read or, when the miss stands on B with
     its lost requests counted (`b_fig` "bounded" and that bound the larger, so the smaller
     miss), from `bare_rep_bound`'s records (`rep_bounds`); (b)'s d_i are `b_d`, shared window
-    i's G_S - D_S (`judge_shared`, unrounded); c2's G2_i and D2_i from each
+    i's G_S - D_S' (`judge_shared`, unrounded); c2's G2_i and D2_i from each
     repetition's out-of-pod record (the judge's own figures, made to 0.001 ms where they are
     made). A term's bound is the one its rule judged: for (a) and (c) B's combined figure +
     `plus`; for (b) and c2 the bound `judge_attempt` used. `missed`: the rule counted the
@@ -851,7 +851,7 @@ _OWN_OUT = (
     "without the direct test client's own handshakes (as in (a):"
     f" {HANDSHAKE_ROUND_TRIPS} x min_rtt on each request that had to open its own connection,"
     " never more than its time before the wire; the owner's decision by name,"
-    f" {B_C2_HANDSHAKES_DECIDED_ON}, §9 item 42)"
+    f" {B_C2_HANDSHAKES_DECIDED_ON}, §9 item 43)"
 )
 RULES = {
     "c": f"gateway TTFT p95 <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (the"
@@ -1106,6 +1106,11 @@ A_TTFT_FIELDS = ("warmup", "status", "sent_ms", "wire_ms", "first_token_ms", "do
                  "new_conn", "conn", "min_rtt_ms")  # fmt: skip
 
 
+# Two of `_had_to_open`'s reasons, for want of data: `_connection_fault` reads them.
+UNNAMED_FAILURE = "an earlier request failed on a connection not named"
+NO_END = " idle (no end)"
+
+
 def _had_to_open(
     row: Mapping[str, Any],
     rows_by_conn: Mapping[Any, list[dict[str, Any]]],
@@ -1158,7 +1163,7 @@ def _had_to_open(
         if done is not None and math.isfinite(done) and done > s:
             continue  # in flight at the send: carrying (code-r3)
         if done is None or not math.isfinite(done) or s - done < A_IDLE_EXPIRY_MS:
-            return "an earlier request failed on a connection not named"
+            return UNNAMED_FAILURE
     for c, xs in rows_by_conn.items():
         if c == conn:
             continue
@@ -1169,7 +1174,7 @@ def _had_to_open(
         if any(d > s for d in dones):
             continue  # carrying another request (one with a finite end after the send)
         if len(dones) < len(before):
-            return f"earlier connection {c} idle (no end)"
+            return f"earlier connection {c}{NO_END}"
         if s - max(dones) >= A_IDLE_EXPIRY_MS:
             continue  # the client's own expiry
         return f"earlier connection {c} idle {s - max(dones):.3f} ms"
@@ -1192,16 +1197,19 @@ class OwnHandshake:
 def _connection_fault(d: Mapping[str, Any], kept: str | None) -> str | None:
     """Why a measured direct request's own handshake cannot be told or taken off: the
     client did not record whether it opened a connection, which one, its min_rtt or its
-    time on the wire. Rule (a) then counts the whole TTFT, which is its strict side. For
-    (b) and c2 the same whole time is the easy side, so they flag it (a test-client fault,
-    never a pass)."""
+    time on the wire; or what became of an earlier connection, so whether it had to open
+    one (an earlier request failed on a connection not named, or has no end). Rule
+    (a) then counts the whole TTFT, which is its strict side. For (b) and c2 the same whole
+    time is the easy side, so they flag it (a test-client fault, never a pass)."""
     if not isinstance(d.get("new_conn"), bool):
         return "no record of whether it opened a connection"
     if d["new_conn"] is False:
         return None
     if d.get("conn") is None:
         return "its new connection not named"
-    return kept if kept in ("no min_rtt", "no wire time") else None
+    if kept is not None and kept.endswith(NO_END):
+        return f"an earlier connection{NO_END}"  # one reason, whichever connection it was
+    return kept if kept in ("no min_rtt", "no wire time", UNNAMED_FAILURE) else None
 
 
 def own_handshakes(table: Any) -> tuple[list[OwnHandshake], str | None]:
@@ -1326,7 +1334,7 @@ NO_TTFT_P95 = "no TTFT p95"
 
 def direct_b_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> dict[str, Any]:
     """One direct window's TTFT p95 as rule (b) reads it (`B_C2_HANDSHAKES_DECIDED_ON`; M4
-    spec §9 item 42): the direct test client's own handshakes out, by rule (a)'s mechanism
+    spec §9 item 43): the direct test client's own handshakes out, by rule (a)'s mechanism
     (`own_handshakes`). Two differences from `direct_a_ttft`, both because the direct figure
     is on the other side here (a larger one makes (b) easier, where it makes (a) harder):
     `BARE_ROW_ROUNDING_MS` is not added; and what (a) settles by counting the whole TTFT for
@@ -2081,6 +2089,7 @@ def judge_shared(
     if not not_run and gs is not None and ds is not None:
         bound = float(ds["mean"]) + GATEWAY_BUDGET_MS
         gate, ttft_miss = _check("(b) gateway TTFT p95", gs, bound, "<=")
+        ttft_miss = _names_direct(ttft_miss)
         gate["direct"] = ds["mean"]
         whole = estimate(direct_whole)
         gate["direct_as_measured"] = None if whole is None else whole["mean"]
@@ -2182,6 +2191,11 @@ def separate_form(
 
 
 WITHOUT_OWN_HANDSHAKES = " without its client's own handshakes"
+
+
+def _names_direct(miss: str | None) -> str | None:
+    """(b)'s or c2's miss line, saying which direct figure its bound is made of."""
+    return None if miss is None else f"{miss} (the direct path's{WITHOUT_OWN_HANDSHAKES})"
 
 
 def separate_form_line(attempt: Mapping[str, Any]) -> str | None:
@@ -3091,7 +3105,7 @@ def judge_attempt(
             "gated": not rehearsal,
         }
         if miss_c2 and not rehearsal:
-            c2_misses.append(miss_c2)
+            c2_misses.append(str(_names_direct(miss_c2)))
     else:
         gates["c2"] = {"value": None, "pass": False, "gated": not rehearsal,
                        "not_run": c2_missing or ["no figure"]}  # fmt: skip

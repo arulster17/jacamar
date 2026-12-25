@@ -14,7 +14,7 @@ C19 (docs/phase1-m4-spec.md §4, §5, §9 Q10).
   allowances, approved 2026-12-13; the Lab row information only), the gateway path
   against the direct path + 10 ms in the shared windows (b), each request's time outside
   the pod round trip, gateway within 10 ms of direct at p95 (c2, §9 Q14), both direct
-  figures without the direct client's own handshakes (§9 item 42), connection reuse per
+  figures without the direct client's own handshakes (§9 item 43), connection reuse per
   pair (r). §9 Q11 ("A miss is a fail"): a product event (the gateway CPU-bound,
   restarted, reloading its certificate or not answering its metrics, in a gateway or
   shared window, the pod changed, a shared window that did not run, gateway 5xx, a stall
@@ -2192,7 +2192,7 @@ def direct_rep(
         # Rule (a)'s TTFT p95 for this repetition without the direct client's own
         # handshake round trips (§9 item 28; `m4_c10_judge.direct_a_ttft`).
         a_ttft=judge.direct_a_ttft(parsed.get("requests"), summary.ttft_ms.p95, summary.ttft_ms.n),
-        # The same handshakes out for (b)'s separate-window form (§9 item 42).
+        # The same handshakes out for (b)'s separate-window form (§9 item 43).
         b_ttft=judge.direct_b_ttft(parsed.get("requests"), summary.ttft_ms.p95, summary.ttft_ms.n),
         invalid_new=invalid,
         **_client_record(parsed, cpu),
@@ -4020,7 +4020,7 @@ def rehearsal_forms(attempt: dict[str, Any], index: int) -> dict[str, Any]:
     its population and joined count) and combined, and the difference. The pooled form
     (every request in one p95 per path) is information only, as in the paid C10. Every
     direct figure is without the direct client's own handshakes, as (b) and c2 read it (M4
-    spec §9 item 42), with the figure as measured beside it (`direct_as_measured_ms`). (a) and (c)
+    spec §9 item 43), with the figure as measured beside it (`direct_as_measured_ms`). (a) and (c)
     need the bare arm: their labels say not measured. With them: which attempt they come
     from (`attempt`, from 0), its verdict and invalid reasons; each repetition's and the
     shared window's loop lag p99, prefix-cache share and mock step clock (`mock_clock`); and

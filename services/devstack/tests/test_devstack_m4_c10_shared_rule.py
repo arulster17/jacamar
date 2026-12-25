@@ -80,7 +80,10 @@ def test_ten_ms_is_still_ten_ms(g_s: float, want: str) -> None:
     assert a["rules"] == {**PASS, "b": want} and a["verdict"] == want
     assert b["pass"] is (want == "pass") and b["windows"] == 3 and b["gated"] is True
     if want == "miss":
-        assert a["misses"] == ["(b) gateway TTFT p95 305.001 > 305.000"]
+        assert a["misses"] == [
+            "(b) gateway TTFT p95 305.001 > 305.000"
+            " (the direct path's without its client's own handshakes)"
+        ]
 
 
 def test_the_windows_are_combined_as_g_and_d_are() -> None:
