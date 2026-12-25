@@ -129,7 +129,7 @@ def test_a_fault_in_the_records_costs_no_repetition(monkeypatch: pytest.MonkeyPa
 
 def test_the_size_of_a_70b_window() -> None:
     """A window of the 70B's shape (150 s, a step every 27 ms, 55 streams): at most 100 kB
-    packed. The stored CI runs of 2026-12-25 gave 0.39 to 0.44 kB a second, so about 65 kB;
+    packed. The stored CI runs of 2026-12-25 gave 0.36 to 0.45 kB a second, so 54 to 67 kB;
     the driver reads at most 64 MB of a repetition's output (`BARE_STDOUT_MAX`)."""
     rnd = random.Random(1)
     window, step = 150.0, 0.027

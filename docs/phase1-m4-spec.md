@@ -1168,7 +1168,7 @@ warm-up, then 1 or 2; a request keeps its request id in both passes). An attempt
 entries of the separate windows are unchanged, and so is the format name,
 `loom-m4-c10-records/1`. The file about doubles (ESTIMATE).
 
-From the release that carries §9 item 28 the records file also holds the bare arm's rows as a third path, `bare`, with the direct path's per-request fields (the request id is the client's own; no gateway request id; min_rtt is null, loopback), and, per bare repetition, the compile guard's and the sampler's lines as the window read returned them (from 10 s before the checked window to the read, 8.0 s after its end, or earlier when B started more than 0.5 s late (§9 item 28), plus their start, pause and stop lines from any time), each cut to the fields the checks use (the whole files stay in the pod-log archive). From the release that carries §9 item 44 each bare repetition's entry also holds `client_load`, information only: the client's loop-lag samples with their times, the chunks' bursts, chunks per loop turn, and its CPU time and wait (about 58 to 66 kB packed a window, ESTIMATE). Its format name stays `loom-m4-c10-records/1`; its field `bare_arm` says "on", or why not. The report holds, per bare repetition: its summary figures, counts, send and loop lag, its client's CPU slices, its cached prompt share, its longest all-stream chunk gap, the engine cgroup's `cpu.stat` `nr_throttled` (as the pod sampler reads it) at its start and end, vLLM's TTFT mean around its window, its start against its planned start, the compile guard's and the sampler's read of its window and drain (coverage, counts, gaps, signs, the throttling bracket) and their coverage past its end; per gateway and direct repetition, their longest all-stream chunk gap; per bare repetition and in B's preflight, the pod's python version and the client's sha256; beside each rule D − B and G − B, and beside (a)'s TTFT also D' (the figure (a) compared) and D' − B; and each arm read against the Lab row, information only. The records file is estimated at about 1.5 times its two-path size (110-122 thousand JSON characters per repetition today, measured on 2026-12-12's records; the bare arm not measured yet), plus each bare repetition's guard and sampler lines: about 54 kB for a 210 s window before compression (MEASURED by the build's first fix round on probe-1's files), so about 74 kB for an 8B read (ESTIMATE: 54 kB scaled from 210 s to the read's about 288 s, 10 s before + 270 s of window and drain + 8 s; the start, pause and stop lines not counted). Per direct repetition the report also holds rule (a)'s new-connection record: the measured requests, those on a new connection, those that qualified, those kept whole by reason (an earlier connection idle, with its gap or with no end; an earlier request that failed before its headers on a connection not named, until 60 s after it ended or with no end; no min_rtt; no wire time; its connection used before), the total and the largest time taken off, the source of the figure (as measured, rows, or a fallback and its reason), and D's TTFT p95 as measured and as (a) reads it; beside (a) both geometric means; per bare repetition B's wire − sent p50 and p95, information only.
+From the release that carries §9 item 28 the records file also holds the bare arm's rows as a third path, `bare`, with the direct path's per-request fields (the request id is the client's own; no gateway request id; min_rtt is null, loopback), and, per bare repetition, the compile guard's and the sampler's lines as the window read returned them (from 10 s before the checked window to the read, 8.0 s after its end, or earlier when B started more than 0.5 s late (§9 item 28), plus their start, pause and stop lines from any time), each cut to the fields the checks use (the whole files stay in the pod-log archive). From the release that carries §9 item 44 each bare repetition's entry also holds `client_load`, information only: the client's loop-lag samples with their times, the chunks' bursts, chunks per loop turn, and its CPU time and wait (54 to 89 kB packed a window, ESTIMATE). Its format name stays `loom-m4-c10-records/1`; its field `bare_arm` says "on", or why not. The report holds, per bare repetition: its summary figures, counts, send and loop lag, its client's CPU slices, its cached prompt share, its longest all-stream chunk gap, the engine cgroup's `cpu.stat` `nr_throttled` (as the pod sampler reads it) at its start and end, vLLM's TTFT mean around its window, its start against its planned start, the compile guard's and the sampler's read of its window and drain (coverage, counts, gaps, signs, the throttling bracket) and their coverage past its end; per gateway and direct repetition, their longest all-stream chunk gap; per bare repetition and in B's preflight, the pod's python version and the client's sha256; beside each rule D − B and G − B, and beside (a)'s TTFT also D' (the figure (a) compared) and D' − B; and each arm read against the Lab row, information only. The records file is estimated at about 1.5 times its two-path size (110-122 thousand JSON characters per repetition today, measured on 2026-12-12's records; the bare arm not measured yet), plus each bare repetition's guard and sampler lines: about 54 kB for a 210 s window before compression (MEASURED by the build's first fix round on probe-1's files), so about 74 kB for an 8B read (ESTIMATE: 54 kB scaled from 210 s to the read's about 288 s, 10 s before + 270 s of window and drain + 8 s; the start, pause and stop lines not counted). Per direct repetition the report also holds rule (a)'s new-connection record: the measured requests, those on a new connection, those that qualified, those kept whole by reason (an earlier connection idle, with its gap or with no end; an earlier request that failed before its headers on a connection not named, until 60 s after it ended or with no end; no min_rtt; no wire time; its connection used before), the total and the largest time taken off, the source of the figure (as measured, rows, or a fallback and its reason), and D's TTFT p95 as measured and as (a) reads it; beside (a) both geometric means; per bare repetition B's wire − sent p50 and p95, information only.
 
 **The rehearsal's C10 (§3 step 1).** Free: mock pods on the box, mode `m3`. It exists so
 the gateway path can be measured against the direct path at C10's load on the box's own
@@ -4297,12 +4297,15 @@ answer recorded in 19 (2026-12-10: the probe pod).
     So a stamp no longer waits until the loop has read every other socket that was ready and
     then woken the task. It still waits for the chunks handled before it in the same burst.
 
-    **Why (the operator's).** On the last paid 70B the client's loop lag p99 was 2.98, 2.67 and
-    3.13 ms, against the direct client's 1.75, 1.89 and 1.84; two of three repetitions were
-    flagged. The likely cause (INFERRED, not shown on a pod): the engine writes a token for
-    all of about 55 streams almost at once, and the client needs 3 to 4 ms for that burst. A
-    late client stamps B's first token late, B reads high, and (a) and (c) get easier. A client
-    that needs less CPU per chunk stamps nearer to the arrival.
+    **Why (the operator's).** What it delivers: B's stamps are taken nearer to the arrival, so
+    B reads slightly lower and (a) and (c) get slightly harder; and records that let the next
+    paid session show or refute why the client lags. What it does not deliver: it is not a fix
+    for the lag flag (the model below). The background: on the last paid 70B the client's loop
+    lag p99 was 2.98, 2.67 and 3.13 ms, against the direct client's 1.75, 1.89 and 1.84; two of
+    three repetitions were flagged. The likely cause (INFERRED, not shown on a pod): the engine
+    writes a token for all of about 55 streams almost at once, and the client needs 3 to 4 ms
+    for that burst (ESTIMATE: 55 chunks at 70 µs). A late client stamps B's first token late, B
+    reads high, and (a) and (c) get easier.
 
     **The free CI run** (run 51721096063, 2026-12-25, a stub engine on CI runners, a branch that
     is never merged; its reading rule was fixed before its data). By that rule, at the 70B's
@@ -4322,10 +4325,31 @@ answer recorded in 19 (2026-12-10: the probe pod).
     same or up to 0.10 ms higher in the other eight. The run used a copy with the same read
     path, not this file.
 
-    **What a model says, not a measurement.** In a model fitted to the last 70B, the client's
-    lag p99 is about 3.0 ms at 70 µs a chunk, 2.2 to 2.4 at 56 and 1.9 at 50; the flag falls at
-    about 2.8. The CI run's savings, 13% to 33%, would put that pod's 70 µs at 47 to 61. The
-    model has no run at 61: between 2.4 and 3.0.
+    The CPU savings are 13% to 33% at the 70B's shape. Over all nine they are 7.5% to 33%, and
+    the 7.5% is at the dearest cost measured (49.1 µs), the one nearest the pod's.
+
+    **What a model says, not a measurement.** The lag look's model (the real client file and
+    the real event loop on a virtual clock) was run with the old read path and with this one.
+    Loop lag p99 in ms, repetitions 0 / 1 / 2 of the last 70B:
+
+    | Cost per chunk | Old read path | This read path | Over that session's flag lines (this path) |
+    |---|---|---|---|
+    | 70 µs | 2.99 / 2.75 / 3.15 | 3.40 / 3.15 / 3.54 | 3 of 3 |
+    | 65 µs | 2.79 / 2.53 / 2.91 | 3.13 / 2.92 / 3.23 | 3 of 3 |
+    | 61 µs | 2.69 / 2.46 / 2.68 | 2.85 / 2.76 / 2.89 | 2 of 3 |
+    | 56 µs | 2.41 / 2.24 / 2.41 | 2.40 / 2.31 / 2.43 | 0 of 3 |
+
+    The flag lines (the direct client's p99 + 1 ms) were 2.75, 2.89 and 2.84.
+
+    - **At the same cost per chunk the lag figure can read higher with this path**, by up to
+      0.4 ms, although each stamp is taken earlier. The likely reason (INFERRED): reading and
+      parsing are now one loop turn, so the lag sampler's tick waits for both; before, it could
+      run between them. It fits the CI run, where the p99 did not fall in eight of nine.
+    - **On a pod like the last one this change is not expected to keep B's lag under the
+      flag.** In the model it is under in all three repetitions only from about 60 µs a chunk
+      down, a saving of about 15% or more on 70 µs, and there by only 0.1 to 0.3 ms. At the
+      70B's shape the savings would put that pod at 47 to 61 µs; the 7.5% would put it at 65.
+      The two dearest 70B runs saved 13% and 18%.
 
     **What it does to the rules.** B reads lower, so (a) and (c) get slightly harder: by 0.14 to
     0.26 ms at the mean on the runners at the 70B's shape, on a slower pod probably more (NOT
@@ -4333,14 +4357,17 @@ answer recorded in 19 (2026-12-10: the probe pod).
     difference is divided by the request's tokens. (b), c2 and (r) do not read B. The noise
     rule reads B's repetitions, so its figure can move either way (NOT KNOWN).
 
-    **What the old test could catch and the new one cannot.** The old client's own cost brought
-    it close to the lag limit, so a small extra fault pushed it over. Example, with the model's
-    figures: something on the pod takes the client's CPU now and then and adds 0.5 ms to its
-    lag p99. The old client was already 0.8 to 1.3 ms over the direct client's on that pod
-    (measured), so with the fault B was flagged and a would-be pass was invalid. The new one
-    would be about 0.4 to 0.6 over, with the fault 0.9 to 1.1: it can pass unflagged. B's
-    stamps are then late by up to about that much, which makes (a) and (c) easier by under
-    about 1 ms, against their 20 ms allowance. A fault that puts the client more than 1 ms over the direct one is still flagged. The
+    **What the old test could catch and the new one cannot.** Only on a pod where the saving is
+    large enough: there the client is further from the lag limit than the old one was, and a
+    small fault of the client itself can stay under it. Example: something on the pod takes the
+    client's CPU now and then and adds 0.3 ms to its lag p99 (added up simply; the figures of
+    this path are the model's). On the last 70B's pod the old client was 0.8 to 1.3 ms over the
+    direct one (measured), with the fault 1.1 to 1.6: flagged, a would-be pass invalid. At 56 µs
+    a chunk this one would be about 0.4 to 0.7 over, with the fault 0.7 to 1.0: it can pass
+    unflagged. B's stamps are then late by up to about that much, which makes (a) and (c)
+    easier by under about 1 ms, against their 20 ms allowance. At 61 µs it would be about 0.9 to
+    1.1 over with no fault, and 1.2 to 1.4 with it: flagged as before. A fault that puts the
+    client more than 1 ms over the direct one is always flagged. The
     operator found nothing else lost: B is the engine alone, so a fault of the proxy, the
     network or the gateway is not in it, and an earlier stamp in B can only make such a fault
     look bigger in D − B and G − B. An engine fault is in all three arms, as before.
@@ -4356,18 +4383,35 @@ answer recorded in 19 (2026-12-10: the probe pod).
     With them the next paid session can lay the late ticks over the engine's steps and show or
     refute the cause. They go into C10's records file (§5), not into the report. No rule reads
     them, and a repetition without them has no fault. Computed from the CI run's stored data
-    they take 0.31 to 0.44 kB packed per second of window: about 58 to 65 kB for a 70B window
-    (150 s), about 66 kB for an 8B one (210 s), so about 0.2 MB a session with one C10 attempt
-    (ESTIMATE). One new number: chunks less than 5 ms apart are one burst (`BURST_GAP_S`). Who
-    needs it: whoever reads the records. Where from: the operator; steps came every 26 to 37 ms
-    and a burst took about 3 to 4, so any value between finds the same bursts.
+    they take 0.36 to 0.45 kB packed per second of window at the 70B's shape and 0.31 to 0.43 at
+    the 8B's: 54 to 67 kB for a 70B window (150 s), 66 to 89 kB for an 8B one (210 s), so 0.16 to
+    0.27 MB a session with one C10 attempt (ESTIMATE). One new number: chunks less than 5 ms
+    apart are one burst (`BURST_GAP_S`). Who needs it: whoever reads the records. Where from: the operator; steps came every 26 to 37 ms
+    on the paid pods; how long the client took over a burst was not observed there (computed
+    from the stored rows about 2.8 ms, estimated from its cost 3 to 4). Any value between finds
+    the same bursts.
 
     **How it is held.** `test_devstack_m4_c10_bare_read.py` feeds the same bytes, in the same
     pieces, to this client and to a frozen copy of the old read path: whole, cut at every byte
-    boundary, 1xx, 4xx and 5xx, cut mid-stream, no `[DONE]`, timeouts, resets. The records must
-    be equal, the error texts included. Two differences: the times, and an answer whose last
-    bytes arrive in the same loop turn as its timeout or its cancel, which was lost and is now
-    kept. The agreement test (0.5 ms, item 28) passes unchanged.
+    boundary, 1xx, 4xx and 5xx, cut mid-stream, no `[DONE]`, timeouts, resets. The records are
+    equal but for the times and three cases, each pinned by a test (1 and 2 with the timeout):
+
+    1. The whole answer arrives in the same loop turn as the request's timeout or cancel: the
+       old client lost it, this one keeps it, and the request is ok.
+    2. Part of the answer arrives in that turn: the request ends timed out or aborted in both,
+       but this client's row keeps what came (the HTTP status, tokens' times, usage).
+    3. The request's write fails at once (the engine accepted, then reset): the error text was
+       `ConnectionResetError: Connection lost`, now it names the write's own error, such as
+       `BrokenPipeError: [Errno 32] Broken pipe`. Status `error`, no HTTP status, in both.
+
+    No rule reads a bare request's error text or class, so case 3 moves no verdict. In case 2
+    the request is not ok either way, so B is incomplete either way. One corner is left: if what
+    came in that turn held the usage but not yet `[DONE]`, the row's token counts now equal the
+    direct row's, so the same-load reason, which stood beside "incomplete", falls away; with no
+    other reason the noise rule may then read a miss of (a) or (c) as INCONCLUSIVE instead of
+    FAIL, never as a pass. In case 1 B is complete where it was incomplete, so (a) and (c) can
+    be judged where they were not measured. Both need the last bytes and the cut-off in one loop
+    turn. The agreement test (0.5 ms, item 28) passes unchanged.
 
 The questions as first asked:
 

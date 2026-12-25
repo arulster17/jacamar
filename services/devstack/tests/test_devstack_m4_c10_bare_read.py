@@ -7,9 +7,10 @@ reset) and what the run does (its timeout, its abort), played to both clients' w
 in memory: the old one through asyncio's own `StreamReader`, `StreamReaderProtocol` and
 `StreamWriter`, the new one through its `Reply`. The clock is virtual and moves only between
 two steps of the script, and each step is worked off before the next, so nothing here depends
-on the machine's speed and every stamp must be equal too. What the new path changes, how soon
-after a step's bytes a stamp is taken, is what this clock cannot show;
-`test_a_token_is_stamped_in_the_data_callback` pins it.
+on the machine's speed and every stamp must be equal too. The three cases that end in another
+record are the tests named `..._in_the_same_turn` and `..._write_that_fails_at_once`. What
+the new path changes, how soon after a step's bytes a stamp is taken, is what this clock
+cannot show; `test_a_token_is_stamped_in_the_data_callback` pins it.
 """
 
 from __future__ import annotations
@@ -322,13 +323,55 @@ def test_what_comes_before_the_request_is_written(early: list[Step], clock: VClo
 
 
 def test_an_answer_that_arrived_whole_beats_a_timeout_in_the_same_turn(clock: VClock) -> None:
-    """The one difference in a record that is not a time, and only when the end of the answer
-    and the request's timeout fall in one loop turn: the old client had the bytes but its task
-    was cancelled before it read them (a timeout), the new one has read them (ok)."""
+    """The end of the answer and the request's timeout in one loop turn: the old client had
+    the bytes but its task was cancelled before it read them (a timeout), the new one has read
+    them (ok)."""
     script: list[Step] = [("data, then the timeout in the same turn", FULL)]
     was = asyncio.run(play(old, old_connection, [], script, clock))
     now = asyncio.run(play(bare, new_connection, [], script, clock))
     assert was["record"]["status"] == "timeout" and now["record"]["status"] == "ok"
+
+
+def test_part_of_an_answer_and_a_timeout_in_the_same_turn(clock: VClock) -> None:
+    """A timeout in both; the new record keeps what came in that turn (here the usage too, all
+    but `[DONE]`), the old one had read none of it."""
+    part = OK_CHUNKED + chunked(body_of()[:-1], b"")
+    script: list[Step] = [("data, then the timeout in the same turn", part)]
+    was = asyncio.run(play(old, old_connection, [], script, clock))["record"]
+    now = asyncio.run(play(bare, new_connection, [], script, clock))["record"]
+    assert was["status"] == now["status"] == "timeout" and was["error"] == now["error"]
+    seen = ("http_status", "first_token_at_s", "completion_tokens")
+    assert [was[k] for k in seen] == [None] * 3
+    assert now["http_status"] == 200 and now["completion_tokens"] == 4
+    assert now["first_token_at_s"] is not None
+
+
+def test_a_write_that_fails_at_once(clock: VClock, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The engine accepted and then reset, so the write fails and the transport, closing,
+    tells its protocol in the next turn, as asyncio's does. An error with no HTTP status in
+    both; only its text differs (the old one's came from `drain`). No rule reads that text."""
+    protocols: list[Any] = []
+
+    def failing_write(self: Wire, data: Any) -> None:
+        self.closed = True
+        lost = protocols[-1].connection_lost
+        asyncio.get_running_loop().call_soon(lost, BrokenPipeError(32, "Broken pipe"))
+
+    def noted(connection: Callable[[Wire], Any]) -> Callable[[Wire], Any]:
+        async def connect(wire: Wire) -> Any:
+            got = await connection(wire)
+            protocols.append(got[0])
+            return got
+
+        return connect
+
+    monkeypatch.setattr(Wire, "write", failing_write)
+    was = asyncio.run(play(old, noted(old_connection), [], [], clock))
+    now = asyncio.run(play(bare, noted(new_connection), [], [], clock))
+    assert was["record"].pop("error") == "ConnectionResetError: Connection lost"
+    assert now["record"].pop("error") == "BrokenPipeError: [Errno 32] Broken pipe"
+    assert was == now and now["record"]["status"] == "error" and now["ended"]
+    assert now["record"]["http_status"] is None
 
 
 def test_a_token_is_stamped_in_the_data_callback(clock: VClock) -> None:

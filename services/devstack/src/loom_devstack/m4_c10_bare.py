@@ -174,8 +174,9 @@ REQUEST_FIELDS = (
 )  # fmt: skip
 # `load_records`: chunks less than this apart are one burst. Read by nobody but whoever lays
 # the late ticks over the engine's steps; no rule reads it. The operator's number: on the
-# paid pods a step came every 26 to 37 ms and the client took its chunks in within about 3 to
-# 4 ms, so any value between those two finds the same bursts.
+# paid pods a step came every 26 to 37 ms, and the client took a step's chunks in within
+# about 3 to 4 ms (an estimate, 55 chunks at 70 µs; not observed there), so any value between
+# those two finds the same bursts.
 BURST_GAP_S = 0.005
 SCHEDSTAT = "/proc/self/schedstat"  # Linux: this thread's run time, wait for a CPU (ns), slices
 CGROUP_CPU_STAT = ("/sys/fs/cgroup/cpu.stat", "/sys/fs/cgroup/cpu/cpu.stat")  # v2, then v1
