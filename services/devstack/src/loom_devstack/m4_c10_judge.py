@@ -286,7 +286,10 @@ SHARED_PARTS = ("warmup", "pass1", "pass2")
 # of this block is the package's, as approved.
 # The package also has it that after the trial pod this block, `bare_validity` and
 # `m4_c10_bare` change only to fix a plumbing fault the trial found, each named in the
-# record with its evidence, never because of the trial's TTFT, TPOT or tok/s figures.
+# record with its evidence, never because of the trial's TTFT, TPOT or tok/s figures. One
+# exception, for `m4_c10_bare` only, the owner's own decision by name (2026-12-25, §9 item
+# 44): how the client reads a response, and its records `client_load`, which nothing here
+# reads. No number of this block and no check changed with it.
 # The yes's time, recorded with the allowances in each attempt (`gates.bare.allowances`).
 APPROVED_ON = "2026-12-13T03:39:01Z"
 #

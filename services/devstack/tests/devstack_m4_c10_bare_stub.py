@@ -19,6 +19,8 @@ from typing import Any
 
 import httpx
 
+from loom_devstack.m4_c10_bare import Record, Reply
+
 SECRET_PROMPT = "the quick secret prompt text"
 RUN_ID = "c10-0123456789abcdef"
 MODEL = "qwen3-8b"
@@ -350,56 +352,43 @@ class _Writer:
     def write(self, data: bytes) -> None:
         self.data += data
 
-    async def drain(self) -> None:
-        return None
-
     def close(self) -> None:
         self.closed = True
 
 
-class _Reader:
-    """A connection's response, in memory: its head at the plan's header time, then each
-    event's chunk at its time (each chunk's CRLF carried with the next event, so the
-    decoder keeps state across reads), the terminator, then EOF."""
+class _Reader(Reply):
+    """A connection's response, in memory, into the bare client's own `Reply`: its head at the
+    plan's header time, then each event's chunk at its time (each chunk's CRLF carried with
+    the next event, so the decoder keeps state across reads), the terminator, then EOF."""
 
     def __init__(self, fake: BareFake, writer: _Writer, sent: float) -> None:
+        super().__init__()
         self.fake = fake
         self.writer = writer
         self.sent = sent
-        self.reads: list[tuple[float, bytes]] = []
 
-    async def readuntil(self, sep: bytes) -> bytes:
+    def start(self, rec: Record, t0: float) -> None:
+        super().start(rec, t0)
         head, _, raw = self.writer.data.partition(b"\r\n\r\n")
         body = json.loads(raw)
         self.fake.bodies.append(body)
         self.fake.heads.append(head.decode())
         plan = self.fake.plan(body, index_of(body))
         evs = events(plan, body)
-        pieces: list[tuple[float, bytes]] = []
-        carry = b""
-        for t, data in evs:
-            chunk = framed(data)
-            pieces.append((self.sent + t, carry + chunk[:-2]))
-            carry = chunk[-2:]
-        end = evs[-1][0] if evs else plan.head_s
-        pieces.append((self.sent + end, carry + b"0\r\n\r\n"))
-        self.reads = pieces
         self.fake.clock.t = self.sent + plan.head_s
-        return (
+        self.data_received(
             b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\n"
             b"transfer-encoding: chunked\r\n\r\n"
         )
-
-    async def read(self, n: int) -> bytes:
-        if not self.reads:
-            return b""
-        t, data = self.reads[0]
-        self.fake.clock.t = t
-        if len(data) > n:
-            self.reads[0] = (t, data[n:])
-            return data[:n]
-        self.reads.pop(0)
-        return data
+        carry = b""
+        for t, data in evs:
+            chunk = framed(data)
+            self.fake.clock.t = self.sent + t
+            self.data_received(carry + chunk[:-2])
+            carry = chunk[-2:]
+        self.fake.clock.t = self.sent + (evs[-1][0] if evs else plan.head_s)
+        self.data_received(carry + b"0\r\n\r\n")
+        self.eof_received()
 
 
 class BareFake:
