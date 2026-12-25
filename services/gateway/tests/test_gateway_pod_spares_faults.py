@@ -7,6 +7,8 @@ another pod or an old certificate, or leave a socket or a task behind.
 - A new pod at the same address under another server name never gets the old pod's spare.
 - A refused handshake, a stalled one (the connect timeout), and a pod that refuses the
   client certificate after the handshake: requests go on, one log line, the pause.
+- A certificate replaced while openings are in their handshake: they are not kept.
+- A trust failure inside a pause is logged, and the pause stays as long as it was.
 - An untrusted pod certificate met only by an opening is found by the trust scan's filter.
 - A new client certificate: the next request closes the old spares at once and new ones
   carry it; until then none is opened on the old one.
@@ -36,9 +38,11 @@ from loom_gateway.logs import JsonFormatter
 OTHER_NAME = "mock-pod-2"
 
 
-async def paused_then_refilled(r: Rig, port: int, caplog: pytest.LogCaptureFixture) -> None:
+async def paused_then_refilled(
+    r: Rig, port: int, caplog: pytest.LogCaptureFixture, lines: int = 1
+) -> None:
     """During the pause requests open their own connections and nothing is opened ahead;
-    after it the stock fills again. Still the one log line."""
+    after it the stock fills again. No log line more than the `lines` there were."""
     for _ in range(2):
         assert (await r.send(port)).kind == "new"
         assert (r.ready(), r.opening()) == (0, 0)
@@ -46,7 +50,7 @@ async def paused_then_refilled(r: Rig, port: int, caplog: pytest.LogCaptureFixtu
     await r.send(port)
     await r.full()
     assert (await r.send(port)).kind == "ahead"
-    assert len(spare_lines(caplog)) == 1
+    assert len(spare_lines(caplog)) == lines
 
 
 async def test_a_spare_the_pod_closed_is_dropped_and_the_next_is_used(
@@ -154,6 +158,27 @@ async def test_nothing_is_opened_on_a_replaced_certificate(tmp_path: Path) -> No
         await r.full()
 
 
+async def test_an_opening_in_its_handshake_across_a_reload_is_dropped(tmp_path: Path) -> None:
+    """The certificate is replaced while 3 openings are in their handshake with the old one,
+    and no request comes: when they finish they are closed, not kept, and none follows."""
+    p = pki(tmp_path)
+    async with (
+        stub_pod(p) as pod,
+        rig(p) as r,
+        front(lambda n: pod.port if n <= 8 else "hold", pod.port) as f,
+    ):
+        await r.hold(f.port, 8)
+        await until(lambda: f.held == 3 and r.opening() == 3, "3 openings in their handshake")
+        p.new_gateway_cert()
+        r.source._next_check = 0.0
+        r.source.refresh()
+        f.release.set()
+        await until(lambda: r.opening() == 0, "the openings over")
+        assert (r.pod().open, r.ready(), r.connects("tls")) == (8, 0, 11)
+        await until(lambda: len(pod.conns) == 11 and pod.open() == 8, "closed when they finished")
+        assert (pod.requests, f.accepted) == (8, 11)
+
+
 @pytest.mark.parametrize("how", ["close", "hold"])
 async def test_a_failed_opening_fails_no_request(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, how: Where
@@ -222,12 +247,46 @@ async def test_an_untrusted_pod_certificate_is_found_by_the_runbooks_filter(
     ):
         await r.hold(f.port, 8)
         await until(lambda: f.accepted == 11 and r.opening() == 0, "3 openings")
-        [record] = [x for x in caplog.records if x.getMessage() == SPARE_MSG]
-        doc = json.loads(JsonFormatter().format(record))
-        assert runbook_filter(doc), doc
-        assert doc["tls"] == "verify_failed" and "CERTIFICATE_VERIFY_FAILED" in doc["reason"]
+        records = [x for x in caplog.records if x.getMessage() == SPARE_MSG]
+        assert len(records) == 3  # each opening's: a trust failure is never left out
+        for record in records:
+            doc = json.loads(JsonFormatter().format(record))
+            assert runbook_filter(doc), doc
+            assert doc["tls"] == "verify_failed" and "CERTIFICATE_VERIFY_FAILED" in doc["reason"]
         assert runbook_text() == 1
-        await paused_then_refilled(r, f.port, caplog)
+        await paused_then_refilled(r, f.port, caplog, lines=3)
+
+
+async def test_a_trust_failure_inside_a_pause_is_logged_and_does_not_extend_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One opening is hung up on, which starts the pause; two more, already in their
+    handshake, then meet an untrusted pod certificate: each is logged. (This is the gateway
+    rejecting the pod's certificate. A pod that refuses the gateway's certificate closes
+    without a TLS alert, so its line never has `trust` true: that direction is not covered
+    here, and shows in the pod proxy's own log.)"""
+    p = pki(tmp_path)
+    (tmp_path / "other").mkdir()
+    async with (
+        stub_pod(p) as pod,
+        stub_pod(pki(tmp_path / "other")) as untrusted,
+        rig(p) as r,
+        front(lambda n: {9: "close", 10: "hold", 11: "hold"}.get(n, pod.port), pod.port) as f,
+    ):
+        f.target = untrusted.port
+        await r.hold(f.port, 8)
+        await until(lambda: f.held == 2 and r.opening() == 2, "one failed, two held")
+        [first] = spare_lines(caplog)
+        assert first["trust"] is False
+        paused_until = r.pod().paused_until
+        assert paused_until > asyncio.get_running_loop().time()
+        f.release.set()
+        await until(lambda: r.opening() == 0, "the openings over")
+        lines = spare_lines(caplog)
+        assert [x["trust"] for x in lines] == [False, True, True]
+        assert {x["tls_reason"] for x in lines[1:]} == {"CERTIFICATE_VERIFY_FAILED"}
+        assert r.pod().paused_until == paused_until
+        await paused_then_refilled(r, f.port, caplog, lines=3)
 
 
 def runbook_text() -> int:

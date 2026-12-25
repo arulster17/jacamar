@@ -1028,11 +1028,14 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   the spares a load left behind can still be taken, for at most 60 s after it. So a replica
   with no traffic for more than 60 s has no connection left and its next request makes a
   handshake. A spare is used only for the server name and TLS context it was opened with:
-  once a new TLS context has loaded none is opened on the old one, and the next request
+  once a new TLS context has loaded none is opened or kept on the old one (an opening then in
+  its handshake is closed when it completes), and the next request
   closes those that are left. The trust probe never gets one.
   Spares, openings in progress and the pool together stay within the 2048. A failed opening
   fails no request: it logs `upstream spare connection failed` (the fields of `upstream
-  attempt failed`, no request id) and pauses openings to that replica for 10 s; so does a
+  attempt failed`, no request id) and pauses openings to that replica for 10 s; a trust
+  failure (`trust` true: the gateway rejected the pod's certificate) is logged inside a pause
+  too, without making it longer. The pause and the line also come from a
   spare the pod ended before a request used it (how a pod that refuses the client
   certificate shows under TLS 1.3), if the gateway finds it so while 8 requests are open or
   when a request tries to take it. One that nothing looked at before its 60 s were over is

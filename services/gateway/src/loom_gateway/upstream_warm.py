@@ -26,7 +26,9 @@ handshake steps return at once. No private httpcore state is touched (only
 - A spare that no request used is closed `UPSTREAM_KEEPALIVE_S` after it was opened, also
   when the load has fallen below `UPSTREAM_SPARE_START`: until then a request can take it.
 - A failed opening fails no request. It logs one `upstream spare connection failed` line and
-  pauses openings to that replica for `SPARE_PAUSE_S`. A spare the pod ended before it was
+  pauses openings to that replica for `SPARE_PAUSE_S`; a trust failure (the gateway
+  rejected the pod's certificate) is logged inside a pause too, without making it longer.
+  A spare the pod ended before it was
   used counts as one: under TLS 1.3 a pod that refuses the client certificate does so after
   the gateway's side of the handshake is done, so a spare to it opens and then ends. That
   is seen by a refill under load or by a request that tries to take the spare; one that
@@ -285,7 +287,8 @@ class SpareBackend(LoopBackend):
         assert isinstance(stream, LoopStream)
         # No await from here on: this opening stops being counted as the spare starts to be.
         self._opening.pop(typing.cast("asyncio.Task[None]", asyncio.current_task()), None)
-        if self._closed or pod.open < UPSTREAM_SPARE_START:  # the load fell meanwhile
+        # Meanwhile the load fell, or a newer TLS context replaced this one.
+        if self._closed or self.outdated() or pod.open < UPSTREAM_SPARE_START:
             self._close(stream)
             return
         stream.opened_ahead = True
@@ -297,16 +300,21 @@ class SpareBackend(LoopBackend):
 
     def _failed(self, pod: PodLoad, why: BaseException) -> None:
         now = asyncio.get_running_loop().time()
-        if self._closed or now < pod.paused_until:
-            return  # one line a pause: openings run up to three at a time
-        pod.paused_until = now + SPARE_PAUSE_S
+        failure = describe(why)
+        paused = now < pod.paused_until
+        # One line a pause (openings run up to three at a time), but every trust failure is
+        # logged: a CA rollover's trust scan must not miss one behind another failure.
+        if self._closed or (paused and not failure.trust):
+            return
+        if not paused:
+            pod.paused_until = now + SPARE_PAUSE_S
         log.warning(
             "upstream spare connection failed",
             extra={
                 "fields": {
                     "model": pod.ref.model,
                     "replica": pod.ref.replica,
-                    **describe(why).fields(),
+                    **failure.fields(),
                     "probe": False,
                 }
             },
