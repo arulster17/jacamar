@@ -1,0 +1,36 @@
+{
+  "replicas": [1, 2, 3],
+  "arms": {
+    "direct_like": {"client": "today", "processes": 1, "stub": "spread"},
+    "today": {"client": "today", "processes": 1, "stub": "burst"},
+    "lean": {"client": "lean", "processes": 1, "stub": "burst"},
+    "two": {"client": "today", "processes": 2, "stub": "burst"}
+  },
+  "stub_gap_us": {"burst": 0, "spread": 230},
+  "schedule": {
+    "1": [["70b", 0], ["8b", 0], ["70b", 1]],
+    "2": [["70b", 1], ["8b", 1], ["70b", 2]],
+    "3": [["70b", 2], ["8b", 2], ["70b", 0]]
+  },
+  "shapes": {
+    "70b": {
+      "file": "shape_70b.json", "endpoint": "completions", "chunk_bytes": 334,
+      "step_ms": [27.06, 26.35, 27.37], "body_fixed": 5094, "body_per_token": 0,
+      "window_from_s": 30, "window_s": 90, "warmup_s": 5
+    },
+    "8b": {
+      "file": "shape_8b.json", "endpoint": "chat", "chunk_bytes": 327,
+      "step_ms": [35.6, 36.0, 37.0], "body_fixed": 400, "body_per_token": 4.5,
+      "window_from_s": 45, "window_s": 60, "warmup_s": 5
+    }
+  },
+  "drain_s": 0.5,
+  "excess_limit_ms": 1.0,
+  "limits": {
+    "steal_pct_max": 0.5,
+    "stub_first_write_late_p99_ms_max": 1.0,
+    "stub_last_write_late_p99_ms_max": {"burst": 2.5, "spread": 0.5},
+    "start_late_s_max": 0.1,
+    "chunks_client_vs_stub_part_max": 0.01
+  }
+}
