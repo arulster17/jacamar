@@ -944,8 +944,10 @@ keep idle connections 60 s. (Since the gateway's spare connections, contracts §
 "Transport", the gateway's count includes those it opened ahead, used or not. Modelled for
 these separate windows, the extra count from spares nobody used: 0 to 9 in the 8B's 210 s
 window, 0 to 6 in the 70B's 150 s one. So (r) has less room. The 8B's slack is about 10 and
-the 70B's 6 to 7, so on that count alone no verdict moves in the model. (r)'s text and
-slack are unchanged. The guard in the other direction, a direct path that opened far more
+the 70B's 6 to 7, so on that count alone no verdict moves in the model. With the direct
+path's own spread included, the same model has (r) missing in 3 of 1,000 70B windows. (r)'s
+text and slack are unchanged: the owner decided on 2026-12-25 to leave (r) as it is, and a
+redesign of C10 decides it (§9 item 42). The guard in the other direction, a direct path that opened far more
 than the gateway, reads only the gateway's connections that a request used: §9 item 42. V8 of
 the shared windows still reads every one: the note under §9 item 37's table.) The direct generator is a new process each repetition; the
 gateway's pool idles out (60 s) during the direct repetition before each gateway one
@@ -3714,8 +3716,9 @@ answer recorded in 19 (2026-12-10: the probe pod).
     that former count before V8 fires, not 19. For a 70B shared window of two 150 s passes at
     1 request a second a path: about 23 against 18, 5 to 6 more (2 to 11), against a slack of
     6 to 7. The same guard on the separate pairs reads only the gateway's connections that a
-    request used (item 42). V8 does not: no rule, number or verdict of it changes here;
-    whether it should is the owner's decision, not made here.
+    request used (item 42). V8 does not: no rule, number or verdict of it changes here.
+    The owner decided on 2026-12-25 to leave V8 as it is; a redesign of C10 decides it (item
+    42).
 
     V3 and V4 keep the hard side the gateway client has today. The price: a crash of the
     test client costs the session, about $2.55 (ESTIMATE).
@@ -4349,8 +4352,13 @@ answer recorded in 19 (2026-12-10: the probe pod).
     each path opened in all. A gateway that opens far too many spares is seen by (r), which
     counts every opening, not by this guard.
 
-    **Not changed, studied for the owner.** V8 in the shared windows and (r)'s own count still
-    read every gateway opening.
+    **V8 and (r)'s own count: left as they are, by the owner.** Both still read every gateway
+    opening. The operator studied both for the owner; what the spares do to them stands in the
+    notes in §5 ((r)) and under item 37's table (V8), as information. The owner's answer,
+    2026-12-25, exact in part: "Change of plan: C10 is being redesigned in a separate design
+    session" and "so I will not rule on its checks one by one."; and, exact: "#210: item 3: A. Leave V8 and rule (r) as they are; the redesign decides them. Then one reviewer check, CI, and bring #210 back for my own yes."
+    (Its "item 3: A" is about a test of the gateway's log line, not about C10.) So the redesign
+    of C10 decides V8 and (r).
 
 The questions as first asked:
 
