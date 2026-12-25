@@ -1106,7 +1106,8 @@ A_TTFT_FIELDS = ("warmup", "status", "sent_ms", "wire_ms", "first_token_ms", "do
                  "new_conn", "conn", "min_rtt_ms")  # fmt: skip
 
 
-# Two of `_had_to_open`'s reasons, for want of data: `_connection_fault` reads them.
+# Three of `_had_to_open`'s reasons, for want of data: `_connection_fault` reads them.
+USED_BEFORE = "its connection used before"
 UNNAMED_FAILURE = "an earlier request failed on a connection not named"
 NO_END = " idle (no end)"
 
@@ -1150,7 +1151,7 @@ def _had_to_open(
     conn = row.get("conn")
     own = rows_by_conn.get(conn) if conn is not None else None
     if not own or min(float(x["sent_ms"]) for x in own) < s:
-        return "its connection used before"
+        return USED_BEFORE
     if not _fin(row.get("min_rtt_ms")):
         return "no min_rtt"
     wire = _f(row.get("wire_ms"))
@@ -1198,9 +1199,10 @@ def _connection_fault(d: Mapping[str, Any], kept: str | None) -> str | None:
     """Why a measured direct request's own handshake cannot be told or taken off: the
     client did not record whether it opened a connection, which one, its min_rtt or its
     time on the wire; or what became of an earlier connection, so whether it had to open
-    one (an earlier request failed on a connection not named, or has no end). Rule
-    (a) then counts the whole TTFT, which is its strict side. For (b) and c2 the same whole
-    time is the easy side, so they flag it (a test-client fault, never a pass)."""
+    one (an earlier request failed on a connection not named, or has no end; or its new
+    connection had carried a request before). Rule (a) then counts the whole TTFT, which is
+    its strict side. For (b) and c2 the same whole time is the easy side, so they flag it (a
+    test-client fault, never a pass)."""
     if not isinstance(d.get("new_conn"), bool):
         return "no record of whether it opened a connection"
     if d["new_conn"] is False:
@@ -1209,7 +1211,8 @@ def _connection_fault(d: Mapping[str, Any], kept: str | None) -> str | None:
         return "its new connection not named"
     if kept is not None and kept.endswith(NO_END):
         return f"an earlier connection{NO_END}"  # one reason, whichever connection it was
-    return kept if kept in ("no min_rtt", "no wire time", UNNAMED_FAILURE) else None
+    known = ("no min_rtt", "no wire time", USED_BEFORE, UNNAMED_FAILURE)
+    return kept if kept in known else None  # else: none, or an earlier one idle < 60 s
 
 
 def own_handshakes(table: Any) -> tuple[list[OwnHandshake], str | None]:

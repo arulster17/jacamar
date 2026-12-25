@@ -150,23 +150,30 @@ def test_a_handshake_that_is_not_known_is_the_clients_fault(why: str, over: dict
         assert max(values) == pytest.approx(66.0)  # whole
 
 
-EARLIER: list[tuple[str, dict[str, Any]]] = [
+def after(**over: Any) -> Rows:
+    """`at_rank` after one more warm-up request, on a connection of its own, changed so."""
+    warm = row(200, sent=9_000.0, ttft=50.0, conn=3, new=True, done=9_900.0, warmup=True)
+    return [{**warm, **over}, *at_rank()]
+
+
+EARLIER: list[tuple[str, Rows]] = [
     ("an earlier request failed on a connection not named",
-     {"status": "error", "conn": None, "new_conn": None, "first_token_ms": None}),
-    ("an earlier connection idle (no end)", {"done_ms": None}),
+     after(status="error", conn=None, new_conn=None, first_token_ms=None)),
+    ("an earlier connection idle (no end)", after(done_ms=None)),
+    # Its new connection is one that an earlier request of the rows had used already.
+    ("its connection used before", changed(conn=0)),
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize(("why", "over"), EARLIER, ids=["failed", "no end"])
+@pytest.mark.parametrize(("why", "rows"), EARLIER, ids=["failed", "no end", "used before"])
 def test_an_earlier_connection_that_is_not_known_is_the_clients_fault_too(
-    why: str, over: dict[str, Any]
+    why: str, rows: Rows
 ) -> None:
-    """One warm-up request that failed before its headers, or has no end (review of PR #211,
-    finding 1): whether the later request had to open its connection is not known. Its
+    """One warm-up request that failed before its headers, or has no end, or a new connection
+    that had carried a request before (review of PR #211, finding 1): whether the later
+    request had to open its connection is not known. Its
     handshake stays in, the easy side for (b) and c2, so the direct figure never rises
     unflagged, and no pass rests on it. Rule (a) reads the whole TTFT, as before."""
-    warm = row(200, sent=9_000.0, ttft=50.0, conn=3, new=True, done=9_900.0, warmup=True)
-    rows = [{**warm, **over}, *at_rank()]
     known = b_of(at_rank())
     out = b_of(rows)
     fault = f"the direct client's own handshake not known on 1 measured request(s): {why}"

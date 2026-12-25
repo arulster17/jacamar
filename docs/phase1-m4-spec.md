@@ -4320,8 +4320,9 @@ answer recorded in 19 (2026-12-10: the probe pod).
 
     **When a handshake is not known.** (a) counts the whole TTFT when `min_rtt_ms`, the wire time
     or the rows are missing, and when it cannot tell whether the client had to open the
-    connection: an earlier request failed before its headers, so its connection is not named,
-    or an earlier connection's request has no end. In (a) that is the strict side. In (b) and c2 it is the easy side.
+    connection: an earlier request failed before its headers, so its connection is not named;
+    an earlier connection's request has no end; or the request's new connection had already
+    carried an earlier request. In (a) that is the strict side. In (b) and c2 it is the easy side.
     So there the missing data is named as the test client's fault: a miss stands, and a would-be
     pass is invalid, never a pass (V5 of a shared window, effect "easier"; the same for c2's
     pair). Such a rule is never inconclusive either: it is a flagged input. A connection that
@@ -4329,10 +4330,25 @@ answer recorded in 19 (2026-12-10: the probe pod).
     60 s) keeps its whole time, as in (a). There the client did record what happened, so it is
     no fault; the report counts it by reason.
 
+    Every reason `own_handshakes` can give for taking nothing off, and what each does:
+
+    | Reason | (a) | (b) and c2 |
+    |---|---|---|
+    | The rows as a whole: none, a field missing, a short row, a warm-up flag not true or false, a measured request with no send or first-token time, a send time not finite; for (a) and (b) also a count that is not the summary's | D as measured | Fault; c2 is also not run when a request's own value is missing |
+    | No record of whether the request opened a connection | Whole TTFT | Fault |
+    | Its new connection not named | Whole TTFT | Fault |
+    | Its connection used before | Whole TTFT | Fault |
+    | No `min_rtt_ms` | Whole TTFT | Fault |
+    | No wire time, or one before the send | Whole TTFT | Fault (c2 is also not run when there is none) |
+    | An earlier request failed on a connection not named, less than 60 s before | Whole TTFT | Fault |
+    | An earlier connection idle, with no end | Whole TTFT | Fault |
+    | An earlier connection idle for less than 60 s, its end known | Whole TTFT | Whole time, no fault: the client did not have to open one. The one reason left that keeps a handshake in without a fault |
+    | A reused connection | Nothing to take off | The same |
+
     *What the fault costs.* One such row is enough to make a would-be pass of (b) or c2
     invalid, and C10 then repeats once. One earlier request, warm-up included, can do it when a
     later measured request opens a connection: one that failed before its headers less than
-    60 s before, or one with no end. No stored session has
+    60 s before, or one with no end. So can a new connection that had carried a request before. No stored session has
     such a row: read again on 2026-12-25 on the direct repetitions of the 70B on ac675c6 and
     the 8B on a0f7154, e231259, f6ed82b, ac675c6 and 547bffd (both), where no direct request
     failed and every one has an end.
