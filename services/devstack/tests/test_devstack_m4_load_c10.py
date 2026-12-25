@@ -327,7 +327,8 @@ def test_c10_a_miss_is_a_fail_and_never_re_run(
     assert "likely_causes" not in first
     obs = " ".join(first["observations"])
     assert (
-        "(b): the gateway path's TTFT p95 is 205.0 ms over the direct path's in the shared windows"
+        "(b): the gateway path's TTFT p95 is 205.0 ms over the direct path's without its client's"
+        " own handshakes in the shared windows"
     ) in obs
     assert "the separate windows' gateway TTFT p95 is 205.000 ms over the direct path's" in obs
     assert "not measured causes" in obs
@@ -853,6 +854,7 @@ def test_c10_rehearsal_runs_one_pair_at_the_8bs_rate_and_window_on_the_mock_shap
     assert forms["b"]["separate_windows"] == {
         "judged": False, "gateway_ttft_p95_ms": pytest.approx(300.0),
         "direct_ttft_p95_ms": pytest.approx(200.0), "diff_ms": pytest.approx(100.0),
+        "direct_as_measured_ms": pytest.approx(200.0), "note": None,
     }  # fmt: skip
     assert any(n.startswith("C10 pass; the separate windows'") for n in res.notes)
     assert forms["c2"]["gateway_out_of_pod_p95_ms"] == pytest.approx(5.0)

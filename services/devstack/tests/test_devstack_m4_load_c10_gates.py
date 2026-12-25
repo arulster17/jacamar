@@ -91,6 +91,7 @@ def oop_record(path: str, p95: float | None = None, missing: int = 0) -> dict[st
     rec: dict[str, Any] = {
         "path": path, "population": 36, "joined": 36 - missing, "missing": missing,
         "ms": {"n": 36 - missing, "p50": v / 2, "p95": v, "p99": v, "mean": v / 2},
+        **shared.own_handshakes(path),
     }  # fmt: skip
     if missing:
         rec["not_measured"] = f"{missing} of 36 measured requests have no value"
@@ -251,14 +252,17 @@ def fact_shared(a: dict[str, Any], g_ttft: float) -> list[Any]:
     (`test_devstack_m4_c10_shared_rule.py`). The windows' records are built once per kind (the
     judge only reads them): the loops judge every case several times."""
     direct = next(r for r in a["reps"] if r["path"] == "direct")
-    a["shared"] = list(clean_windows(direct["loop_lag_ms"]["p99"]))
+    a["shared"] = list(clean_windows(direct["loop_lag_ms"]["p99"], TTFT_D[g_ttft]))
     g, d = SUMMARY_CACHE[(g_ttft, 0)], SUMMARY_CACHE[(TTFT_D[g_ttft], 0)]
     return [{"gateway": g, "direct": d}] * 3
 
 
 @functools.cache
-def clean_windows(lag: float) -> tuple[dict[str, Any], ...]:
-    return tuple(shared.window(i, lag=lag) for i in range(3))
+def clean_windows(lag: float, d_ttft: float) -> tuple[dict[str, Any], ...]:
+    docs = tuple(shared.window(i, lag=lag) for i in range(3))
+    for doc in docs:  # no request had to open its own connection: (b) reads D as measured
+        doc["direct"]["b_ttft"] = shared.b_ttft(SUMMARY_CACHE[(d_ttft, 0)].ttft_ms.p95)
+    return docs
 
 
 def without_error_facts(facts: dict[str, bool]) -> bool:
@@ -345,6 +349,10 @@ def test_the_new_verdict_is_never_looser_than_the_old_rule_but_for_the_lab_terms
     So is the source of (b)'s figures, the shared windows (the owner's decision of
     2026-12-24, `test_rule_b_s_source_is_exempt_by_the_owners_decision_of_2026_12_24_only`
     in `test_devstack_m4_c10_shared_rule.py`): here they hold the figures the old (b) reads.
+    Leaving the direct client's own handshakes out of (b) and c2 (the owner's decision of
+    2026-12-25) is no exemption: it only lowers their direct figures
+    (`test_leaving_the_handshakes_out_is_never_looser` in
+    `test_devstack_m4_c10_own_handshakes.py`; here no request opened its own connection).
     Every case here has three identical repetitions, so every term's noise is 0 and no
     miss is inconclusive: the relation below is unchanged by B1, and the loop asserts it."""
     pairs = set()
@@ -725,10 +733,12 @@ def newconn_attempt(d_ttft: float, g_ttft: float = 370.0, **table_kw: Any) -> di
     return a
 
 
-def test_only_rule_a_s_ttft_reads_the_new_connection_term() -> None:
-    """Two attempts that differ only in the direct rows' `new_conn` and `min_rtt_ms`: the
-    same gates (b), c2, (r), (c), B, the error limits, (a)'s TPOT and tok/s, and the same
-    estimates; only (a)'s TTFT value and its `rule_a` figure differ."""
+def test_only_rule_a_s_ttft_reads_rule_a_s_record() -> None:
+    """Two attempts that differ only in the separate direct repetitions' `a_ttft`: (b) and
+    c2 leave the handshakes out by records of their own (`b_ttft` of the shared windows, c2's
+    own values; `test_devstack_m4_c10_own_handshakes.py`), so here the same gates (b), c2,
+    (r), (c), B, the error limits, (a)'s TPOT and tok/s, and the same estimates; only (a)'s
+    TTFT value and its `rule_a` figure differ."""
     d = NC_ENGINE + 2 * NC_RTT + 5  # 365 ms
     off = newconn_attempt(d, new=False, rtt=None)
     on = newconn_attempt(d, new=True)
@@ -759,7 +769,7 @@ def test_only_rule_a_s_ttft_reads_the_new_connection_term() -> None:
     assert {k: v for k, v in off["rules"].items() if k != "a"} == {
         k: v for k, v in on["rules"].items() if k != "a"
     }
-    # (b) reads D as measured on both: G 370 <= D 365 + 10.
+    # (b) reads its own windows' record, the same on both: G 370 <= D 365 + 10.
     assert off["gates"]["b"]["bound"] == on["gates"]["b"]["bound"] == pytest.approx(d + 10.0)
 
 
@@ -769,7 +779,7 @@ def test_the_new_connection_term_is_exempt_by_the_owners_decision_only() -> None
     requests each had to open a connection (TTFT 300 ms + 2 x RTT + 5 ms) misses (a) with
     the term off and passes with it. It still misses when those requests' handshake took
     2 x RTT + 45 ms (only the two round trips come off), and when an earlier connection was
-    idle at their sends (each keeps its whole TTFT). (b)'s value is D as measured in all."""
+    idle at their sends (each keeps its whole TTFT). (b)'s windows had no such request."""
     d = NC_ENGINE + 2 * NC_RTT + 5
     off = newconn_attempt(d, new=False)
     assert off["rules"]["a"] == "miss" and off["verdict"] == "miss", off["misses"]
@@ -1324,6 +1334,7 @@ def test_c2_misses_when_the_gateway_adds_over_ten_ms_outside_the_pod() -> None:
     assert any(m.startswith("c2 gateway out-of-pod p95 14.0 > 13.000") for m in a["misses"])
     assert a["gates"]["c2"] == {
         "value": 14.0, "bound": 13.0, "pass": False, "direct": 3.0, "gated": True,
+        "direct_as_measured": None,  # not in these made-up records
     }  # fmt: skip
     assert any("(c2): the gateway path's time outside the pod" in o for o in a["observations"])
     # On its bound it passes; (b) and every other rule unchanged.
@@ -1565,13 +1576,15 @@ def test_the_gateways_loop_lag_lines_change_neither_the_split_nor_c2s_join() -> 
     assert sink == {"r4": 44.0, "r12": 52.0, "r23": 63.0}
 
 
-# -- the per-request min_rtt in the records: information only (2026-12-11)
+# -- the per-request min_rtt in the records: read only on a direct request's own new
+# connection ((a) since 2026-12-12; (b) and c2 since 2026-12-25)
 
 
-def test_the_rows_min_rtt_never_changes_c2s_values() -> None:
-    """The rows' `min_rtt_ms` (the connection's min_rtt at the headers) is never a rule
-    input: rule c2's per-request values and record are the same with the field (at any
-    value) as without it (a client from before the field)."""
+def test_a_reused_connections_min_rtt_never_changes_c2s_values() -> None:
+    """The rows' `min_rtt_ms` (the connection's min_rtt at the headers) is read only on a
+    direct request that opened its own connection: on reused ones, and on the gateway path
+    whatever its connections, c2's values and record are the same at any value. A direct
+    client from before the field leaves the values whole, and says so as its fault."""
     rows = [
         {"sent_ms": 100.0, "wire_ms": 101.0, "first_byte_ms": 401.0, "first_token_ms": 406.0,
          "x_request_id": "a"},
@@ -1587,11 +1600,24 @@ def test_the_rows_min_rtt_never_changes_c2s_values() -> None:
             "rows": [r[:at] + r[at + 1 :] for r in table["rows"]],
         }
 
-    for path, first_bytes in (("direct", None), ("gateway", {"a": 296.0, "b": 99.0})):
-        old = judge.out_of_pod(without(_table(rows)), first_bytes, path=path)
+    for path, new, first_bytes in (
+        ("direct", False, None), ("gateway", True, {"a": 296.0, "b": 99.0}),
+    ):  # fmt: skip
+        base = _table([{**r, "new_conn": new, "conn": 0} for r in rows])
+        values, old = judge.out_of_pod(base, first_bytes, path=path)
         for rtt in (None, 0.0, 30.487, 48.221, 1e6):
-            with_rtt = _table([{**r, "min_rtt_ms": rtt} for r in rows])
-            assert judge.out_of_pod(with_rtt, first_bytes, path=path) == old, (path, rtt)
+            with_rtt = _table([{**r, "new_conn": new, "conn": 0, "min_rtt_ms": rtt} for r in rows])
+            assert judge.out_of_pod(with_rtt, first_bytes, path=path) == (values, old), (path, rtt)
+        old_client, rec = judge.out_of_pod(without(base), first_bytes, path=path)
+        assert old_client == values and "not_measured" not in rec
+        if path == "gateway":
+            assert rec == old and "own_handshakes" not in rec
+        else:
+            assert old["own_handshakes"]["client_faults"] == []
+            assert rec["own_handshakes"]["client_faults"] == [
+                "the direct client's own handshakes not known: a field missing from the rows:"
+                " min_rtt_ms"
+            ]
 
 
 def _c10_verdict(
@@ -1636,10 +1662,11 @@ def test_c10s_verdict_is_the_same_with_or_without_the_rows_min_rtt(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch, gw: dict[str, Any], dr: dict[str, Any],
     missed: list[str],
 ) -> None:  # fmt: skip
-    """The whole item, judged on the same inputs: every rule's result, bound and the
-    verdict are the same whatever the rows' min_rtt holds (any value, None, or no such
-    field, as a client from before it). So the field never enters a rule; (a)'s RTT term
-    still comes from the client's own RTT lists."""
+    """The whole item, judged on the same inputs, no measured request on a connection of its
+    own: every rule's result, bound and the verdict are the same whatever the rows' min_rtt
+    holds (any value or None); (a)'s RTT term still comes from the client's own RTT lists.
+    Without the field at all (a client from before it) the direct client's own handshakes are
+    not known, so (b) and c2 cannot pass: a would-be pass is invalid, a miss of c2 stands."""
     base, stored = _c10_verdict(tmp_path / "base", monkeypatch, gw, dr)
     assert base["status"] == ("FAIL" if missed else "PASS")
     (attempt,) = base["attempts"]
@@ -1648,10 +1675,17 @@ def test_c10s_verdict_is_the_same_with_or_without_the_rows_min_rtt(
     # rows' rounding (the owner's decision of 2026-12-20, `judge.BARE_TTFT_FROM`).
     assert attempt["gates"]["a"]["ttft_p95_ms"]["bound"] == pytest.approx(B_WIRE_MS + 20.0 + 21.0)
     assert stored and all(f[-1] == "min_rtt_ms" for f in stored)  # in the records file
-    for i, rows in enumerate(
-        ({"row_min_rtt_ms": 1e6}, {"row_min_rtt_ms": 0.0}, {"row_min_rtt_ms": None},
-         {"row_without_min_rtt": True})
-    ):  # fmt: skip
+    for i, rtt in enumerate((1e6, 0.0, None)):
+        rows = {"row_min_rtt_ms": rtt}
         got, fields = _c10_verdict(tmp_path / f"v{i}", monkeypatch, {**gw, **rows}, {**dr, **rows})
         assert got == base, rows
-        assert all(("min_rtt_ms" in f) != bool(rows.get("row_without_min_rtt")) for f in fields)
+        assert all("min_rtt_ms" in f for f in fields)
+    rows = {"row_without_min_rtt": True}
+    got, fields = _c10_verdict(tmp_path / "old", monkeypatch, {**gw, **rows}, {**dr, **rows})
+    assert not any("min_rtt_ms" in f for f in fields)
+    assert got["status"] == "FAIL"  # never a pass: a miss, or invalid twice (not measured)
+    first = got["attempts"][0]
+    assert first["verdict"] == ("miss" if missed else "invalid")
+    assert first["rules"]["c2"] == ("miss" if missed == ["c2"] else "invalid")
+    assert any("own handshakes not known" in x for x in first["invalid_reasons"] or first["gates"]
+               ["noise"]["terms"]["c2.out_of_pod_p95_ms"]["flagged_inputs"])  # fmt: skip

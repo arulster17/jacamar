@@ -1058,8 +1058,8 @@ def test_the_report_holds_rule_a_s_new_connection_record_and_b_s_wire_time(
 ) -> None:
     """Each direct repetition's record holds rule (a)'s new-connection record
     (`m4_c10_judge.direct_a_ttft` over its rows, with its summary's p95 and count), the
-    attempt's (a) both D figures side by side (as measured, (b)'s input too, and as (a)
-    reads it), and each B repetition its wire - send, information only."""
+    attempt's (a) both D figures side by side (as measured and as (a) reads it), and each B
+    repetition its wire - send, information only."""
     ctx, _, _, _ = setup(tmp_path, monkeypatch)
     res = run_c10(ctx)
     assert res.status == "PASS", res.notes
@@ -1092,8 +1092,8 @@ def test_rule_a_reads_d_prime_through_the_driver_when_a_request_had_to_open(
     so D' differs from D. Each direct repetition's `a_ttft` is read from the rows with
     the summary's p95 (never its p50), and its figure is the rows' p95 after the cut;
     (a) compares the mean of those figures; the beside block's D' is that figure, apart
-    from D; the separate windows' form reads D as measured (as (b) does, in its own
-    windows)."""
+    from D; the separate windows' form and c2 leave the same handshake out (as (b) does, in
+    its own windows)."""
     ctx, _, _, box = setup(tmp_path, monkeypatch)
     box.direct_profiles = [{"row_newconn_rank": True}]
     res = run_c10(ctx)
@@ -1135,6 +1135,8 @@ def test_rule_a_reads_d_prime_through_the_driver_when_a_request_had_to_open(
     beside = attempt["bare"]["beside_rules"]["a"]["ttft_p95_ms"]
     assert beside["direct_a"] == pair["rule_a"]["mean"]
     assert beside["direct"] == pair["as_measured"]["mean"] != beside["direct_a"]
-    # The separate windows' form reads D as measured, every handshake in.
+    # The separate windows' form reads the same D without (a)'s row rounding, which (a) adds.
     separate = attempt["gates"]["b_separate_windows"]
-    assert separate["direct"] == pytest.approx(pair["as_measured"]["mean"])
+    assert separate["direct_as_measured"] == pytest.approx(pair["as_measured"]["mean"])
+    assert separate["direct"] == pytest.approx(gm - judge.BARE_ROW_ROUNDING_MS, abs=1.1e-3)
+    assert "note" not in separate

@@ -258,6 +258,10 @@ BREAKS: list[tuple[str, str, str, Edit]] = [
                                           "missing")),
     ("V5", "no CPU record", INVALID, gone("generator")),
     ("V5", "a slice not a number", INVALID, put([20.0, NAN, 20.0, 20.0], "generator", "cpu_pct")),
+    ("V5", "a direct handshake not known", EASIER, put(["not known"], "direct", "b_ttft",
+                                                       "client_faults")),
+    ("V5", "no record of the direct handshakes", EASIER, gone("direct", "b_ttft")),
+    ("V5", "no figure in it", EASIER, put(None, "direct", "b_ttft", "p95_ms")),
     *[("V6", f"counts {how}, {path}", NOT_RUN, e) for path, how, e in UNCOUNTED],
     ("V7", "gateway over 0.01 above", EASIER, put(0.0101, "gateway", "cached_prompt_fraction")),
     ("V7", "gateway over 0.02", EASIER, both(put(0.0201, "gateway", "cached_prompt_fraction"),
@@ -588,7 +592,10 @@ def test_the_separate_windows_form_is_named_over_ten_ms_and_never_judged(
     form = a["gates"]["b_separate_windows"]
     assert form == {
         "judged": False, "gateway": g, "direct": 295.0, "diff_ms": pytest.approx(g - 295.0),
-        "budget_ms": 10.0, "over": over,
+        "budget_ms": 10.0, "over": over, "direct_as_measured": 295.0,
+        # These made-up repetitions have no `b_ttft`: the figure is D as measured, and says so.
+        "note": "it reads D as measured: a direct repetition has no new-connection record or"
+                " figure",
     }  # fmt: skip
     line = judge.separate_form_line(a)
     assert (line is not None) is over

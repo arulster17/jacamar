@@ -38,7 +38,8 @@ WORDING.md, with your readings and your five choices as they are. B7: agreed, no
 release."; M4 spec §9 item 30). Only the TTFT and TPOT terms of rules (a), (b), (c) and
 c2: for each, d_i is the term's left figure minus its right figure in repetition i (the
 rule's fixed additions left out; (a)'s TTFT reads D'_i, (b) both figures of shared window
-i, D as measured, and with B incomplete B_i are the figures of the B the miss stands
+i, the direct one without the client's own handshakes, as (b) reads it, and with B
+incomplete B_i are the figures of the B the miss stands
 on); the noise is the sample
 standard deviation (n - 1) of d_1 to d_3 over the square root of 3, from the unrounded
 per-repetition figures; a missing repetition figure gives no noise figure (the miss is a
@@ -83,14 +84,17 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
   request that failed before its headers, its connection not named, ended less than
   `A_IDLE_EXPIRY_MS` before the send, or never) counts its
   TTFT less min(`HANDSHAKE_ROUND_TRIPS` x its connection's min_rtt, its time before the
-  wire); D' is never above D. (b), c2, (r), the error limits and (a)'s TPOT and tok/s
-  read D as measured, every handshake in.
+  wire); D' is never above D. (r), the error limits and (a)'s TPOT and tok/s read D as
+  measured; (b) and c2 leave the same handshakes out of direct figures of their own.
 - The Lab row is no pass limit in (a) or (c): each arm's reading against it is recorded as
   information (`m4_items_load.bare_beside_rules`); it stays the source of the request set,
   its rate and its window.
-- (b) the gateway's budget: G_S TTFT p95 <= D_S TTFT p95 + 10 ms, from the 3 shared windows
-  only (`judge_shared`): in each window the exact p95 of the one client's TTFT over each
-  path's measured requests of both passes, combined as G and D are. No gateway timer
+- (b) the gateway's budget: G_S TTFT p95 <= D_S' TTFT p95 + 10 ms, from the 3 shared windows
+  only (`judge_shared`): in each window the p95 of the one client's TTFT over each path's
+  measured requests of both passes, combined as G and D are; on the direct path without
+  the test client's own handshakes, as (a) has it (`direct_b_ttft`; the owner's decision
+  by name of 2026-12-25, `B_C2_HANDSHAKES_DECIDED_ON`, M4 spec §9 item 42). G_S keeps
+  every connection a gateway request waited for. No gateway timer
   enters it. On each path, measured requests that did not end ok, those cancelled at the
   drain's end included, <= 1% over the 3 windows. Fewer than 3 windows with figures: "not
   run" (a path over the 1% misses without a TTFT figure when every window ran, sent what
@@ -100,7 +104,8 @@ over the 3 repetitions) on the gateway path, the direct path and the bare arm:
 - (c2) next to (b), never instead of it (the user's decision D3, 2026-12-09): per request,
   the time outside the pod round trip (client TTFT minus the pod round trip's first byte:
   on the gateway path the gateway log's `upstream_first_byte_ms` joined by the request
-  id, on the direct path the direct client's own first byte), its exact p95 per
+  id, on the direct path the direct client's own first byte, and there less the client's
+  own handshakes, as in (b): they sit in its time before the wire), its exact p95 per
   repetition, combined as (b) combines TTFT p95s: G2 <= D2 + 10 ms (`out_of_pod`,
   `c2_figures`), on the separate windows. Its inputs' validity is the separate pair's
   (`pair_checks`), which was (b)'s too until 2026-12-24. A measured request without its value
@@ -502,6 +507,12 @@ A_IDLE_EXPIRY_MS = 60_000.0
 # Rule (a)'s TTFT label in its miss text when it reads D' (`judge_attempt`): "direct TTFT
 # p95" names D as measured, the figure the estimates show.
 A_TTFT_LABEL = "D' TTFT p95 (the client's own handshake round trips out)"
+# Rule (b) and c2 leave the same handshakes out of their direct figures (`direct_b_ttft`,
+# `out_of_pod`), by the same mechanism and constants, and no number of their own: the
+# owner's decision by name of this date (M4 spec §9 item 42, whose words are quoted there;
+# its time of day was not recorded). Their gateway figures keep every connection a request
+# waited for.
+B_C2_HANDSHAKES_DECIDED_ON = "2026-12-25"
 # With B printing no start time (no result, or a result without `t0_unix`), B's real
 # start is not known, so the window read for B's signs (and its other class (2) and (3)
 # checks) is the package's span (its item 28, "Signs in every B repetition"; approved
@@ -835,6 +846,13 @@ _NOISE_LABEL = (
     if NOISE_RULE_APPROVED_ON == "PENDING-OWNER-YES"
     else f" (the owner's yes, {NOISE_RULE_APPROVED_ON})"
 )
+# How (b)'s and c2's texts name what their direct figure leaves out.
+_OWN_OUT = (
+    "without the direct test client's own handshakes (as in (a):"
+    f" {HANDSHAKE_ROUND_TRIPS} x min_rtt on each request that had to open its own connection,"
+    " never more than its time before the wire; the owner's decision by name,"
+    f" {B_C2_HANDSHAKES_DECIDED_ON}, §9 item 42)"
+)
 RULES = {
     "c": f"gateway TTFT p95 <= bare TTFT p95 + {BARE_TTFT_ALLOWANCE_MS:g} ms + RTT p95 (the"
     " smaller of the gateway histogram's interpolated p95 and the log's raw p95 or the"
@@ -885,8 +903,9 @@ RULES = {
     "b": f"gateway TTFT p95 <= direct TTFT p95 + {GATEWAY_BUDGET_MS:g} ms, both from the"
     f" {SHARED_WINDOWS} shared windows only: in each, one client sends and times both paths"
     " on one clock and plays one trace twice, each measured request on the other path in"
-    " the second pass; each path's exact p95 of the client's TTFT (every handshake in) over"
-    " its measured requests, combined as the geometric mean of the windows; no gateway"
+    " the second pass; each path's p95 of the client's TTFT over its measured requests, the direct"
+    f" path's {_OWN_OUT}, the gateway path's as measured, combined as the geometric mean"
+    " of the windows; no gateway"
     " timer enters it; on each path, measured requests that did not end ok, those cancelled"
     f" at the drain's end included, <= {MAX_ERROR_RATE:.0%} over the windows; fewer windows"
     " with figures, or one that did not send what it was given or has no count of a path's"
@@ -908,6 +927,8 @@ RULES = {
     f" max({REUSE_SLACK_MIN}, {REUSE_SLACK_FRACTION:.0%}) or over {DIRECT_NEW_CONN_MAX:g} per"
     f" request (V8), gateway load less than {SHARED_GATEWAY_IDLE_MIN_S:g} s before it or"
     " not known (V9),"
+    " a direct request whose own handshake is not known (its rows, new connection, min_rtt"
+    " or wire time not recorded; V5),"
     f" the client's loop lag p99 over {SHARED_LOOP_LAG_ASYM_MS:g} ms above the same"
     " repetition's direct window's (V10); invalid = re-run once unless a miss on valid"
     f" inputs stands: the client saturated, its send lag p99 over {SEND_LAG_P99_MS:g} ms, its"
@@ -925,10 +946,12 @@ RULES = {
     "c2": "next to (b), never instead of it (the user's decision D3, 2026-12-09): per"
     " request, out of pod = client TTFT - the pod round trip's first byte (gateway path:"
     " the gateway log's upstream_first_byte_ms joined by its request id; direct path: the"
-    " direct client's own first byte from the wire); each repetition's exact p95, combined"
+    f" direct client's own first byte from the wire, and its time before the wire {_OWN_OUT});"
+    " each repetition's exact p95, combined"
     " over the repetitions as (b) (geometric mean); gateway p95 <= direct p95 +"
     f" {GATEWAY_BUDGET_MS:g} ms. A measured request (not warm-up, ok, with a first token)"
-    " without its value on either path: c2 not run, never a pass",
+    " without its value on either path: c2 not run, never a pass; a direct request whose own"
+    " handshake is not known: a miss stands, a would-be pass is invalid",
     "order": "product event (gateway CPU-bound, gateway restart or TLS reload, gateway"
     " metrics page unanswered, in a gateway or shared window; pod changed or missing; a"
     " shared window that did not run; gateway 5xx > 1% of the gateway windows or of the"
@@ -949,7 +972,8 @@ RULES = {
     "noise": "only the TTFT and TPOT terms of (a), (b), (c) and c2: d_i = the term's left"
     " figure minus its right figure in repetition i, the rule's fixed additions left out"
     " ((a) TTFT: D'_i - B_i; (a) TPOT: D_i - B_i; (c): G_i - B_i; (b): G_S,i - D_S,i,"
-    " both of shared window i, D as measured; c2: G2_i - D2_i; with B incomplete, B_i of"
+    " both of shared window i, D_S,i as (b) reads it; c2: G2_i - D2_i, D2_i as c2 reads it;"
+    " with B incomplete, B_i of"
     " the B figure the miss stands"
     " on); noise = the sample standard deviation (n - 1) of d_1 to d_3 / sqrt(3), from the"
     " unrounded per-repetition figures; a repetition's figure missing = no noise figure,"
@@ -989,10 +1013,15 @@ def out_of_pod(
     first token: the requests behind the client's TTFT p95) its client TTFT (first token
     - send) minus the pod round trip's first byte, from the wire: on the gateway path the
     gateway log's `upstream_first_byte_ms` for the row's request id (`first_byte_by_id`),
-    on the direct path the row's own first byte - wire. Returns the values and a record:
-    the population, the joined count, the missing ones by reason, the exact figures, and
-    `not_measured` (why c2 cannot use this repetition) when any measured request has no
-    value, or there is none."""
+    on the direct path the row's own first byte - wire. So the direct value is (wire - send)
+    + (first token - first byte), and the client's own TCP and TLS handshakes sit whole in
+    its first part. They are left out as rule (a) leaves them out (`own_handshakes`, taken
+    from the value; at most wire - send, so that part never goes below 0;
+    `B_C2_HANDSHAKES_DECIDED_ON`). The gateway path's values keep everything. Returns the
+    values and a record: the population, the joined count, the missing ones by reason, the
+    exact figures, on the direct path `own_handshakes` (the counts, the figures as measured,
+    and `client_faults`, which never let c2 pass: `pair_checks`), and `not_measured` (why c2
+    cannot use this repetition) when any measured request has no value, or there is none."""
     rec: dict[str, Any] = {"path": path}
     fields = table.get("fields") if isinstance(table, dict) else None
     rows = table.get("rows") if isinstance(table, dict) else None
@@ -1006,9 +1035,18 @@ def out_of_pod(
         return [], rec
     at = {f: fields.index(f) for f in need}
     values: list[float] = []
+    whole: list[float] = []
+    off: dict[int, float] = {}
+    if path == "direct":
+        found, reason = own_handshakes(table)
+        off = {h.row: h.off_ms for h in found if h.off_ms is not None}
+        rec["own_handshakes"] = {
+            **_handshake_counts(found),
+            "client_faults": _client_faults(found, reason),
+        }
     population = 0
     missing: Counter[str] = Counter()
-    for row in rows:
+    for i, row in enumerate(rows):
         if not isinstance(row, list) or len(row) < len(fields):
             missing["a short row"] += 1
             continue
@@ -1043,7 +1081,8 @@ def out_of_pod(
                 missing["no wire or first-byte time"] += 1
                 continue
             fb = float(first) - float(wire)
-        values.append(float(first_token) - float(sent) - float(fb))
+        whole.append(float(first_token) - float(sent) - float(fb))
+        values.append(whole[-1] - off.get(i, 0.0))
     rec.update(
         population=population,
         joined=len(values),
@@ -1051,6 +1090,8 @@ def out_of_pod(
         missing_by_reason=dict(sorted(missing.items())),
         ms=exact(values),
     )
+    if path == "direct":
+        rec["own_handshakes"]["as_measured_ms"] = exact(whole)
     if missing:
         why = ", ".join(f"{k}: {v}" for k, v in sorted(missing.items()))
         rec["not_measured"] = (
@@ -1135,53 +1176,67 @@ def _had_to_open(
     return None
 
 
-def direct_a_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> dict[str, Any]:
-    """One direct repetition's TTFT p95 as rule (a) reads it (§9 item 28, the owner's
-    answer of 2026-12-12T23:41:01Z; approved 2026-12-13): each measured request (not
-    warm-up, ok, with a first token: the population behind the summary's TTFT p95) that
-    had to open its own connection (`_had_to_open`, which also reads the rows with no
-    connection and a status not ok, warm-up included) counts its TTFT less
-    min(`HANDSHAKE_ROUND_TRIPS` x its `min_rtt_ms`, `wire_ms` - `sent_ms`); every other
-    one its whole TTFT. The figure: the summary's TTFT p95 (`ttft_p95_ms`) exactly when
-    none qualifies ("as measured"), else the smaller of it and the values' p95 (numpy's
-    linear interpolation) + `BARE_ROW_ROUNDING_MS` ("rows"); so never above the summary's.
-    Any doubt about the rows gives the summary's p95 with the reason ("fallback"): no
+@dataclass(frozen=True)
+class OwnHandshake:
+    """One measured direct request (not warm-up, ok, with a first token) as rule (a)'s
+    mechanism reads its own handshake (`own_handshakes`)."""
+
+    row: int  # its index in the table's rows
+    ttft_ms: float  # first token - send, as measured
+    off_ms: float | None  # what is taken off; None: it keeps its whole TTFT
+    new: bool  # on a new connection
+    kept: str | None  # why it keeps its whole TTFT (`_had_to_open`)
+    fault: str | None  # why its connection is not known (`_connection_fault`)
+
+
+def _connection_fault(d: Mapping[str, Any], kept: str | None) -> str | None:
+    """Why a measured direct request's own handshake cannot be told or taken off: the
+    client did not record whether it opened a connection, which one, its min_rtt or its
+    time on the wire. Rule (a) then counts the whole TTFT, which is its strict side. For
+    (b) and c2 the same whole time is the easy side, so they flag it (a test-client fault,
+    never a pass)."""
+    if not isinstance(d.get("new_conn"), bool):
+        return "no record of whether it opened a connection"
+    if d["new_conn"] is False:
+        return None
+    if d.get("conn") is None:
+        return "its new connection not named"
+    return kept if kept in ("no min_rtt", "no wire time") else None
+
+
+def own_handshakes(table: Any) -> tuple[list[OwnHandshake], str | None]:
+    """The measured requests of a direct window's rows, each with what rule (a)'s mechanism
+    takes off for the direct test client's own handshake (§9 item 28): a request that had to
+    open its own connection (`_had_to_open`, which also reads the rows with no connection
+    and a status not ok, warm-up included) loses min(`HANDSHAKE_ROUND_TRIPS` x its
+    `min_rtt_ms`, `wire_ms` - `sent_ms`); every other one loses nothing. One place for the
+    three rules that read it: (a) (`direct_a_ttft`), (b) (`direct_b_ttft`) and c2
+    (`out_of_pod`). With any doubt about the rows as a whole: no requests, and the reason (no
     table, a field missing, a short row, a warm-up flag not True or False, a measured
-    request without a send time, or a measured count not the summary's (`ttft_n`).
-    Returns the figure, its source, the counts (measured, on a new connection, qualified,
-    kept whole by reason, among the new-connection requests) and the time taken off."""
-    out: dict[str, Any] = {"p95_ms": ttft_p95_ms, "source": "fallback", "reason": None}
-    if ttft_p95_ms is None:
-        return {**out, "reason": "no TTFT p95"}
-
-    def fallback(reason: str) -> dict[str, Any]:
-        return {**out, "reason": reason}
-
+    request without a send time, a send time not finite)."""
     fields = table.get("fields") if isinstance(table, dict) else None
     rows = table.get("rows") if isinstance(table, dict) else None
     if not isinstance(fields, list) or not isinstance(rows, list):
-        return fallback("no per-request rows")
+        return [], "no per-request rows"
     gone = [f for f in A_TTFT_FIELDS if f not in fields]
     if gone:
-        return fallback(f"a field missing from the rows: {', '.join(gone)}")
+        return [], f"a field missing from the rows: {', '.join(gone)}"
     docs: list[dict[str, Any]] = []
     for r in rows:
         if not isinstance(r, list) or len(r) < len(fields):
-            return fallback("a short row")
+            return [], "a short row"
         docs.append(dict(zip(fields, r, strict=False)))
     if any(not isinstance(d.get("warmup"), bool) for d in docs):
-        return fallback("a warm-up flag not True or False")
+        return [], "a warm-up flag not True or False"
     measured = [
-        d for d in docs
+        (i, d) for i, d in enumerate(docs)
         if d["warmup"] is False and d.get("status") == "ok" and d.get("first_token_ms") is not None
     ]  # fmt: skip
-    if any(not (_fin(d.get("sent_ms")) and _fin(d.get("first_token_ms"))) for d in measured):
-        return fallback("a measured request without a send or first-token time")
-    if len(measured) != ttft_n:
-        return fallback(f"measured count {len(measured)} not the summary's {ttft_n}")
+    if any(not (_fin(d.get("sent_ms")) and _fin(d.get("first_token_ms"))) for _, d in measured):
+        return [], "a measured request without a send or first-token time"
     if any(_num(d.get("sent_ms")) and not _fin(d.get("sent_ms")) for d in docs):
         # Not known to be before or after any send (code-r3): no row is placed by guess.
-        return fallback("a request with a send time not finite")
+        return [], "a request with a send time not finite"
     by_conn: dict[Any, list[dict[str, Any]]] = {}
     unnamed_failed: list[dict[str, Any]] = []
     for d in docs:
@@ -1191,37 +1246,111 @@ def direct_a_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> 
             by_conn.setdefault(d["conn"], []).append(d)
         elif d.get("status") != "ok":
             unnamed_failed.append(d)
-    values: list[float] = []
-    kept: Counter[str] = Counter()
-    taken: list[float] = []
-    new = 0
-    for d in measured:
-        ttft = float(d["first_token_ms"]) - float(d["sent_ms"])
+    out: list[OwnHandshake] = []
+    for i, d in measured:
+        sent = float(d["sent_ms"])
         why = _had_to_open(d, by_conn, unnamed_failed)
-        if d.get("new_conn") is True:
-            new += 1
+        off = None
         if why is None:
-            off = min(
-                HANDSHAKE_ROUND_TRIPS * float(d["min_rtt_ms"]),
-                float(d["wire_ms"]) - float(d["sent_ms"]),
+            off = min(HANDSHAKE_ROUND_TRIPS * float(d["min_rtt_ms"]), float(d["wire_ms"]) - sent)
+        out.append(
+            OwnHandshake(
+                row=i,
+                ttft_ms=float(d["first_token_ms"]) - sent,
+                off_ms=off,
+                new=d.get("new_conn") is True,
+                kept=why,
+                fault=_connection_fault(d, why),
             )
-            taken.append(off)
-            values.append(ttft - off)
-            continue
-        if why != "reused":
-            kept[why] += 1
-        values.append(ttft)
-    out.update(
-        measured=len(measured),
-        new=new,
-        qualified=len(taken),
-        kept=dict(sorted(kept.items())),
-        taken_off_total_ms=round(sum(taken), 3),
-        taken_off_max_ms=round(max(taken), 3) if taken else None,
-    )
-    if not taken:
+        )
+    return out, None
+
+
+def _handshake_counts(found: Sequence[OwnHandshake]) -> dict[str, Any]:
+    """The counts a record shows of `own_handshakes`: measured, on a new connection,
+    qualified, kept whole by reason (among the new-connection requests), the time off."""
+    taken = [h.off_ms for h in found if h.off_ms is not None]
+    kept = Counter(h.kept for h in found if h.kept is not None and h.kept != "reused")
+    return {
+        "measured": len(found),
+        "new": sum(1 for h in found if h.new),
+        "qualified": len(taken),
+        "kept": dict(sorted(kept.items())),
+        "taken_off_total_ms": round(sum(taken), 3),
+        "taken_off_max_ms": round(max(taken), 3) if taken else None,
+    }
+
+
+def _client_faults(found: Sequence[OwnHandshake], reason: str | None) -> list[str]:
+    """What makes the direct client's own handshakes not known, for (b) and c2: the rows as
+    a whole (`reason`), or the requests by reason."""
+    if reason is not None:
+        return [f"the direct client's own handshakes not known: {reason}"]
+    n = Counter(h.fault for h in found if h.fault is not None)
+    return [
+        f"the direct client's own handshake not known on {k} measured request(s): {why}"
+        for why, k in sorted(n.items())
+    ]
+
+
+def direct_a_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> dict[str, Any]:
+    """One direct repetition's TTFT p95 as rule (a) reads it (§9 item 28, the owner's
+    answer of 2026-12-12T23:41:01Z; approved 2026-12-13): each measured request (not
+    warm-up, ok, with a first token: the population behind the summary's TTFT p95) counts
+    its TTFT less what `own_handshakes` takes off. The figure: the summary's TTFT p95
+    (`ttft_p95_ms`) exactly when none qualifies ("as measured"), else the smaller of it and
+    the values' p95 (numpy's linear interpolation) + `BARE_ROW_ROUNDING_MS` ("rows"); so
+    never above the summary's. Any doubt about the rows gives the summary's p95 with the
+    reason ("fallback"): `own_handshakes`' own reasons, or a measured count not the
+    summary's (`ttft_n`). Returns the figure, its source, the counts (measured, on a new
+    connection, qualified, kept whole by reason, among the new-connection requests) and the
+    time taken off."""
+    out: dict[str, Any] = {"p95_ms": ttft_p95_ms, "source": "fallback", "reason": None}
+    if ttft_p95_ms is None:
+        return {**out, "reason": "no TTFT p95"}
+    found, reason = own_handshakes(table)
+    if reason is None and len(found) != ttft_n:
+        reason = f"measured count {len(found)} not the summary's {ttft_n}"
+    if reason is not None:
+        return {**out, "reason": reason}
+    out.update(_handshake_counts(found))
+    if not out["qualified"]:
         return {**out, "source": "as measured"}
-    rows_p95 = percentile(values, 95) + BARE_ROW_ROUNDING_MS
+    rows_p95 = percentile([h.ttft_ms - (h.off_ms or 0.0) for h in found], 95)
+    rows_p95 += BARE_ROW_ROUNDING_MS
+    return {**out, "p95_ms": min(float(ttft_p95_ms), rows_p95), "source": "rows"}
+
+
+NO_TTFT_P95 = "no TTFT p95"
+
+
+def direct_b_ttft(table: Any, ttft_p95_ms: float | None, ttft_n: int | None) -> dict[str, Any]:
+    """One direct window's TTFT p95 as rule (b) reads it (`B_C2_HANDSHAKES_DECIDED_ON`; M4
+    spec §9 item 42): the direct test client's own handshakes out, by rule (a)'s mechanism
+    (`own_handshakes`). Two differences from `direct_a_ttft`, both because the direct figure
+    is on the other side here (a larger one makes (b) easier, where it makes (a) harder):
+    `BARE_ROW_ROUNDING_MS` is not added; and what (a) settles by counting the whole TTFT for
+    want of data (no usable rows, a new connection without its number, min_rtt or wire time)
+    is named in `client_faults`, which never lets (b) pass (`shared_checks`, V5). The figure
+    is never above the summary's, which stays beside it (`as_measured_ms`)."""
+    out: dict[str, Any] = {
+        "p95_ms": ttft_p95_ms,
+        "as_measured_ms": ttft_p95_ms,
+        "source": "fallback",
+        "client_faults": [],
+    }
+    if ttft_p95_ms is None:
+        return {**out, "reason": NO_TTFT_P95}  # (b) is not run
+    found, reason = own_handshakes(table)
+    if reason is None and len(found) != ttft_n:
+        reason = f"measured count {len(found)} not the summary's {ttft_n}"
+    out["client_faults"] = _client_faults(found, reason)
+    if reason is not None:
+        return {**out, "reason": reason}
+    out.update(_handshake_counts(found))
+    if not out["qualified"]:
+        return {**out, "source": "as measured"}
+    rows_p95 = percentile([h.ttft_ms - (h.off_ms or 0.0) for h in found], 95)
     return {**out, "p95_ms": min(float(ttft_p95_ms), rows_p95), "source": "rows"}
 
 
@@ -1240,16 +1369,21 @@ def wire_minus_sent(table: Any) -> dict[str, Any]:
 
 
 def a_ttft_figure(
-    directs: Mapping[int, Mapping[str, Any]], d: Mapping[str, Any]
+    directs: Mapping[int, Mapping[str, Any]],
+    d: Mapping[str, Any],
+    *,
+    record: str = "a_ttft",
+    rule: str = "(a)",
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Rule (a)'s combined direct TTFT p95 (`direct_a_ttft` per repetition, combined as D,
-    bench `log_mean_ci`), and a note when (a) reads D as measured instead: a repetition
+    bench `log_mean_ci`; with `record` "b_ttft", the separate windows' (b) form's, from
+    `direct_b_ttft`), and a note when it reads D as measured instead: a repetition
     without the record or its figure, the repetitions' number not D's, no estimate, or
     an estimate above D's (never: each figure is at most its summary's)."""
     as_measured = d.get("ttft_p95_ms")
     figs: list[float | None] = []
     for n in sorted(directs):
-        rec = directs[n].get("a_ttft")
+        rec = directs[n].get(record)
         figs.append(_f(rec.get("p95_ms")) if isinstance(rec, Mapping) else None)
     why = None
     e = estimate(figs) if figs else None
@@ -1263,7 +1397,7 @@ def a_ttft_figure(
         why = "the combined figure is above D's"
     if why is not None:
         return (dict(as_measured) if isinstance(as_measured, Mapping) else None), (
-            f"(a) reads D as measured: {why}"
+            f"{rule} reads D as measured: {why}"
         )
     return e, None
 
@@ -1293,6 +1427,17 @@ def c2_figures(
             why.append(f"{name}: a repetition's p95 is not positive")
         out.append(e)
     return out[0], out[1], why
+
+
+def c2_direct_as_measured(directs: Mapping[int, Mapping[str, Any]]) -> float | None:
+    """c2's direct figure with every handshake in (the rule until 2026-12-25), combined as
+    c2 is: recorded beside c2's own, judged by nothing."""
+    p95s = [
+        _f(_block(_block(_block(r, "out_of_pod"), "own_handshakes"), "as_measured_ms").get("p95"))
+        for _, r in sorted(directs.items())
+    ]
+    e = estimate(p95s) if p95s else None
+    return None if e is None else e["mean"]
 
 
 def reuse_slack(requests: int) -> int:
@@ -1448,7 +1593,10 @@ def pair_checks(gw: dict[str, Any], direct: dict[str, Any], *, rehearsal: bool) 
         )
     easier = direct_reopened(f"rep {rep}", g_new, d_new, g_req, d_req)
     out["r_easier"] += easier
-    out["c2_easier"] += easier  # handshakes slow the direct path
+    out["c2_easier"] += easier  # a handshake's work slows the direct path (`direct_reopened`)
+    oop = direct.get("out_of_pod")
+    if isinstance(oop, Mapping) and not oop.get("not_measured"):  # else c2 is not run
+        out["c2_easier"] += [f"rep {rep}: {f}" for f in handshake_faults(oop, "own_handshakes")]
     ttft_g, ttft_d = gw.get("ttft_p95_ms"), direct.get("ttft_p95_ms")
     if ttft_g is not None and ttft_d is not None:
         record["ttft_p95_diff_ms"] = round(float(ttft_g) - float(ttft_d), 3)
@@ -1468,10 +1616,25 @@ def pair_checks(gw: dict[str, Any], direct: dict[str, Any], *, rehearsal: bool) 
     return out
 
 
+def handshake_faults(doc: Mapping[str, Any], key: str) -> list[str]:
+    """The direct client's faults in its own-handshake record under `key` (`direct_b_ttft`'s
+    or `out_of_pod`'s): with one, a handshake may still be in the direct figure, which makes
+    (b) or c2 easier: a miss stands, a would-be pass is invalid. No record is a fault too,
+    and so is (b)'s without its figure (but for a window with no TTFT: (b) is then not run)."""
+    rec = _block(doc, key)
+    faults = rec.get("client_faults")
+    no_figure = key == "b_ttft" and not _fin(rec.get("p95_ms")) and rec.get("reason") != NO_TTFT_P95
+    if not isinstance(faults, list) or (no_figure and not faults):
+        return ["no record of the direct client's own handshakes"]
+    return [str(f) for f in faults]
+
+
 def direct_reopened(tag: str, g_new: Any, d_new: Any, g_req: int, d_req: int) -> list[str]:
     """The direct path opened more new connections than the gateway by more than the slack,
     or on more than `DIRECT_NEW_CONN_MAX` of its requests: handshakes slow it, so a rule
-    that compares the gateway path with it is easier to pass."""
+    that compares the gateway path with it is easier to pass. (b) and c2 leave the
+    handshakes' round trips out, not their work (the TLS computation on both ends), nor a
+    connection the client did not have to open; so the check still holds for them."""
     out: list[str] = []
     if not isinstance(d_new, int | float):
         return out
@@ -1706,6 +1869,9 @@ def shared_checks(
             add("V5", INVALID, ["a slice of the client's CPU is not a finite number"])
         if gen_cpu_at_limit([v for v in cpu if _num(v)]):
             add("V5", INVALID, ["the client sat at its CPU limit"])
+    # The direct client's own handshakes, which (b) leaves out: where the client did not
+    # record what that needs, they are still in the direct figure, so (b) is only easier.
+    add("V5", EASIER, handshake_faults(d, "b_ttft"))
 
     # A window that ran without a count of a path's measured requests is not 0 of 0, which the
     # other windows would carry within the limit: (b) is not run, as with its `sends` missing
@@ -1816,7 +1982,7 @@ class RuleB:
     errors_invalid: list[str]  # those of `invalid` an error count depends on
     easier: list[str]
     product: list[str]
-    d_ms: list[float | None]  # G_S,i - D_S,i, unrounded (the noise rule)
+    d_ms: list[float | None]  # G_S,i - D_S',i, unrounded (the noise rule)
     rate_5xx: float
 
     def state(self) -> str:
@@ -1847,11 +2013,13 @@ def judge_shared(
     rehearsal: bool,
 ) -> RuleB:
     """Rule (b) from the shared windows' records (`m4_items_load.shared_rep`) and each
-    path's summary of each, in the same order: G_S TTFT p95 <= D_S TTFT p95 +
-    `GATEWAY_BUDGET_MS`, each path's figure its windows' exact p95s combined as G and D are
-    (`estimate`); each path's measured requests that did not end ok <= `MAX_ERROR_RATE`
-    over the windows. `directs`: the separate direct repetitions by number (V10). In the
-    rehearsal (one window) both are recorded, not gated."""
+    path's summary of each, in the same order: G_S TTFT p95 <= D_S' TTFT p95 +
+    `GATEWAY_BUDGET_MS`, each path's figure its windows' p95s combined as G and D are
+    (`estimate`): G_S as measured; D_S' without the direct test client's own handshakes
+    (the window's `b_ttft`, `direct_b_ttft`; never above the summary's);
+    each path's measured requests that did not end ok <= `MAX_ERROR_RATE` over the windows.
+    `directs`: the separate direct repetitions by number (V10). In the rehearsal (one
+    window) both are recorded, not gated."""
     want = REHEARSAL_SHARED_WINDOWS if rehearsal else SHARED_WINDOWS
     not_run: list[str] = []
     if len(windows) != want:
@@ -1860,6 +2028,7 @@ def judge_shared(
     by_window = list(summaries) if len(summaries) == len(windows) else [{}] * len(windows)
     judged_windows: list[dict[str, Any]] = []
     p95s: dict[str, list[float | None]] = {"gateway": [], "direct": []}
+    direct_whole: list[float | None] = []
     product: list[str] = []
     invalid: list[str] = []
     errors_invalid: list[str] = []
@@ -1882,6 +2051,11 @@ def judge_shared(
         sent_as_planned = sent_as_planned and ran and not unsent
         for path, values in p95s.items():
             v = _p95(by_path.get(path), "ttft_p95_ms") if ran else None
+            if path == "direct":
+                direct_whole.append(v)
+                own = _f(_block(_block(doc, path), "b_ttft").get("p95_ms"))
+                if v is not None and own is not None:  # without it: a fault of V5
+                    v = min(v, own)
             values.append(v)
             if v is None:
                 not_run.append(f"{tag}: no TTFT p95 on the {path} path")
@@ -1908,6 +2082,8 @@ def judge_shared(
         bound = float(ds["mean"]) + GATEWAY_BUDGET_MS
         gate, ttft_miss = _check("(b) gateway TTFT p95", gs, bound, "<=")
         gate["direct"] = ds["mean"]
+        whole = estimate(direct_whole)
+        gate["direct_as_measured"] = None if whole is None else whole["mean"]
     gate["pass"] = gate["pass"] and not error_misses
     gate.update(
         gated=not rehearsal,
@@ -1970,17 +2146,31 @@ def shared_beside(windows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def separate_form(g: Mapping[str, Any], d: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Rule (b) as it was read until 2026-12-24: the separate windows' G TTFT p95 less D
-    TTFT p95, combined as before. Recorded, never judged. Over the budget (`over`), C10's
+def separate_form(
+    g: Mapping[str, Any],
+    d: Mapping[str, Any] | None,
+    directs: Mapping[int, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Rule (b)'s windows until 2026-12-24: the separate windows' G TTFT p95 less D's,
+    combined as before, D without the direct test client's own handshakes as in (b)
+    (`direct_b_ttft`; as measured, with a `note`, when a repetition has no such figure; it
+    stays beside it, `direct_as_measured`). Recorded, never judged. Over the budget (`over`), C10's
     result line names it: it is the one sign of a gateway fault that shows only at the full
     rate, which the gateway does not carry in a shared window."""
-    gt, dt_ = g.get("ttft_p95_ms"), None if d is None else d.get("ttft_p95_ms")
+    gt, whole = g.get("ttft_p95_ms"), None if d is None else d.get("ttft_p95_ms")
     out: dict[str, Any] = {"judged": False, "gateway": None, "direct": None, "diff_ms": None,
                            "budget_ms": GATEWAY_BUDGET_MS, "over": None}  # fmt: skip
-    if gt is None or dt_ is None:
+    if d is None or gt is None or whole is None:
         out["note"] = "no TTFT on a path of the separate windows"
         return out
+    own, note = a_ttft_figure(directs, d, record="b_ttft", rule="it")
+    faults = [
+        f"rep {n}: {f}" for n, r in sorted(directs.items()) for f in handshake_faults(r, "b_ttft")
+    ]
+    if note or faults:
+        out["note"] = note or "; ".join(faults)
+    dt_ = own or whole
+    out["direct_as_measured"] = whole["mean"]
     gate, over = _check("", gt, float(dt_["mean"]) + GATEWAY_BUDGET_MS, "<=")
     out.update(
         gateway=gate["value"],
@@ -1991,14 +2181,18 @@ def separate_form(g: Mapping[str, Any], d: Mapping[str, Any] | None) -> dict[str
     return out
 
 
+WITHOUT_OWN_HANDSHAKES = " without its client's own handshakes"
+
+
 def separate_form_line(attempt: Mapping[str, Any]) -> str | None:
     """What C10's result line says of the separate windows' form when it is over 10 ms."""
     sep = (attempt.get("gates") or {}).get("b_separate_windows") or {}
     if sep.get("over") is not True:
         return None
+    own = "" if sep.get("note") else WITHOUT_OWN_HANDSHAKES
     return (
         f"the separate windows' gateway TTFT p95 is {sep['diff_ms']:.3f} ms over the direct"
-        f" path's (over {GATEWAY_BUDGET_MS:g} ms), at the full request rate: shown, never"
+        f" path's{own} (over {GATEWAY_BUDGET_MS:g} ms), at the full request rate: shown, never"
         " judged; rule (b) reads the shared windows, where the gateway carries about half"
         " that rate, so this is the one sign of a gateway fault only at the full rate"
     )
@@ -2740,7 +2934,7 @@ def judge_attempt(
         )
     gates["b"] = rule_b.gate
     gates["b_beside"] = rule_b.beside
-    gates["b_separate_windows"] = separate_form(g, d)
+    gates["b_separate_windows"] = separate_form(g, d, directs)
     # B's TTFT timed from the wire (`BARE_TTFT_FROM`, the owner's decision of 2026-12-20),
     # before its validity and figures, so the bounds, the bounded figures and the noise
     # rule's B_i all read it.
@@ -2845,7 +3039,8 @@ def judge_attempt(
         if b_fig["source"] is not None:
             r_term = raw_rtt.get("p95_ms")
             # (a)'s TTFT reads D' (`direct_a_ttft`, §9 item 28): the direct client's own
-            # handshake round trips out; its TPOT and tok/s, and (b), c2 and (r), read D.
+            # handshake round trips out; its TPOT and tok/s, and (r), read D. (b) and c2
+            # have direct figures of their own, the same handshakes out.
             d_a, a_note = a_ttft_figure(directs, d)
             # The miss text names D' when (a) read it; "direct TTFT p95" stays D as
             # measured, the figure the estimates show (review of 2026-12-12, code-r2).
@@ -2889,7 +3084,12 @@ def judge_attempt(
     if not c2_missing and g2 is not None and d2 is not None:
         bound_c2 = float(d2["mean"]) + GATEWAY_BUDGET_MS
         gate_c2, miss_c2 = _check("c2 gateway out-of-pod p95", g2, bound_c2, "<=")
-        gates["c2"] = {**gate_c2, "direct": d2["mean"], "gated": not rehearsal}
+        gates["c2"] = {
+            **gate_c2,
+            "direct": d2["mean"],
+            "direct_as_measured": c2_direct_as_measured(directs),
+            "gated": not rehearsal,
+        }
         if miss_c2 and not rehearsal:
             c2_misses.append(miss_c2)
     else:
@@ -3126,8 +3326,8 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
     if b.get("value") is not None and b["value"] > b["bound"]:
         over = b["value"] - b["bound"] + GATEWAY_BUDGET_MS
         out.append(
-            f"(b): the gateway path's TTFT p95 is {over:.1f} ms over the direct path's in the"
-            " shared windows"
+            f"(b): the gateway path's TTFT p95 is {over:.1f} ms over the direct path's"
+            f"{WITHOUT_OWN_HANDSHAKES} in the shared windows"
         )
     if b.get("not_run"):
         out.append(f"(b) not run: {'; '.join(b['not_run'][:5])}")
@@ -3139,6 +3339,7 @@ def observations(attempt: dict[str, Any], lab: Any) -> list[str]:
         out.append(
             "(c2): the gateway path's time outside the pod round trip (p95) is"
             f" {c2['value'] - c2['direct']:.1f} ms over the direct path's"
+            f"{WITHOUT_OWN_HANDSHAKES}"
         )
     elif c2 and c2.get("not_run"):
         out.append(f"(c2) not run: {'; '.join(c2['not_run'][:5])}")
