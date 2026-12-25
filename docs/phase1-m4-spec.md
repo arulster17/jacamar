@@ -940,7 +940,16 @@ request paid a new connection; it now reads the body to its end (at most 3 s), a
 Lab's future runs keep idle connections 4 s (below uvicorn's 5 s). C10 records each
 path's new connections in each window, the gateway's upstream ones from its connection
 counter, and (r) compares them per pair: both pools start cold, see the same arrivals and
-keep idle connections 60 s. The direct generator is a new process each repetition; the
+keep idle connections 60 s. (Since the gateway's spare connections, contracts §9
+"Transport", the gateway's count includes those it opened ahead, used or not. Modelled for
+these separate windows, the extra count from spares nobody used: 0 to 9 in the 8B's 210 s
+window, 0 to 6 in the 70B's 150 s one. So (r) has less room. The 8B's slack is about 10 and
+the 70B's 6 to 7, so on that count alone no verdict moves in the model. With the direct
+path's own spread included, the same model has (r) missing in 3 of 1,000 70B windows. (r)'s
+text and slack are unchanged: the owner decided on 2026-12-25 to leave (r) as it is, and a
+redesign of C10 decides it (§9 item 42). The guard in the other direction, a direct path that opened far more
+than the gateway, reads only the gateway's connections that a request used: §9 item 42. V8 of
+the shared windows still reads every one: the note under §9 item 37's table.) The direct generator is a new process each repetition; the
 gateway's pool idles out (60 s) during the direct repetition before each gateway one
 (255 + 60 s or 180 + 90 s), and the first gateway repetition follows only the preflight's
 3 streams, one connection. Before the review of 2026-12-05 the order was direct, gateway;
@@ -1035,7 +1044,7 @@ own inputs, in this order:
    pod that does not answer also fails the gateway path's (c)); the direct path's
    like-for-like rules (loop lag p99 above the gateway client's by more than 1 ms, a
    prefix-cache hit share above 2% or the gateway's above the direct path's by more than
-   1 point, the direct path opening more new connections than the gateway + the slack or
+   1 point, the direct path opening more new connections than the gateway's requests used (§9 item 42; until 2026-12-25: than the gateway opened) + the slack or
    more than 0.25 per request; since §9 item 37 these guard c2 and (r) only); a shared window's
    checks that item 37 marks invalid, and those it marks easier when (b) does not miss; the gateway's metrics page not read for a client-side
    reason; a figure a rule needs missing on either path (a new-connection count, a
@@ -1140,6 +1149,15 @@ records, so c2's p95 form cannot be computed; the mean form (client TTFT mean mi
 first-byte mean, gateway minus direct) is 12.15 / 11.13 / 11.16 ms against 10, which is
 not c2's verdict. The FAIL of 24324b4 stands.
 
+*c2 and the gateway's spare connections* (contracts §9 "Transport"). Modelled, not measured:
+under load almost no gateway request waits for a pod handshake any more (one did in 5 of 300
+modelled 70B windows), while the direct test client still pays its own, so c2 should read
+lower than before for the same gateway. On the 70B those handshakes sit at the p95 of c2's
+direct figure (78.8 ms, measured on the stored session, attempt 2 on ac675c6). With the
+gateway's waits taken out of that session, c2 reads -68.7 ms instead of +4.2 (modelled), so
+there it would probably not see a gateway fault smaller than tens of ms. No rule, number or
+verdict changes here; whether c2 should is the owner's decision, not made here.
+
 **What C10 stores.** Beside the report, `c10/c10-<phase>-<UTC>.json.gz` in the
 acceptance directory (mode 0600; not `m4-*.json`, which the verdict reads as reports):
 every repetition's per-request rows on both paths (send, wire, headers, first byte, first
@@ -1216,7 +1234,13 @@ CPU before a paid session. Since 2026-12-09:
   continue the gateway fix work in the test rig, merge nothing." ([PLAN.md](PLAN.md),
   Decisions, row "M4 on release a0f7154 (2026-12-10)"). Since 2026-12-22 that stop, an
   invalid pair included, binds the new work's 8B (the owner; §9 item 34); since 2026-12-24 it
-  reads (b) from the shared window, and "the pair" also means that window (§9 item 37). (a) and
+  reads (b) from the shared window, and "the pair" also means that window (§9 item 37). The
+  stop reads the same quantities as the paid rules, so the gateway's spare connections
+  (contracts §9 "Transport") make it slightly easier too. The 10 ms half: (b) and c2 read
+  lower (modelled), because the gateway hardly waits for handshakes that the direct client
+  pays. The invalid-pair half holds two connection counts: the separate pair's is as strict as
+  without spares again (§9 item 42); the shared window's, V8, still counts every spare and is
+  looser. The other checks of that half do not read connections. (a) and
   (c) need the bare arm: "not measured". With the forms: which attempt they come
   from (`attempt`, from 0), its verdict and invalid reasons; each repetition's loop-lag
   p99, prefix-cache share and mock step clock; since §9 item 37 `shared`, the shared window's
@@ -3676,6 +3700,26 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | V11 | The gateway container's CPU record is complete (the window's docker-stats record, by the gateway windows' rule) | Else, or not recorded: invalid | The product event "the gateway at its CPU limit" | Copied from the gateway windows |
     | V12 | All 3 shared windows ran | A window that did not run (no ready pod): a product event, a miss. A client fault: V4. A count of windows other than 3: (b) not run | Rule (b) needs 3 figures | The existing rule for the other windows |
 
+    *V9 and the gateway's spare connections* (contracts §9 "Transport"). Both pools still
+    start cold. But, modelled and not measured, once 8 gateway requests are open inside the
+    window almost no gateway request waits for a pod handshake (one did in 2 of 300 modelled
+    windows), while the direct client still pays its own, so (b) should read lower than
+    before for the same gateway. V9 does not see this. No rule, number or
+    verdict changes here; whether (b) should is the owner's decision, not made here.
+
+    *V8 and the gateway's spare connections.* V8 gets looser. Spares that no request used are
+    renewed every 60 s while 8 requests are open, and every opening counts, so the gateway's
+    count grows with the window's length. V8 asks whether the direct path opened far more
+    than the gateway. Modelled (300 windows, random arrivals, the measured part), the
+    gateway opens about 50 in the 8B's shared window where it opened about 28 without spares:
+    22 more (15 to 30), against a slack of 19. So the direct path can open about 41 more than
+    that former count before V8 fires, not 19. For a 70B shared window of two 150 s passes at
+    1 request a second a path: about 23 against 18, 5 to 6 more (2 to 11), against a slack of
+    6 to 7. The same guard on the separate pairs reads only the gateway's connections that a
+    request used (item 42). V8 does not: no rule, number or verdict of it changes here.
+    The owner decided on 2026-12-25 to leave V8 as it is; a redesign of C10 decides it (item
+    42).
+
     V3 and V4 keep the hard side the gateway client has today. The price: a crash of the
     test client costs the session, about $2.55 (ESTIMATE).
 
@@ -4144,9 +4188,16 @@ answer recorded in 19 (2026-12-10: the probe pod).
 
     **What changes for rule (b), and by whose decision.** For the 70B too, rule (b) is now read
     from three shared windows. That changes what a pass rule measures, so CLAUDE.md's *The
-    rule* applies (item 36). The operator's reading: the answer's items 1 and 2 are the owner's
-    decision by name that this measures the right thing better; the owner's own yes to the pull
-    request that makes the change, #208, confirms it. The limit's number does not move: 10 ms
+    rule* applies (item 36). The decision is the owner's, in the owner's own words: the
+    answer above, items 1 and 2; the own yes to the pull request that built it (2026-12-25,
+    exact: "#208: yes, merge at head 3f650310 (my own yes)."); and the owner's answer of
+    2026-12-25 on this record. The operator had written, exact:
+    "If you want that sub-bullet to stand on your own words and not on my reading, it is a one-line records change for your yes, or something for the redesign session to settle."
+    The owner, exact:
+    "idk put it on my words and just toss it in with the other stuff u were changing no?"
+    (Until then this passage was, exact: "The operator's reading: the answer's items 1 and 2 are
+    the owner's decision by name that this measures the right thing better; the owner's own yes
+    to the pull request that makes the change, #208, confirms it.") The limit's number does not move: 10 ms
     at p95. The change is fixed before the next run's data exists. Stored verdicts stay as
     recorded: the 70B's FAIL of 2026-12-15 on ac675c6 stands, and the new form cannot be
     computed on it, because that session has no shared window. No other rule, limit, validity
@@ -4259,6 +4310,62 @@ answer recorded in 19 (2026-12-10: the probe pod).
     - "No paid 70B is asked for until the pool is in the release and the lag look has reported"
       (the owner, above). Each paid start still needs the owner's yes, and item 39's other
       preconditions stand.
+
+42. **Decided 2026-12-25, the owner: the connection guard of the separate pairs reads only the
+    gateway's connections that a request used.** From the owner's independent review of PR
+    #210 (the gateway's spare connections, contracts §9 "Transport"), its item 4, exact:
+
+    "4. The spares loosen direct_reopened, the like-for-like guard on c2 and (r) in the separate pairs (m4_c10_judge.py pair_checks), by about 0 to 6 connections, because every spare opening counts as a gateway connection. Fix it in #210, do not only disclose it: count spare openings apart from openings a request used (gateway metric, and the contract if it is named there), and have direct_reopened read only the gateway openings a request used, so the guard is as strict with the spares as without them. My decision, by name: this measures the right thing better. Say in the PR what the guard could and could not catch before and after, with an example. Check whether V8 in the shared windows and rule (r)'s own count should read the same corrected count, and tell me what you find before changing those."
+
+    The rest of this item is the operator's text.
+
+    **The guard.** `direct_reopened` in `pair_checks`: when the direct path opened more new
+    connections than the gateway + max(5, 2% of the requests), its handshakes slowed it, so c2
+    and (r) are easier to pass, and a would-be pass becomes invalid. No number moves: not the 5,
+    the 2% or the 0.25 per request. The change is fixed before the next run's data exists.
+    Stored verdicts stay as recorded: no stored session had spares, so there the two counts are
+    the same.
+
+    **What "used" means (the operator's reading, for the owner's yes).** A connection counts as
+    used when a request is the first to get it, whether the request opened it itself or took a
+    spare, counted at that moment (for one it opened itself, when the TCP connect completes, as
+    the count always was). A spare that no request takes, a renewal or one left over, counts
+    only as a spare opening. With this reading the count is the one the gateway would have had
+    without spares: equal in 1,000 of 1,000 modelled windows for each model and window kind.
+    Not modelled: a request that took a spare ends about 80 ms sooner, which can move a later
+    count by one now and then.
+
+    **Where it is counted.** The gateway's counter
+    `loom_gateway_upstream_used_connections_total` (contracts §9 "Network timing"), read at the
+    window's two edges into each gateway repetition's `upstream_used_in_window`, beside
+    `upstream_new_in_window`, which still counts every opening. A page without that counter
+    makes c2 and (r) invalid, never a pass. A record made before the counter existed is read by
+    its old count.
+
+    **What the guard could and could not catch.** An example with 300 requests a path, so a
+    slack of 6. The gateway's requests used 20 connections, the direct path opened 28: 8 more,
+    not like-for-like.
+
+    | | Gateway's count | Direct path over it | The guard |
+    |---|---|---|---|
+    | Without spares | 20 | 8 | fires |
+    | With spares, before this item: 5 spares nobody used are counted | 25 | 3 | silent: a would-be pass stood |
+    | With spares, after it | 20 | 8 | fires |
+
+    So before, a direct path that opened more than the slack allows could pass unseen, by as
+    many as the spares nobody used: modelled, 0 to 9 in the 8B's 210 s window (its slack is
+    about 10) and 0 to 6 in the 70B's 150 s one. Now it cannot. What the guard still cannot catch, as without spares: a direct path
+    that opened more, but within the slack. What it no longer does: it does not compare what
+    each path opened in all. A gateway that opens far too many spares is seen by (r), which
+    counts every opening, not by this guard.
+
+    **V8 and (r)'s own count: left as they are, by the owner.** Both still read every gateway
+    opening. The operator studied both for the owner; what the spares do to them stands in the
+    notes in §5 ((r)) and under item 37's table (V8), as information. The owner's answer,
+    2026-12-25, exact in part: "Change of plan: C10 is being redesigned in a separate design
+    session" and "so I will not rule on its checks one by one."; and, exact: "#210: item 3: A. Leave V8 and rule (r) as they are; the redesign decides them. Then one reviewer check, CI, and bring #210 back for my own yes."
+    (Its "item 3: A" is about a test of the gateway's log line, not about C10.) So the redesign
+    of C10 decides V8 and (r).
 
 The questions as first asked:
 

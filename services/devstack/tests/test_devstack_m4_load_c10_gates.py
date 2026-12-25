@@ -1072,6 +1072,84 @@ def test_a_missing_like_for_like_figure_is_invalid_never_a_pass(
     assert attempt(500.0, 295.0, reps=reps)["verdict"] == "miss"
 
 
+def spares_reps(used: int | None, unused: int, direct: int) -> list[dict[str, Any]]:
+    """Three pairs of 300 requests a path (a slack of 6): the gateway's requests used `used`
+    new connections and `unused` more were opened ahead for nobody."""
+    out = []
+    for n in range(3):
+        out.append(rep("direct", n, new=direct, requests=300))
+        g = rep("gateway", n, new=(used or 0) + unused, requests=300)
+        g["connections"]["upstream_used_in_window"] = used
+        out.append(g)
+    return out
+
+
+def test_unused_spares_do_not_hide_a_direct_path_that_reopened() -> None:
+    """The owner's decision of 2026-12-25 (spec §9 item 42). The gateway's requests used 20
+    new connections, the direct path opened 28: 8 more, over the slack of 6, so c2 and (r)
+    are not like-for-like and a would-be pass is invalid. Counting the 5 spares nobody used
+    (28 against 25) hid that."""
+    a = attempt(300.0, 295.0, reps=spares_reps(20, 5, 28))
+    assert a["verdict"] == "invalid", a["verdict"]
+    [why, *_] = [r for r in a["invalid_reasons"] if "not like-for-like" in r]
+    assert "opened 28 new connections, the gateway 20 (slack 6)" in why
+    assert judge.direct_reopened("t", 25, 28, 300, 300) == []  # what it read before
+    assert [p["gateway_upstream_used"] for p in a["pairs"]] == [20, 20, 20]
+    assert [p["gateway_upstream_new"] for p in a["pairs"]] == [25, 25, 25]
+
+
+@pytest.mark.parametrize("direct", [14, 20, 26, 27, 60, 76])
+@pytest.mark.parametrize("unused", [1, 3, 6])
+def test_the_guard_gives_the_same_reasons_with_spares_on_and_off(direct: int, unused: int) -> None:
+    def easier(spares: int) -> tuple[list[str], list[str]]:
+        reps = spares_reps(20, spares, direct)
+        out = judge.pair_checks(reps[1], reps[0], rehearsal=False)
+        return out["r_easier"], out["c2_easier"]
+
+    assert easier(unused) == easier(0)
+    assert bool(easier(0)[0]) == (direct > 26)
+
+
+def test_rule_rs_own_count_still_reads_every_opening() -> None:
+    """(r) itself is not changed: a gateway over the direct path by more than the slack is a
+    miss, whoever the openings were for."""
+    reps = spares_reps(20, 6, 19)
+    assert judge.pair_checks(reps[1], reps[0], rehearsal=False)["r_miss"]
+    reps = spares_reps(20, 5, 19)
+    assert not judge.pair_checks(reps[1], reps[0], rehearsal=False)["r_miss"]
+
+
+def test_a_missing_used_count_is_invalid_and_an_older_record_reads_as_before() -> None:
+    a = attempt(300.0, 295.0, reps=spares_reps(None, 20, 20))
+    assert a["verdict"] == "invalid"
+    assert any("that a request used" in r for r in a["invalid_reasons"])
+    old = spares_reps(20, 0, 28)
+    for r in old:
+        r["connections"].pop("upstream_used_in_window", None)
+    out = judge.pair_checks(old[1], old[0], rehearsal=False)
+    assert out["c2_easier"] and out["record"]["gateway_upstream_used"] == 20
+    assert not out["c2_invalid"] and not out["r_invalid"]
+
+
+def test_the_used_count_is_read_from_the_gateways_own_page() -> None:
+    from prometheus_client import generate_latest
+
+    from loom_gateway.metrics import GatewayMetrics
+
+    m = GatewayMetrics()
+    name = load.UPSTREAM_USED_METRIC
+
+    def read() -> float | None:
+        return load._model_counter(generate_latest(m.registry).decode(), name, "m1")
+
+    assert read() == 0.0  # the metric is there, nothing counted yet
+    m.upstream_used_connections.labels("m1").inc(4)
+    m.upstream_used_connections.labels("m2").inc(9)
+    m.upstream_new_connections.labels("m1").inc(7)
+    assert read() == 4.0
+    assert load._model_counter("# another gateway's page\n", name, "m1") is None
+
+
 def test_the_rehearsal_gates_errors_and_reuse_and_records_b() -> None:
     reps = [rep(p, n, lag=30.0 if p == "direct" else 1.0, cached=0.5) for n in range(1)
             for p in ("direct", "gateway")]  # fmt: skip

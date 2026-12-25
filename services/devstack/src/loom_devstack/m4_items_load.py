@@ -364,6 +364,10 @@ SUBSTRING_LEN = 40
 RTT_METRIC = "loom_gateway_upstream_rtt_seconds"
 OVERHEAD_METRIC = "loom_gateway_overhead_seconds"
 UPSTREAM_CONNECT_METRIC = "loom_gateway_upstream_connect_seconds"
+# New connections a request was the first to use: without the unused spare ones, which the
+# connect metric counts too (contracts §9 "Network timing"). The separate pairs' guard
+# `m4_c10_judge.direct_reopened` reads it (spec §9 item 42).
+UPSTREAM_USED_METRIC = "loom_gateway_upstream_used_connections_total"
 CERT_EXPIRY_METRIC = "loom_gateway_client_cert_expiry_seconds"
 # The gateway's per-request upstream phases (wait, headers, first_byte, first_token), from
 # the connection-reuse release on; read by name, "not available" before it.
@@ -1566,6 +1570,19 @@ def _gauge(text: str, name: str) -> float | None:
     return None
 
 
+def _model_counter(text: str, name: str, model: str) -> float | None:
+    """The counter `name` of `model`; 0 before its first count, None when the page does not
+    have the metric at all (its `# TYPE` line is missing: another gateway)."""
+    total: float | None = None
+    for line in text.splitlines():
+        if line == f"# TYPE {name} counter":
+            total = total or 0.0
+        m = _SAMPLE.match(line)
+        if m and m.group(1) == name and f'model="{model}"' in (m.group(2) or ""):
+            total = (total or 0.0) + float(m.group(3))
+    return total
+
+
 def gateway_window(
     ctx: SessionCtx, obs: Observation
 ) -> tuple[dict[str, Any], list[str], list[str]]:
@@ -1574,17 +1591,19 @@ def gateway_window(
     first), the invalid reasons for the count (its page not read for a client-side
     reason) and the product events (§9 Q11, misses): the gateway did not answer its
     metrics page, it restarted (the counter went back), it reloaded its client
-    certificate (the gateway opens a new pool)."""
+    certificate (the gateway opens a new pool). Beside it `upstream_used_in_window`, those
+    of them a request was the first to use (`UPSTREAM_USED_METRIC`), for the pair's guard;
+    None when the gateway's page does not have that counter."""
     start, end = obs.start.get("gateway"), obs.end.get("gateway")
     if start is None or end is None:
         if obs.unanswered:
             return (
-                {"upstream_new_in_window": None},
+                {"upstream_new_in_window": None, "upstream_used_in_window": None},
                 [],
                 [f"the gateway did not answer its metrics page ({obs.unanswered[0]})"],
             )
         return (
-            {"upstream_new_in_window": None},
+            {"upstream_new_in_window": None, "upstream_used_in_window": None},
             ["the gateway's metrics page was not read at a window edge: (r) cannot be counted"],
             [],
         )
@@ -1604,7 +1623,16 @@ def gateway_window(
             "the gateway's client certificate changed in the window (a TLS reload opens a new"
             " connection pool)"
         )
-    return {"upstream_new_in_window": int(new) if new >= 0 else None}, [], product
+    used0, used1 = (_model_counter(t, UPSTREAM_USED_METRIC, ctx.model) for t in (start, end))
+    used = None if used0 is None or used1 is None else used1 - used0
+    return (
+        {
+            "upstream_new_in_window": int(new) if new >= 0 else None,
+            "upstream_used_in_window": int(used) if used is not None and used >= 0 else None,
+        },
+        [],
+        product,
+    )
 
 
 def upstream_timing(

@@ -65,10 +65,10 @@ from loom_gateway.settings import GatewaySettings
 from loom_gateway.upstream_net import (
     READ_HIGH_WATER,
     READ_TURN_BYTES,
-    LoopBackend,
     LoopStream,
     _Conn,
 )
+from loom_gateway.upstream_warm import SpareBackend
 from loom_platform.pricing import Price, cost_micros
 
 pytestmark = [pytest.mark.postgres, pytest.mark.redis]
@@ -77,7 +77,22 @@ MESSAGES = [{"role": "user", "content": "Count."}]
 QWEN = Price(77_000, 77_000, 368_000)  # test_gateway_billing.QWEN: the 8B's price
 PROMPT_TOKENS = 11
 BOUND_S = 20.0  # failure bound for the pod's waits, never a timing check
-BACKENDS = {"loop": LoopBackend, "anyio": httpcore.AnyIOBackend}
+
+
+class AnyIOReference(httpcore.AnyIOBackend):
+    """httpcore's own backend in `SpareBackend`'s place: no spare connections."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.pool: Any = None
+
+    def refill(self, pod: Any) -> None:
+        pass
+
+    async def aclose(self) -> None:
+        pass
+
+
+BACKENDS = {"loop": SpareBackend, "anyio": AnyIOReference}
 BURST_TOKENS = 2000
 BURST_TEXT = 1000  # characters per token: the answer is about 2.4 MB
 
@@ -278,7 +293,7 @@ def _text(objs: list[Any]) -> str:
 async def _stack(
     make_stack: Any, monkeypatch: pytest.MonkeyPatch, backend: str, pod: CutPod, **kw: Any
 ) -> Any:
-    monkeypatch.setattr(routing, "LoopBackend", BACKENDS[backend])
+    monkeypatch.setattr(routing, "SpareBackend", BACKENDS[backend])
     stack = await make_stack(engines=("e2",), ready=False, **kw)
     # The cut pod first, e2 second in line (ties go to the first replica).
     await set_ready(

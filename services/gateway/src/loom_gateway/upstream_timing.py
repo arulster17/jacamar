@@ -6,7 +6,10 @@ Measured beside `loom_gateway_overhead_seconds`, never inside it:
   connection it observes `loom_gateway_upstream_connect_seconds`: phase `tcp` (connect)
   and `tls` (handshake), each from `.started` to its `.complete`. A reused keep-alive
   connection fires neither, and a `.failed` records nothing (a failed handshake still
-  has its `tcp` sample: the connect completed).
+  has its `tcp` sample: the connect completed). A connection opened ahead of its first
+  request (loom_gateway.upstream_warm) was observed when it was opened (`count_connect`),
+  so its first request only marks `UpstreamTiming.opened_ahead`. Either way the request
+  counts once in `loom_gateway_upstream_used_connections_total` (`count_used`).
 - `min_rtt_s` reads the kernel's minimum TCP RTT (Linux `TCP_INFO` min_rtt) of the
   connection that carried a response, for `loom_gateway_upstream_rtt_seconds`. It holds
   no gateway or pod processing time; being a minimum, it is a floor that shows no
@@ -24,6 +27,7 @@ Measured beside `loom_gateway_overhead_seconds`, never inside it:
 
 from __future__ import annotations
 
+import contextlib
 import socket
 import struct
 import sys
@@ -59,8 +63,9 @@ class UpstreamTiming:
     headers_at: float | None = None  # the response's status line and headers were read
     first_byte_at: float | None = None  # the first body bytes arrived
     first_token_at: float | None = None  # a stream's first event with content was read
-    connects: int = 0  # TCP connects this attempt completed (0: a pooled connection)
+    connects: int = 0  # TCP connects this attempt completed (0: pooled, or opened ahead)
     connect_s: float | None = None  # their TCP connect plus TLS handshake time
+    opened_ahead: bool = False  # the first request on a connection opened ahead of it
     min_rtt_s: float | None = None  # `min_rtt_s` of the connection that carried it
     local_port: int | None = None  # that connection's local TCP port (`local_port`)
 
@@ -94,6 +99,28 @@ class FirstByteStream(httpx.AsyncByteStream):
         await self._inner.aclose()
 
 
+def count_connect(
+    metrics: GatewayMetrics, model: str, replica_id: str, phase: str, elapsed: float
+) -> None:
+    """One finished phase (`tcp`, `tls`) of one new connection, whoever opened it: a
+    request (`connect_trace`) or the gateway ahead of one (`upstream_warm`). Never raises."""
+    try:
+        metrics.upstream_connect.labels(model, replica_id, phase).observe(elapsed)
+        if phase == "tcp":
+            metrics.upstream_new_connections.labels(model).inc()
+    except Exception:
+        pass
+
+
+def count_used(metrics: GatewayMetrics, model: str) -> None:
+    """A request got a connection no request had used: one it opened (counted when its TCP
+    connect completes, as in the connect series, so also if the handshake then fails) or one
+    opened ahead that it took. So with spares or without, the same requests give the same
+    count. Never raises."""
+    with contextlib.suppress(Exception):
+        metrics.upstream_used_connections.labels(model).inc()
+
+
 def connect_trace(
     metrics: GatewayMetrics,
     model: str,
@@ -120,12 +147,17 @@ def connect_trace(
             if event == "started":
                 started[phase] = clock()
             elif event == "complete" and phase in started:
-                elapsed = clock() - started.pop(phase)
+                begun = started.pop(phase)
+                if phase == "tcp":
+                    count_used(metrics, model)
+                if getattr(info.get("return_value"), "opened_ahead", False):
+                    if timing is not None:
+                        timing.opened_ahead = True
+                    return
+                elapsed = clock() - begun
                 if timing is not None:
                     timing.connected(phase, elapsed)
-                metrics.upstream_connect.labels(model, replica_id, phase).observe(elapsed)
-                if phase == "tcp":
-                    metrics.upstream_new_connections.labels(model).inc()
+                count_connect(metrics, model, replica_id, phase, elapsed)
             else:
                 started.pop(phase, None)
         except Exception:

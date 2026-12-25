@@ -122,6 +122,7 @@ Settings are `LOOM_*` environment variables, read by `loom_platform.settings.Pla
 | `LOOM_CLOUD` / `LOOM_REGION` | `local` / empty | gateway (usage events) |
 | `LOOM_GATEWAY_CLIENT_CERT` / `_KEY`, `LOOM_POD_CA_CERT` | none | gateway (mTLS to pods; required outside `LOOM_ENV=dev`). *(M3)* Reloaded: the gateway checks the files every 60 s and uses a changed set for new upstream connections (§9). `LOOM_POD_CA_CERT` may hold several CA certificates (old and new during a rollover; any of them is trusted); *(M4-1)* on the box `loom-deploy` renders it from the secrets `pod-ca` and `pod-ca-next` (the trust bundle, `docs/m4-1-ca-rollover-spec.md`), and a change to it alone does not recreate the gateway. The client certificate and key may be the pool manager's combined file (key and certificate in one PEM, in `LOOM_POOLMGR_GATEWAY_CERT_DIR`) |
 | `LOOM_GATEWAY_CERT_CHECK_S` | 60 | *(M3)* gateway: how often (seconds, a positive number) it checks its client certificate file and `LOOM_POD_CA_CERT` for a change and reloads its TLS context for new upstream connections (§9); the checks run before an upstream request and at a metrics scrape, at most this often. Tests use 1 |
+| `LOOM_UPSTREAM_SPARES` | 3 (0 to 3) | gateway: spare connections kept ready to each busy pod (§9 "Transport", Spare connections); 0 turns them off. Any other value stops the gateway at start. On the box it is passed by `loom-deploy`'s own environment (`docs/runbook-platform.md` §6) |
 | `LOOM_CORS_ORIGINS` | `http://localhost:3000` | gateway |
 | `LOOM_REDIS_SOCKET_TIMEOUT_S` / `LOOM_REDIS_CONNECT_TIMEOUT_S` | 2 / 1 | gateway, billing: a frozen or unreachable Redis fails a call within this (gateway: 503 `service_unavailable`, `/ready` 503); billing raises the read timeout to its blocking read + 3 s |
 | `LOOM_SETTLE_SPOOL_PATH` | unset: a per-process temp file; image: `/var/lib/loom-gateway/settle-spool.jsonl` (a volume) | gateway: settles Redis refused, replayed until accepted (§6 "Settle spool"); required outside `LOOM_ENV=dev` |
@@ -1012,12 +1013,68 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
 - **Transport**: `https://<replica url>` (from the pool state), TLS 1.3, HTTP/1.1
   keep-alive only (the client offers no h2, and the proxy only `http/1.1`, below), pooled
   connections: one per concurrent request, kept 60 s idle (`UPSTREAM_KEEPALIVE_S`,
-  `loom_gateway.routing`), below the pod proxy's 75 s, so the gateway always drops an
+  `loom_platform.pod_transport`), below the pod proxy's 75 s, so the gateway always drops an
   idle connection first. A connection goes back to the pool once its response was read
   to the end: a non-streamed body always is, a stream's after its `[DONE]` ("Stream
   reading", End of body). Up to 2048 connections, all of which may be kept idle (httpcore
-  1.0.9 counts every connection, not just idle ones, against the keep-alive cap). HTTP/2
-  is not offered because httpcore treats a connection still in its handshake as able to
+  1.0.9 counts every connection, not just idle ones, against the keep-alive cap).
+  *Spare connections* (`loom_gateway.upstream_warm`): while at least 8 requests to one
+  replica are open (`UPSTREAM_SPARE_START`), the gateway keeps 3 connections to it ready
+  beyond those in use (`UPSTREAM_SPARES`; both in `loom_platform.pod_transport`): idle
+  pooled ones count, and it opens the rest ahead, TCP and TLS done, with no request sent and
+  no pod token. A request that finds no idle connection takes one, and the gateway opens the
+  next at once. An unused one is closed 60 s after it was opened (`UPSTREAM_KEEPALIVE_S`)
+  and replaced only while 8 requests are still open. Below 8 nothing is opened ahead, but
+  the spares a load left behind can still be taken, for at most 60 s after it. So a replica
+  with no traffic for more than 60 s has no connection left and its next request makes a
+  handshake. A spare is used only for the server name and TLS context it was opened with:
+  once a new TLS context has loaded none is opened or kept on the old one (an opening then in
+  its handshake is closed when it completes), and the next request
+  closes those that are left. The trust probe never gets one.
+  Spares, openings in progress and the pool together stay within the 2048. A failed opening
+  fails no request: it logs `upstream spare connection failed` (the fields of `upstream
+  attempt failed`, no request id) and pauses openings to that replica for 10 s; a trust
+  failure (`trust` true: the gateway rejected the pod's certificate) is logged inside a pause
+  too, without making it longer. The pause and the line also come from a
+  spare the pod ended before a request used it (how a pod that refuses the client
+  certificate shows under TLS 1.3), if the gateway finds it so while 8 requests are open or
+  when a request tries to take it; such a pod sends no TLS alert, so that line has `trust` false
+  and only the pod proxy's own log names the refusal. One that nothing looked at before its 60 s were over is
+  closed with no line and no pause. Each step of an opening has the connect timeout of a
+  request (`LOOM_UPSTREAM_CONNECT_TIMEOUT_S`). A fourth new connection needed within one
+  handshake's time is opened by its own request, as before. The numbers, who needs each and
+  where it comes from:
+  - 3: a customer whose request comes at a new peak of open requests, who would otherwise
+    wait for a TCP connect and a TLS handshake. From a model of random arrivals at the 70B's
+    measured load (300 windows): 2 left a request waiting in 48 windows, 3 in 5, 4 in none
+    (at the 8B's load: 62, 3 and none). 4 went over M4's rule (r) in 2 of the 70B's windows,
+    3 in none, if the direct path opens what the gateway did without spares. The setting
+    `LOOM_UPSTREAM_SPARES` (§2) takes 0 to 3, default 3; the gateway refuses to start with
+    anything else, because no more was approved and 4 is what went over rule (r). With 0 the
+    spares are off: nothing is opened ahead, counted or kept, and every request connects as
+    it did before spares existed. Who needs it: the operator, for a way back without a new
+    release if spares misbehave on a real pod, and to rehearse one release with and without
+    them.
+  - 8: mainly the M4 checks that send one request at a time (C11's connection rotation,
+    which expects exactly one new connection; C19's idle time of more than 60 s; the cold
+    start of C10's shared windows; C10's preflight), which must see what they saw before. The
+    cost: a customer at low load, or after a quiet minute, still waits for the first
+    handshakes. A pick, not a measurement: above the 4 streams the gateway's reuse test
+    holds, below the fewest requests open at any measured request of the stored sessions (13
+    on the 8B, 40 on the 70B), which are C10's separate windows, at the full rate. In the
+    8B's shared windows the gateway carries half the rate, and there the load falls below 8
+    at times (modelled: at 2.6% of the measured requests, the fewest open about 5). Spares
+    are then not refilled until 8 are open again; those that are ready stay usable. (The
+    70B's shared windows stay above 8, modelled: fewest 10.) Spares that are always ready would serve low load too, but
+    they need changes to C11, C19 and the shared windows' cold start, which are the owner's
+    to decide.
+  - 60 s: the gateway, which must close first (the pod proxy's 75 s start at the handshake).
+    Copied from the idle time above.
+  - 10 s: a pod that refuses handshakes, so that the gateway does not open three more at
+    every request. Copied from the gateway's pause for a replica that failed a request
+    (`replica_penalty_s`).
+
+  HTTP/2 is not offered because httpcore treats a connection still in its handshake as able to
   carry more requests when h2 might be negotiated: requests then queue behind that one
   handshake, and one slow handshake delays all of them *(M4)*.
   Reuse has one exposure a new connection does not: a pooled connection whose pod is
@@ -1045,7 +1102,12 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   e.g. a request line with `upstream_new_connection: true` after the change, by leaving
   the model's gateway traffic idle for more than `UPSTREAM_KEEPALIVE_S` (60 s) first. The
   same holds for a test that wants new gateway-to-pod connections on purpose (C11's
-  route sampling): the gateway has no control that closes its pool. Client certificate
+  route sampling): the gateway has no control that closes its pool. Spare connections
+  change neither recipe: every spare is gone 60 s after the last moment 8 requests were open,
+  and one left over from a load costs C11 one more hang-up, as an idle pooled connection
+  does. But under load, and for up to 60 s after it, a request may use a connection opened
+  ahead of it, and a handshake may have no request line
+  (`loom_gateway_upstream_connect_seconds` still counts it). Client certificate
   `LOOM_GATEWAY_CLIENT_CERT` / `_KEY`; the server certificate must chain to `LOOM_POD_CA_CERT` and name
   `replica.server_name` (the pod id; `mock-pod-1` in M1).
 - **Client certificate rotation and CA bundle** *(M3)*: the pool manager issues the
@@ -1078,7 +1140,8 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   minimum again, so long-lived connections weigh more and pull its percentiles down. For
   per-connection samples use the request log's `upstream_min_rtt_us` with
   `upstream_local_port` ("Per-request upstream timing", below), one per connection. `loom_gateway_upstream_connect_seconds{model, replica, phase}`
-  covers new connections only: `tcp` is the TCP connect (one round trip, plus DNS when
+  covers new connections only, those opened ahead included ("Transport", Spare connections;
+  counted once, when they are opened): `tcp` is the TCP connect (one round trip, plus DNS when
   the replica host is a name; not on RunPod, where it is an IP), `tls` the TLS 1.3
   handshake (one round trip plus handshake crypto). Both are wall time on the gateway's
   event loop (`upstream_timing.py`, `connect_trace`), so they also hold the loop's delay;
@@ -1089,10 +1152,13 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   count is the number of TCP connects, those whose handshake then failed included, and
   on an https replica `tcp` count minus `tls` count is the handshakes that failed or
   were cancelled on the gateway's side (server certificate or name, deadline,
-  disconnect). A pod that rejects the gateway's client certificate fails after the
+  disconnect; for a connection opened ahead, its connect timeout or the gateway closing its
+  spares). A pod that rejects the gateway's client certificate fails after the
   handshake (in TLS 1.3 the gateway gets the pod's alert on its first read): its connect
   records both samples, and the failure shows only in
-  `loom_gateway_upstream_failures_total`. A failed `_send` counts there; a failed
+  `loom_gateway_upstream_failures_total`; for a connection opened ahead it shows in no
+  counter, only in the `upstream spare connection failed` line ("Transport", Spare
+  connections, which says when there is one). A failed `_send` counts there; a failed
   `/tokenize` does not (the engine's 400 stands). Off Linux the RTT series is absent,
   never 0. Relay check, read at low load (before the load window, or from the fastest
   `tls` samples, never p50 under load): `tls` minus RTT well above a few ms suggests the
@@ -1101,7 +1167,16 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   replicas that left (`Router.pool`, `GatewayMetrics.forget_replicas`). A request still
   in flight on a dropped replica can add its series back; the next pool change drops it
   again. `loom_gateway_upstream_new_connections_total{model}` counts the same TCP
-  connects per model, without the replica label, so pool changes never remove it.
+  connects per model, connections opened ahead included, without the replica label, so pool
+  changes never remove it. Two more counters, also per
+  model; a connection opened ahead that a request took counts in both.
+  `loom_gateway_upstream_spare_openings_total{model}`: the connections opened ahead, whether
+  a request then used them or not. `loom_gateway_upstream_used_connections_total{model}`: the
+  connections a request was the first to use, those it opened itself (counted when the TCP
+  connect completes, so also if the handshake then fails) and those opened ahead that it took
+  (counted when it takes one). So the same requests give the same used count with spares or
+  without, and a spare nobody took (a renewal, one left over) counts only as a spare opening.
+  M4's guard on its separate pairs reads the used count (`docs/phase1-m4-spec.md` §9 item 42).
   - **Per-request upstream timing** *(M4)*: once a request was dispatched, its `request`
     log line carries the fields below, present (null when not known) unless computing
     them failed (then all are absent and `upstream timing fields failed` is logged at
@@ -1128,9 +1203,12 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
       upstream_first_token_ms)` is the gateway's time from reading the first token to
       sending it.
     - `upstream_connect_ms`: TCP connect plus TLS handshake of this attempt's new
-      connection, null on a pooled one. `upstream_new_connection`: whether this attempt
-      opened one. `upstream_connects`: TCP connects the whole request made (every
-      attempt and the context fit's `/tokenize`).
+      connection, null on a pooled one and on one opened ahead. `upstream_new_connection`:
+      whether this attempt opened one (false on one opened ahead). `upstream_opened_ahead`:
+      whether this attempt was the first on a connection the gateway had opened ahead
+      ("Transport", Spare connections). `upstream_connects`: TCP connects the whole request
+      made (every attempt and the context fit's `/tokenize`; those opened ahead are not the
+      request's).
     - `upstream_min_rtt_us`: the kernel min_rtt (µs, `TCP_INFO`'s own unit) of this
       attempt's connection, as the RTT histogram reads it; null off Linux. It is a
       windowed minimum (Linux keeps it over `tcp_min_rtt_wlen`, 300 s by default), read
@@ -1139,8 +1217,9 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
       above).
     - `upstream_local_port`: the local TCP port of this attempt's connection, which tells
       the connections apart among those open at the same time (a port can come back on a
-      later connection, whose first request then has `upstream_new_connection: true`).
-      Group by it (split at each `upstream_new_connection: true`) for per-connection
+      later connection, whose first request then has `upstream_new_connection: true` or
+      `upstream_opened_ahead: true`). Group by it (split at each line where either is true)
+      for per-connection
       figures, such as one min_rtt per connection; null where the socket cannot be read.
     `loom_gateway_upstream_phase_seconds{model, stream, phase}` (phase `wait`, `headers`,
     `first_byte`, `first_token`, as the fields above) is for dashboards and window

@@ -1446,7 +1446,16 @@ def pair_checks(gw: dict[str, Any], direct: dict[str, Any], *, rehearsal: bool) 
             f"connection reuse (rep {rep}): the gateway opened {g_new:g} new upstream"
             f" connections, the direct path {d_new:g} (slack {slack})"
         )
-    easier = direct_reopened(f"rep {rep}", g_new, d_new, g_req, d_req)
+    # The guard reads the gateway's openings a request used (the owner's decision by name,
+    # 2026-12-25, spec §9 item 42): a spare no request took must not hide what the direct
+    # path opened more. A record made before the count existed has no such key and no spares.
+    g_used = gc.get("upstream_used_in_window", g_new)
+    record["gateway_upstream_used"] = g_used
+    if not _num(g_used) and _num(g_new):
+        why = f"rep {rep}: no count of the gateway's upstream connections that a request used"
+        out["r_invalid"].append(why)
+        out["c2_invalid"].append(why)
+    easier = direct_reopened(f"rep {rep}", g_used, d_new, g_req, d_req)
     out["r_easier"] += easier
     out["c2_easier"] += easier  # handshakes slow the direct path
     ttft_g, ttft_d = gw.get("ttft_p95_ms"), direct.get("ttft_p95_ms")
@@ -1471,7 +1480,9 @@ def pair_checks(gw: dict[str, Any], direct: dict[str, Any], *, rehearsal: bool) 
 def direct_reopened(tag: str, g_new: Any, d_new: Any, g_req: int, d_req: int) -> list[str]:
     """The direct path opened more new connections than the gateway by more than the slack,
     or on more than `DIRECT_NEW_CONN_MAX` of its requests: handshakes slow it, so a rule
-    that compares the gateway path with it is easier to pass."""
+    that compares the gateway path with it is easier to pass. `g_new`: in a separate pair
+    the gateway's connections that a request used (`pair_checks`); in a shared window, V8,
+    every one it opened (`shared_checks`)."""
     out: list[str] = []
     if not isinstance(d_new, int | float):
         return out

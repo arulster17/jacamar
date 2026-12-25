@@ -7,6 +7,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from loom_platform.pod_transport import UPSTREAM_SPARES
 from loom_platform.settings import PlatformSettings
 
 # The Retry-After of a request to a cold model whose pool hash says nothing better, for
@@ -55,6 +56,14 @@ class GatewaySettings(PlatformSettings):
     upstream_connect_timeout_s: Annotated[float, Field(gt=0)] = 5.0
     # A replica that failed is tried last for this long.
     replica_penalty_s: Annotated[float, Field(ge=0)] = 10.0
+
+    # Spare connections kept ready to each busy pod (contracts §9 "Transport"); 0: none, and
+    # connections are opened as they were before spares existed. Who needs it: the operator,
+    # to turn the spares off without a new release if they misbehave on a real pod, and to
+    # rehearse one release with and without them. The default is the contract's number, and
+    # also the most allowed: more was never approved, and 4 went over M4's rule (r) in the
+    # model that gave 3.
+    upstream_spares: Annotated[int, Field(ge=0, le=UPSTREAM_SPARES)] = UPSTREAM_SPARES
 
     # Shutdown (SIGTERM, contracts §6 "Shutdown"): in-flight requests get this long to
     # finish on their own; then open streams are cut (an error chunk and [DONE], billed

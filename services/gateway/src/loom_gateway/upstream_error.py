@@ -19,8 +19,9 @@ same as a refused connection (`httpx.ConnectError` around `ConnectionRefusedErro
 - `tls_reason`: OpenSSL's reason code (`CERTIFICATE_VERIFY_FAILED`,
   `TLSV1_ALERT_UNKNOWN_CA`, ...), else `null`.
 - `trust`: `true` when the failure is a trust failure: `verify_failed`, a certificate or
-  CA alert, or any of B20's trust markers in the reason. A CloudWatch filter matches it
-  as `{ $.msg = "upstream attempt failed" && $.trust IS TRUE }`.
+  CA alert, or any of B20's trust markers in the reason. The runbook's CloudWatch
+  filter reads it (`$.trust IS TRUE`), on these lines and on the `upstream spare
+  connection failed` lines (`loom_gateway.upstream_warm`), which carry the same fields.
 
 Only the standard library: no gateway state, so it is tested on its own.
 """

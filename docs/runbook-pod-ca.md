@@ -237,7 +237,7 @@ The scan:
   1. The trust filter, this filter pattern:
 
      ```
-     { $.msg = "upstream attempt failed" && $.trust IS TRUE }
+     { ($.msg = "upstream attempt failed" || $.msg = "upstream spare connection failed") && $.trust IS TRUE }
      ```
 
      Every event it finds must have `"probe":true`; one with `"probe":false` is a trust
@@ -250,7 +250,7 @@ The scan:
      event is a trust failure.
 
   Also list, with their step and cause, the events of
-  `{ $.msg = "upstream attempt failed" && ($.tls = "peer_alert" || $.tls = "tls_error") }`
+  `{ ($.msg = "upstream attempt failed" || $.msg = "upstream spare connection failed") && ($.tls = "peer_alert" || $.tls = "tls_error") }`
   (TLS failures that are not trust failures, e.g. a pod dying mid-handshake in a
   recreate window). A release without the change logs no `trust` field: the trust filter
   finds nothing and the probe below leaves no line, so the scan is invalid, never 0.
@@ -519,7 +519,7 @@ above:
    ids alive then (`ls /var/lib/loom/poolmgr/pods`), and that
    `/var/lib/loom/poolmgr/pod-logs` exists or is empty of files from the window.
 2. After each step's gate: the gateway half's two searches over the gateway's stream,
-   the trust filter (`{ $.msg = "upstream attempt failed" && $.trust IS TRUE }`) and each
+   the trust filter ("Trust scan, every rollover", the gateway half's first search) and each
    of the four raw markers, then the manager's markers and the whole log group's, over
    the window, as in "Trust scan, every rollover". Nothing needs to be copied from the
    pods before the next apply: the archive keeps what a recreate removes. The scan is

@@ -64,6 +64,7 @@ from loom_gateway.upstream_timing import (
     local_port,
     min_rtt_s,
 )
+from loom_gateway.upstream_warm import POD_EXTENSION, PodRef
 from loom_platform import errors
 from loom_platform.auth import AuthRecord
 from loom_platform.errors import ApiError
@@ -399,6 +400,7 @@ class Proxy:
             "first_token_sent_ms": None if ttft_s is None else round(ttft_s * 1000, 3),
             "upstream_connect_ms": None if t.connect_s is None else round(t.connect_s * 1000, 3),
             "upstream_new_connection": t.connects > 0,
+            "upstream_opened_ahead": t.opened_ahead,
             "upstream_connects": sum(a.connects for a in ctx.attempts),
             "upstream_min_rtt_us": None if t.min_rtt_s is None else round(t.min_rtt_s * 1e6),
             "upstream_local_port": t.local_port,
@@ -458,12 +460,14 @@ class Proxy:
     def _upstream_extensions(
         self, ctx: RequestCtx, replica: Replica, timing: UpstreamTiming
     ) -> dict[str, Any]:
-        """Per upstream request: the server name to check, and the trace that times a
-        new connection's TCP connect and TLS handshake and stamps `timing`
-        (loom_gateway.upstream_timing)."""
+        """Per upstream request: the server name to check, the trace that times a new
+        connection's TCP connect and TLS handshake and stamps `timing`
+        (loom_gateway.upstream_timing), and the pod it counts for
+        (loom_gateway.upstream_warm)."""
         return {
             "sni_hostname": replica.server_name,
             "trace": connect_trace(self.metrics, ctx.model_id, replica.id, timing=timing),
+            POD_EXTENSION: PodRef(self.metrics, ctx.model_id, replica.id),
         }
 
     async def _send_fitting(

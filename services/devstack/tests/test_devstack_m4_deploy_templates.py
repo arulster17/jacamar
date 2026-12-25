@@ -143,7 +143,10 @@ def passed_through(svc: dict[str, Any]) -> set[str]:
 
 def test_compose_takes_exactly_the_serving_variables_by_name() -> None:
     svcs = services()
-    assert passed_through(svcs["gateway"]) == {"LOOM_CLOUD"}
+    # LOOM_UPSTREAM_SPARES is the operator's, no mode's: loom-deploy must leave it in the
+    # environment it runs compose with (it strips SERVING_ENV's names).
+    assert passed_through(svcs["gateway"]) == {"LOOM_CLOUD", "LOOM_UPSTREAM_SPARES"}
+    assert "LOOM_UPSTREAM_SPARES" not in deploy.SERVING_ENV
     assert passed_through(svcs["poolmgr"]) == set(deploy.SERVING_ENV) - {"LOOM_CLOUD"}
     for name, svc in svcs.items():
         if name not in ("gateway", "poolmgr"):

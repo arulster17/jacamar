@@ -83,7 +83,8 @@ completions, keys and headers are never logged. Each dispatched request's `reque
 also has the upstream timing (contracts §9 "Network timing"): `pre_dispatch_ms`,
 `upstream_sent_ms`, `upstream_wait_ms`, `upstream_headers_ms`, `upstream_first_byte_ms`,
 `upstream_first_token_ms`, `first_token_sent_ms`, `upstream_connect_ms`,
-`upstream_new_connection`, `upstream_connects`, `upstream_min_rtt_us` and
+`upstream_new_connection`, `upstream_opened_ahead`, `upstream_connects`,
+`upstream_min_rtt_us` and
 `upstream_local_port` (which connection carried it); gated figures are computed from
 these, not from the matching histograms.
 
@@ -93,13 +94,23 @@ so that a rejected pod certificate reads differently from a refused connection
 (`loom_gateway/upstream_error.py`): `reason` (the message and what it wraps, at most 600
 characters, the pod token and raw protocol bytes cut out), `tls` (`verify_failed`,
 `peer_alert`, `tls_error` or null), `tls_reason` (OpenSSL's code), `trust` (a trust
-failure) and `probe` (false). A pod CA rollover's trust scan filters CloudWatch with
-`{ $.msg = "upstream attempt failed" && $.trust IS TRUE }`. Its positive control is the
+failure) and `probe` (false). A failed opening of a spare connection (below) logs
+`upstream spare connection failed` with the same fields but `request_id`. A pod CA
+rollover's trust scan filters CloudWatch for both messages with `$.trust IS TRUE`
+(`docs/runbook-pod-ca.md`). Its positive control is the
 trust probe (`loom_gateway/trust_probe.py`): a file `trust-probe` holding
 `{"url": "https://<host>[:port]/...", "server_name": "<name>"}` in the settle spool's
 directory makes the gateway send one GET through its upstream client (pod TLS context, no
 pod token) and log the result as the same line with `replica` `trust-probe` and `probe`
 true (`docs/runbook-pod-ca.md`, "Trust scan, every rollover").
+
+Connections to a pod are pooled and kept 60 s idle. While at least 8 requests to a replica
+are open, the gateway also keeps 3 connections to it ready beyond those in use, opened
+ahead (TCP and TLS, no request, no pod token), so a request at a new peak of load does not
+wait for a handshake; below 8 it opens nothing ahead. A failed opening fails no request and
+pauses openings to that replica for 10 s (`loom_gateway/upstream_warm.py`; the numbers in
+`loom_platform/pod_transport.py`; contracts §9 "Transport", Spare connections).
+`LOOM_UPSTREAM_SPARES` (0 to 3, default 3) sets the number; 0 turns the spares off.
 
 ## Tests
 

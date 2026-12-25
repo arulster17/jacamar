@@ -97,6 +97,10 @@ services:
       # Serving mode (compose.env): `runpod` in m4-* (usage events carry it); unset in m3,
       # so the default `local`.
       LOOM_CLOUD:
+      # The spare connections' off switch (contracts §2, §9): `0` turns them off. Not a serving
+      # variable: it comes from loom-deploy's own environment, for that apply only
+      # (docs/runbook-platform.md §6). Unset: the gateway's default, 3.
+      LOOM_UPSTREAM_SPARES:
       # One PEM with key and certificate, written by the pool manager and rotated daily
       # (§7); the pod CA bundle is a secret file (the old and the new CA during a rollover).
       LOOM_GATEWAY_CLIENT_CERT: /var/lib/loom-gateway-cert/loom-gateway.pem

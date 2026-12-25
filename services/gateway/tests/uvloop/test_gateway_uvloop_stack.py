@@ -22,6 +22,9 @@ conftest). Each still runs on asyncio in its own module.
   not; the trust probe and its positive control (test_gateway_b20_tls_reason.py).
 - Connection reuse and the request log's upstream timing fields, through the fake engine
   and the real pod proxy; the drain after [DONE] (test_gateway_m4_conn_reuse.py).
+- Spare connections to a busy pod: bursts through the gateway and the real pod proxy, the
+  behaviour below 8 open requests, and every failure (test_gateway_pod_spares.py,
+  test_gateway_pod_spares_faults.py).
 """
 
 from __future__ import annotations
@@ -57,6 +60,35 @@ from test_gateway_m4_conn_reuse import (  # noqa: F401
     test_request_log_has_upstream_timing,
     test_sequential_streams_reuse_one_upstream_connection,
     test_streams_through_the_real_pod_proxy_reuse_one_connection,
+)
+from test_gateway_pod_spares import (  # noqa: F401
+    test_a_fourth_request_at_once_opens_its_own,
+    test_a_hang_up_is_followed_by_exactly_one_new_connection,
+    test_a_request_that_takes_an_idle_connection_leaves_the_stock_full,
+    test_after_an_idle_life_nothing_is_left_and_the_next_request_connects,
+    test_below_8_open_requests_nothing_is_opened_ahead,
+    test_bursts_at_a_new_peak_find_their_connections_open,
+    test_bursts_through_the_gateway_and_the_real_pod_proxy,
+    test_left_over_spares_serve_the_first_requests_after_a_load,
+    test_the_trust_probe_gets_no_spare_and_is_not_counted,
+    test_with_the_spares_off_every_burst_request_connects_for_itself,
+)
+from test_gateway_pod_spares_faults import (  # noqa: F401
+    test_a_failed_opening_fails_no_request,
+    test_a_new_client_certificate_closes_the_old_spares_at_once,
+    test_a_new_pod_at_the_same_address_never_gets_the_old_pods_spare,
+    test_a_pod_that_refuses_the_client_certificate_pauses_the_openings,
+    test_a_request_below_8_that_finds_an_ended_spare_logs_it,
+    test_a_spare_the_pod_closed_is_dropped_and_the_next_is_used,
+    test_a_stop_during_an_opening_leaves_nothing,
+    test_a_stop_with_spares_ready_closes_them,
+    test_a_trust_failure_inside_a_pause_is_logged_and_does_not_extend_it,
+    test_an_ended_spare_nobody_looked_at_expires_with_no_line,
+    test_an_opening_in_its_handshake_across_a_reload_is_dropped,
+    test_an_untrusted_pod_certificate_is_found_by_the_runbooks_filter,
+    test_nothing_is_opened_on_a_replaced_certificate,
+    test_the_load_falls_during_an_opening,
+    test_when_every_spare_was_closed_the_request_opens_its_own,
 )
 from test_gateway_upstream_cuts import (  # noqa: F401
     test_a_burst_to_a_client_that_reads_is_not_cut,

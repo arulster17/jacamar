@@ -242,6 +242,8 @@ class LoopStream(AsyncNetworkStream):
     def __init__(self, conn: _Conn, raw: asyncio.Transport) -> None:
         self._conn = conn
         self._raw = raw  # the TCP transport, under TLS once it started
+        # Opened before a request needed it (loom_gateway.upstream_warm).
+        self.opened_ahead = False
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:  # noqa: ASYNC109
         c = self._conn
@@ -271,6 +273,18 @@ class LoopStream(AsyncNetworkStream):
         if error is not None:
             raise ReadError(error) from error
         return b""
+
+    def ended(self) -> BaseException | None:
+        """Why a connection no request has used yet can take none, as far as the loop has
+        seen (`is_readable` also asks the kernel); None while it is open and silent."""
+        c = self._conn
+        if c.error is not None:
+            return ReadError(c.error)
+        if c.size:
+            return ConnectionError("the pod sent data before any request")
+        if c.eof or c.lost:
+            return ConnectionError("the pod closed the connection before any request")
+        return None
 
     async def write(self, buffer: bytes, timeout: float | None = None) -> None:  # noqa: ASYNC109
         if not buffer:
