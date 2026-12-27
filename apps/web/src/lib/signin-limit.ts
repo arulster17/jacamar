@@ -90,21 +90,36 @@ function timeout(ms: number): Promise<never> {
  * Counts this send and says whether it is within both limits. If the store fails or
  * does not answer within `timeoutMs`, the send is allowed (fail open, with a warning):
  * a Redis outage must not lock everyone out of signing in.
+ *
+ * F33: The IP limit is checked first. Only when the IP allows the send is the email
+ * counter incremented and checked. This way an IP-blocked send does not consume the
+ * victim email address's quota.
  */
 export async function checkSigninLimit(store: CounterStore, input: SigninLimitInput): Promise<SigninVerdict> {
   const limits = input.limits ?? DEFAULT_SIGNIN_LIMITS;
   const keys = signinLimitKeys(input.email, input.ip, limits.windowS, input.nowMs ?? Date.now(), input.secret);
-  let counts: number[];
+  const ms = input.timeoutMs ?? 1500;
   try {
-    counts = await Promise.race([store.incr([keys.email, keys.ip], limits.windowS), timeout(input.timeoutMs ?? 1500)]);
+    // One overall timeout wraps both round trips.
+    const result = await Promise.race([
+      (async (): Promise<SigninVerdict> => {
+        // 1. Increment and check the IP key first.
+        const [ipCount] = await store.incr([keys.ip], limits.windowS);
+        if (ipCount > limits.ipLimit) return { allowed: false, reason: "ip" };
+
+        // 2. Only if the IP allows, increment and check the email key.
+        const [emailCount] = await store.incr([keys.email], limits.windowS);
+        if (emailCount > limits.emailLimit) return { allowed: false, reason: "email" };
+
+        return { allowed: true };
+      })(),
+      timeout(ms),
+    ]);
+    return result;
   } catch (e) {
     (input.warn ?? console.warn)(
       `sign-in rate limit unavailable, allowing the email: ${e instanceof Error ? e.message : "error"}`,
     );
     return { allowed: true, failedOpen: true };
   }
-  const [emailCount, ipCount] = counts;
-  if (emailCount > limits.emailLimit) return { allowed: false, reason: "email" };
-  if (ipCount > limits.ipLimit) return { allowed: false, reason: "ip" };
-  return { allowed: true };
 }

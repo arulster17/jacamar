@@ -80,8 +80,13 @@ export function authConfig(env: Env = process.env): NextAuthConfig {
       session({ session, user }) {
         // Only the id is trusted from here; role and org are re-read per request
         // (src/lib/session.ts). Role is exposed for display.
+        // F32: return only the fields clients need. Do NOT spread session (which
+        // includes sessionToken) or session.user (which may include extra DB columns).
         const role: UserRole = (user as { role?: string }).role === "admin" ? "admin" : "user";
-        return { ...session, user: { ...session.user, id: user.id, email: user.email, role } };
+        return {
+          expires: session.expires,
+          user: { id: user.id, email: user.email, name: session.user?.name, image: session.user?.image, role },
+        };
       },
     },
     events: {

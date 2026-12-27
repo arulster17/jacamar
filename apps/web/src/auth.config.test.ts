@@ -18,3 +18,36 @@ describe("sign-in providers", () => {
     ]);
   });
 });
+
+// F32: the session callback must not leak the raw session token or any extra fields.
+describe("session callback does not leak the session token", () => {
+  it("returns only user and expires, with no session token anywhere", () => {
+    const config = authConfig({});
+    const cb = config.callbacks!.session!;
+    // Fake session object with a sessionToken field (Auth.js puts it there internally).
+    const fakeSession = {
+      sessionToken: "secret-token-abc",
+      expires: new Date("2027-01-01").toISOString(),
+      user: {
+        id: "user-1",
+        email: "alice@example.com",
+        name: "Alice",
+        image: "https://example.com/alice.png",
+        extraDangerous: "should-not-appear",
+      },
+    };
+    const fakeUser = { id: "user-1", email: "alice@example.com", role: "user" };
+    // The callback signature in Auth.js: { session, user }. Cast to satisfy the type.
+    const result = cb({ session: fakeSession as any, user: fakeUser as any, token: {} as any, trigger: "update", newSession: undefined });
+    const json = JSON.stringify(result);
+
+    // 1. The raw session token must not appear anywhere in the result.
+    expect(json).not.toContain("secret-token-abc");
+
+    // 2. Top-level keys are exactly 'user' and 'expires'.
+    expect(Object.keys(result as any).sort()).toEqual(["expires", "user"]);
+
+    // 3. The user keys are exactly id, email, name, image, role.
+    expect(Object.keys((result as any).user).sort()).toEqual(["email", "id", "image", "name", "role"]);
+  });
+});

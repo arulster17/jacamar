@@ -129,7 +129,10 @@ describe("checkSigninLimit", () => {
   it("asks the store to expire the keys after one window", async () => {
     const incr = vi.fn(async (keys: string[]) => keys.map(() => 1));
     await check({ incr }, "a@example.com", "x", T0, { limits: { emailLimit: 5, ipLimit: 20, windowS: 120 } });
-    expect(incr).toHaveBeenCalledWith([expect.stringContaining(":email:"), expect.stringContaining(":ip:")], 120);
+    // F33: two separate incr calls now -- IP first, then email (only when IP allows).
+    expect(incr).toHaveBeenCalledTimes(2);
+    expect(incr).toHaveBeenNthCalledWith(1, [expect.stringContaining(":ip:")], 120);
+    expect(incr).toHaveBeenNthCalledWith(2, [expect.stringContaining(":email:")], 120);
   });
 
   it("fails open, with a warning, when the store errors", async () => {
@@ -147,5 +150,24 @@ describe("checkSigninLimit", () => {
     expect(await check(store, "a@example.com", "x", T0, { warn, timeoutMs: 50 })).toEqual({ allowed: true, failedOpen: true });
     expect(Date.now() - started).toBeLessThan(1000);
     expect(warn).toHaveBeenCalledOnce();
+  });
+
+  // F33: an IP-refused send must NOT consume the victim email's limit.
+  it("does not count against the email limit when the IP limit refused the send", async () => {
+    const store = memoryStore();
+    // 1. Use up 20 sends from IP "10.0.0.1" (the default ipLimit).
+    for (let i = 0; i < 20; i++) {
+      expect((await check(store, `filler${i}@example.com`, "10.0.0.1")).allowed).toBe(true);
+    }
+    // 2. Try 5 more from "10.0.0.1" for email "victim@example.com" -- all refused (IP).
+    for (let i = 0; i < 5; i++) {
+      const v = await check(store, "victim@example.com", "10.0.0.1");
+      expect(v).toEqual({ allowed: false, reason: "ip" });
+    }
+    // 3. One send for "victim@example.com" from a DIFFERENT IP "10.0.0.2" -- must be allowed.
+    //    If the email counter was incremented on the IP-refused sends, the victim would be
+    //    locked out even from a clean IP.
+    const victimFromCleanIp = await check(store, "victim@example.com", "10.0.0.2");
+    expect(victimFromCleanIp).toEqual({ allowed: true });
   });
 });
