@@ -31,10 +31,10 @@ def libpq_url(url: str) -> str:
     if not sep:
         if "=" in url:
             return url
-        raise ValueError(f"not a database URL: {url!r}")
+        raise ValueError("not a database URL (no '://' and not a conninfo string)")
     base = scheme.split("+", 1)[0]
     if base not in ("postgresql", "postgres"):
-        raise ValueError(f"not a Postgres URL: {url!r}")
+        raise ValueError("not a Postgres URL (expected postgresql:// or postgres://)")
     return f"postgresql://{rest}"
 
 

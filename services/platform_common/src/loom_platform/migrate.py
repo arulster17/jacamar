@@ -322,6 +322,8 @@ def main(argv: list[str] | None = None) -> None:
             print(f"runtime login {login} ready (member of {group})")
     except MigrationError as e:
         raise SystemExit(f"loom-migrate: {e}") from None
+    except psycopg.Error:
+        raise SystemExit("loom-migrate: database connection failed") from None
     if not done:
         print("up to date")
 

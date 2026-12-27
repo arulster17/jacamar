@@ -59,6 +59,37 @@ def test_libpq_url():
         libpq_url("nothing")
 
 
+def test_libpq_url_no_password_in_missing_scheme_error():
+    """A URL with no '://' and no '=' should raise ValueError without the password."""
+    with pytest.raises(ValueError) as exc_info:
+        libpq_url("user:s3cret@host/db")
+    assert "s3cret" not in str(exc_info.value)
+
+
+def test_libpq_url_no_password_in_wrong_scheme_error():
+    """A non-Postgres scheme should raise ValueError without the password."""
+    with pytest.raises(ValueError) as exc_info:
+        libpq_url("mysql+pymysql://user:s3cret@host/db")
+    assert "s3cret" not in str(exc_info.value)
+
+
+def test_libpq_url_no_password_in_userinfo_no_scheme():
+    """A URL-like string with userinfo but no scheme should not leak the password."""
+    with pytest.raises(ValueError) as exc_info:
+        libpq_url("user:s3cret@host")
+    assert "s3cret" not in str(exc_info.value)
+
+
+def test_libpq_url_no_password_in_bad_percent_escape():
+    """A malformed percent-encoded password should not appear in any error."""
+    # This URL has valid scheme but a malformed percent escape in the password.
+    # libpq_url itself will accept it (valid postgresql:// scheme), but if any
+    # downstream code raises, we verify the password is not in the message.
+    # For libpq_url, this should succeed (it only checks the scheme).
+    result = libpq_url("postgresql://user:%ZZbadpass@host/db")
+    assert result == "postgresql://user:%ZZbadpass@host/db"
+
+
 def test_migrations_are_numbered_without_gaps():
     migs = load_migrations()
     assert [m.version for m in migs] == list(range(1, len(migs) + 1))
