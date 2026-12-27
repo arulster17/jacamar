@@ -115,6 +115,7 @@ Settings are `LOOM_*` environment variables, read by `loom_platform.settings.Pla
 | `LOOM_TIMEOUT_BILL_TOKENS_PER_S` | 10 | gateway: tokens per second per sequence billed for a non-streaming request cut at the timeout (§6 "Shutdown"); 0 bills nothing |
 | `LOOM_SETTLE_REPLAY_WINDOW_S` | 3600 | gateway: the `done:` marker lives the reservation TTL plus this; a spooled settle replayed within it is refused as a repeat by the marker (§6 "Settle spool") |
 | `LOOM_MAX_BODY_BYTES` | 1048576 | gateway (413 above) |
+| `LOOM_BODY_READ_TIMEOUT_S` | 30 | gateway: seconds to wait for the full body after auth; 408 `request_timeout` when exceeded (§8) |
 | `LOOM_MAX_TOKENS_CAP` | 16384 | gateway |
 | `LOOM_DEFAULT_KEY_RPM` / `_TPM` / `_CONCURRENCY` | 60 / 200000 / 8 | gateway |
 | `LOOM_DEFAULT_ORG_RPM` / `_TPM` / `_CONCURRENCY` | 120 / 400000 / 16 | gateway |
