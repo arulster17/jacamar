@@ -1236,9 +1236,11 @@ a replica's URL host and `server_name` are the same (`https://mock-pod-1:8443`).
   are flushed immediately; request bodies are never logged.
 - **Request rewriting**: `model` stays the registry id (the engine's served model name);
   `max_tokens` is set explicitly (§6); streaming requests get `stream_options:
-  {include_usage: true, continuous_usage_stats: true}`. The gateway takes token counts
-  only from the engine's `usage` (never counts itself) and strips per-chunk usage and the
-  usage chunk from what the client sees unless the client asked for `include_usage`.
+  {include_usage: true, continuous_usage_stats: true}`; `cache_salt` is set to a hash of
+  the org id, so the engine's prefix cache is isolated per organisation. The gateway takes
+  token counts only from the engine's `usage` (never counts itself) and strips per-chunk
+  usage and the usage chunk from what the client sees unless the client asked for
+  `include_usage`.
 - **Per-chunk usage** (`continuous_usage_stats`, in the mock since M1) is vLLM's: only
   together with `include_usage`; every chunk, the role chunk included (0 completion
   tokens), carries `{prompt_tokens, completion_tokens so far, total_tokens}` and **no**

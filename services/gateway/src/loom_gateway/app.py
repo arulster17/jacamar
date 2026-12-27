@@ -450,6 +450,7 @@ class Gateway:
                 price=price,
                 max_context=spec.max_context,
                 max_tokens_cap=self.settings.max_tokens_cap,
+                org_id=record.org_id,
             )
             # Reserve before the pool check: a cold model is only woken (a GPU start) for
             # a request that has the balance and passes the rate limits (contracts §8).

@@ -21,7 +21,9 @@ unchanged. What it does change:
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
+import uuid
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -206,6 +208,7 @@ def prepare(
     price: Price,
     max_context: int,
     max_tokens_cap: int,
+    org_id: uuid.UUID | None = None,
 ) -> Prepared:
     """Validate a parsed body (400s) and build the engine request and its reservation."""
     for name in _REFUSED:
@@ -263,6 +266,11 @@ def prepare(
         out["stream_options"] = {"include_usage": True, "continuous_usage_stats": True}
     else:
         out.pop("stream_options", None)
+
+    # Isolate the engine's prefix cache per organisation so that one org's prompt
+    # prefix is never served from another's cache entry (contracts §9).
+    if org_id is not None:
+        out["cache_salt"] = hashlib.sha256(org_id.bytes).hexdigest()[:16]
 
     # The reservation uses the safe bound; the tpm estimate (corrected to the engine's
     # count at settle) keeps the body-size one, so tool requests are not throttled by a

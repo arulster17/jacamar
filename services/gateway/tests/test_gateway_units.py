@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 
 import pytest
 
@@ -26,7 +27,7 @@ CTX = 32768
 CAP = 16384
 
 
-def prep(endpoint="chat", **data):
+def prep(endpoint="chat", org_id=None, **data):
     data.setdefault("model", "m")
     if endpoint == "chat":
         data.setdefault("messages", [{"role": "user", "content": "hi"}])
@@ -39,6 +40,7 @@ def prep(endpoint="chat", **data):
         price=QWEN,
         max_context=CTX,
         max_tokens_cap=CAP,
+        org_id=org_id,
     )
 
 
@@ -177,6 +179,46 @@ def test_template_rendered_json_is_bounded_by_the_context():
         assert bound({"model": "m", "messages": msgs[:1], field: [{"a": 1}]}).prompt_upper == CTX
     # Plain text and an empty tools list keep the tight bound.
     assert bound({"model": "m", "messages": msgs[:1], "tools": []}).prompt_upper < CTX
+
+
+# ------------------------------------------------------------------ cache_salt (F19)
+
+
+def test_cache_salt_is_set_when_org_id_is_given():
+    org = uuid.uuid4()
+    p = prep(org_id=org)
+    up = upstream(p)
+    assert "cache_salt" in up
+    assert isinstance(up["cache_salt"], str) and len(up["cache_salt"]) == 16
+
+
+def test_cache_salt_is_deterministic_for_same_org():
+    org = uuid.uuid4()
+    p1 = prep(org_id=org)
+    p2 = prep(org_id=org)
+    assert upstream(p1)["cache_salt"] == upstream(p2)["cache_salt"]
+
+
+def test_cache_salt_differs_for_different_orgs():
+    org1 = uuid.uuid4()
+    org2 = uuid.uuid4()
+    p1 = prep(org_id=org1)
+    p2 = prep(org_id=org2)
+    assert upstream(p1)["cache_salt"] != upstream(p2)["cache_salt"]
+
+
+def test_cache_salt_survives_with_max_tokens():
+    org = uuid.uuid4()
+    p = prep(org_id=org, max_tokens=100)
+    salt_before = upstream(p)["cache_salt"]
+    p2 = p.with_max_tokens(50)
+    salt_after = json.loads(p2.upstream_body)["cache_salt"]
+    assert salt_after == salt_before
+
+
+def test_no_cache_salt_without_org_id():
+    p = prep()
+    assert "cache_salt" not in upstream(p)
 
 
 # ------------------------------------------------------------------ SSE
