@@ -956,7 +956,9 @@ information.
 
 1. Declared body size (413, from `Content-Length`), bearer token format (401), auth
    record (401 unknown/revoked, 403 org not active), and only then the body is read
-   (413 when a body without `Content-Length` passes the cap): an unknown key is refused
+   (408 if stalled past `LOOM_BODY_READ_TIMEOUT_S`, default 30 s; 429 if the org's
+   body-read count is at the org's concurrency limit;
+   413 when a body without `Content-Length` passes the cap): an unknown key is refused
    without buffering or parsing up to 1 MiB. **M3**: before a 401/403 here (or a 503 from
    the key lookup) the gateway reads and drops the rest of the body, so the refusal goes
    out after the whole request and the connection ends cleanly (sent while Caddy was still
@@ -1509,6 +1511,7 @@ Clients branch on the status; `code` gives the reason.
 | 402 | `insufficient_quota` | `insufficient_balance`, `key_spend_limit` | Reservation refused for money |
 | 403 | `permission_error` | `org_pending_approval`, `org_suspended` | Org not active |
 | 404 | `invalid_request_error` | `model_not_found` (`param: "model"`) | Unknown, unpriced or disabled model |
+| 408 | `request_timeout` | `request_timeout` | Body read timed out (`LOOM_BODY_READ_TIMEOUT_S`, default 30 s); no reservation, no usage event |
 | 413 | `invalid_request_error` | `request_too_large` | Body over `LOOM_MAX_BODY_BYTES` |
 | 429 | `rate_limit_error` | `rate_limit_exceeded`, `concurrency_limit_exceeded` | Limits; `Retry-After` in seconds |
 | 502 | `server_error` | `upstream_lost` | Pod lost before any byte reached the client, retry used up; *(wave 2)* also no answer within `LOOM_REQUEST_TIMEOUT_S` of receipt. Billed nothing (usage event `error`). A non-streaming request cut at the timeout is billed an estimate (§6 "Shutdown"): usage event `aborted`, cost in `X-Jacamar-Cost-Micros` / `X-Jacamar-Cost-USD` |

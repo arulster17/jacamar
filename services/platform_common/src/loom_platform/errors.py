@@ -85,6 +85,10 @@ def model_not_found(model: str) -> ApiError:
     )
 
 
+def request_timeout(detail: str = "Request body read timed out.") -> ApiError:
+    return ApiError(408, "request_timeout", "request_timeout", detail)
+
+
 def request_too_large(limit_bytes: int) -> ApiError:
     return ApiError(
         413, "invalid_request_error", "request_too_large", f"Request body over {limit_bytes} bytes."

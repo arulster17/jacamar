@@ -89,6 +89,11 @@ class GatewaySettings(PlatformSettings):
     # (`client_too_slow`, contracts §9 "Stream reading"). Billing counts what was received.
     stream_backlog_bytes: Annotated[int, Field(ge=4096)] = 262_144
 
+    # Maximum seconds to read the full request body after auth.  A client that
+    # sends body bytes more slowly than this holds a connection with no concurrency
+    # or time limit; 408 `request_timeout` when exceeded.
+    body_read_timeout_s: Annotated[int, Field(gt=0)] = 30
+
     redis_max_connections: Annotated[int, Field(gt=0)] = 256
     pg_pool_max: Annotated[int, Field(gt=0)] = 10
 

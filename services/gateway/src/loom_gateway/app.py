@@ -3,6 +3,8 @@
 1. body size (413), bearer token format (401), auth record (401 / 403); a refusal here,
    or a routing 404 / 405, first reads and drops the unread body, within bounds
    (`Gateway.discard_body`);
+1b. body read (408 if stalled, 429 if the org's body-read count is at the org's
+    concurrency limit);
 2. model (404), request validation (400);
 3. pool state: not routable -> 503 `model_unavailable`, no reservation;
 4. reserve (402 / 429), loading the org from Postgres and retrying once on `noinit`;
@@ -138,6 +140,8 @@ class Gateway:
         self._calls = 0  # generate() calls in progress (a stream's ends at its first byte)
         self._releases: set[asyncio.Task[None]] = set()  # releases of lost reserves
         self.trust_probe: TrustProbe | None = None
+        # Per-org count of body reads in progress (F31: slow-body concurrency limit).
+        self._body_reads: dict[uuid.UUID, int] = {}
         # The event loop's own lag, logged every 10 s (loom_gateway.loop_lag; M4 D2).
         self.loop_lag = LoopLag()
 
@@ -435,7 +439,29 @@ class Gateway:
             except (ApiError, RedisError, OSError, psycopg.OperationalError):
                 await self.discard_body(request)
                 raise
-            body = await self.read_body(request)
+            # Per-org body-read concurrency: reuse the org's concurrency limit.
+            org_id = record.org_id
+            org_limit = (
+                record.limits(self.settings).org_concurrency
+                or self.settings.default_org_concurrency
+            )
+            if self._body_reads.get(org_id, 0) >= org_limit:
+                await self.discard_body(request)
+                raise errors.rate_limited("org_concurrency", 1000)
+            self._body_reads[org_id] = self._body_reads.get(org_id, 0) + 1
+            try:
+                try:
+                    async with asyncio.timeout(self.settings.body_read_timeout_s):
+                        body = await self.read_body(request)
+                except TimeoutError:
+                    await self.discard_body(request)
+                    raise errors.request_timeout() from None
+            finally:
+                n = self._body_reads[org_id] - 1
+                if n <= 0:
+                    del self._body_reads[org_id]
+                else:
+                    self._body_reads[org_id] = n
             data = parse_json_object(body)
             model_id = model_field(data)
             check_params(endpoint, data)
