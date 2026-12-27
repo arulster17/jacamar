@@ -122,11 +122,24 @@ def pool_replicates(results: Sequence[SuiteResult]) -> SuiteResult:
             if len({i.content_hash for i in reps}) != 1:
                 raise ValueError(f"{name}: item {item.item_id!r} has different content")
             scores = [i.score for i in reps]
+            # Merge meta across passes: if any pass errored, keep the error info
+            # so the gate's worst-case bound can see it.
+            merged_meta: dict[str, Any] = {}
+            for rep in reps:
+                if "error" in rep.meta and "error" not in merged_meta:
+                    merged_meta["error"] = rep.meta["error"]
+                    if "status" in rep.meta:
+                        merged_meta["status"] = rep.meta["status"]
+            merged_meta["replicate_scores"] = scores
+            # Keep the first pass's other meta keys as before.
+            for k, v in item.meta.items():
+                if k not in merged_meta:
+                    merged_meta[k] = v
             items.append(
                 item.model_copy(
                     update={
                         "score": sum(scores) / len(scores),
-                        "meta": {**item.meta, "replicate_scores": scores},
+                        "meta": merged_meta,
                     }
                 )
             )

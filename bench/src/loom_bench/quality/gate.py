@@ -54,6 +54,7 @@ are fixed true).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
 
@@ -72,8 +73,10 @@ RESOLUTION_FACTOR = 3.0
 # v1: one pass per side. v2: per-item means over each side's replicates, and reasons
 # that name a CI wholly below zero. v3 (2026-12-05): hard divergence limits (the noise
 # floor is reported only), REVIEW and INCONCLUSIVE always block, and a required
-# divergence or sanity check that was not measured is INCONCLUSIVE.
-GATE_METHOD = "paired-bootstrap-over-items/replicate-means/v3"
+# divergence or sanity check that was not measured is INCONCLUSIVE. v4 (2026-12-27):
+# baseline request errors scored worst-case (1.0) with a tie rule, and any skipped
+# divergence prompt is INCONCLUSIVE.
+GATE_METHOD = "paired-bootstrap-over-items/replicate-means/v4"
 
 
 class Verdict(StrEnum):
@@ -101,6 +104,18 @@ class TaskPolicy(_Strict):
     min_samples: MinSamples | None = None
 
 
+class BaselineErrorPolicy(StrEnum):
+    """How baseline request errors affect the task verdict.
+
+    WORST_CASE_WITH_TIES (default, v4): each errored baseline item is also scored 1.0
+    (worst case for the candidate), and an item that errored with the same HTTP status on
+    both sides is excluded from both (a tie). A would-be PASS becomes INCONCLUSIVE when
+    the worst-case delta would not pass. A FAIL stays FAIL.
+    """
+
+    WORST_CASE_WITH_TIES = "worst_case_with_ties"
+
+
 class GatePolicy(_Strict):
     threshold: Threshold = 0.01
     min_samples: MinSamples = 300
@@ -117,6 +132,8 @@ class GatePolicy(_Strict):
     # Fixed true: "Old limits, and REVIEW blocks" (the user, 2026-12-05).
     review_blocks: Literal[True] = True
     sanity: SanityLimits = Field(default_factory=SanityLimits)
+    # Baseline request errors: worst-case bound with ties (v4, 2026-12-27).
+    baseline_error_policy: BaselineErrorPolicy = BaselineErrorPolicy.WORST_CASE_WITH_TIES
 
     @property
     def divergence_required(self) -> bool:
@@ -167,6 +184,15 @@ def looser_than(policy: GatePolicy, recorded: GatePolicy, tasks: Iterable[str]) 
     for name, limit in recorded.sanity.model_dump().items():
         if getattr(policy.sanity, name) > limit:
             out.append(f"sanity {name} {getattr(policy.sanity, name)} > {limit}")
+    # Dropping the baseline error check is looser: it lets a flawed baseline through.
+    if (
+        recorded.baseline_error_policy == BaselineErrorPolicy.WORST_CASE_WITH_TIES
+        and policy.baseline_error_policy != BaselineErrorPolicy.WORST_CASE_WITH_TIES
+    ):
+        out.append(
+            f"baseline_error_policy {policy.baseline_error_policy} vs "
+            f"{recorded.baseline_error_policy}"
+        )
     return out
 
 
@@ -269,9 +295,21 @@ def _pts(x: float) -> str:
     return f"{100 * x:+.2f} pts"
 
 
+@dataclass(frozen=True, slots=True)
+class _PairResult:
+    base_scores: list[float]
+    cand_scores: list[float]
+    # Per-item error info for the worst-case bound.  Each list has the same length
+    # as the score lists, True where `meta` carries an ``"error"`` key.
+    base_errors: list[bool]
+    cand_errors: list[bool]
+    # Items that errored with the same HTTP status on both sides (ties).
+    tie_indices: list[int]
+
+
 def _pair(
     task: str, baseline: Sequence[ItemResult], candidate: Sequence[ItemResult]
-) -> tuple[list[float], list[float]]:
+) -> _PairResult:
     base = {r.item_id: r for r in baseline}
     cand = {r.item_id: r for r in candidate}
     if len(base) != len(baseline) or len(cand) != len(candidate):
@@ -287,7 +325,45 @@ def _pair(
         hb, hc = base[i].content_hash, cand[i].content_hash
         if hb is not None and hc is not None and hb != hc:
             raise ValueError(f"{task}: item {i!r} has different content in baseline and candidate")
-    return [base[i].score for i in ids], [cand[i].score for i in ids]
+    base_errors: list[bool] = []
+    cand_errors: list[bool] = []
+    tie_indices: list[int] = []
+    for idx, item_id in enumerate(ids):
+        b_err = "error" in base[item_id].meta
+        c_err = "error" in cand[item_id].meta
+        base_errors.append(b_err)
+        cand_errors.append(c_err)
+        if b_err and c_err:
+            b_status = base[item_id].meta.get("status")
+            c_status = cand[item_id].meta.get("status")
+            if b_status is not None and b_status == c_status:
+                tie_indices.append(idx)
+    return _PairResult(
+        base_scores=[base[i].score for i in ids],
+        cand_scores=[cand[i].score for i in ids],
+        base_errors=base_errors,
+        cand_errors=cand_errors,
+        tie_indices=tie_indices,
+    )
+
+
+def _worst_case_pass(pair: _PairResult, t: float, policy: GatePolicy) -> bool:
+    """Whether the worst-case delta (errored baseline items scored 1.0, ties excluded)
+    would still pass the threshold.  Returns True when the worst-case is non-inferior."""
+    if policy.baseline_error_policy != BaselineErrorPolicy.WORST_CASE_WITH_TIES:
+        return True  # no worst-case check under other policies
+    tie_set = set(pair.tie_indices)
+    wc_base: list[float] = []
+    wc_cand: list[float] = []
+    for idx, (bs, cs) in enumerate(zip(pair.base_scores, pair.cand_scores, strict=True)):
+        if idx in tie_set:
+            continue  # same error on both sides: a tie, excluded
+        wc_base.append(1.0 if pair.base_errors[idx] else bs)
+        wc_cand.append(cs)
+    if not wc_base:
+        return True  # all items are ties
+    wc_delta = sum(wc_cand) / len(wc_cand) - sum(wc_base) / len(wc_base)
+    return wc_delta >= -t
 
 
 def evaluate_task(
@@ -296,8 +372,22 @@ def evaluate_task(
     candidate: Sequence[ItemResult],
     policy: GatePolicy,
 ) -> TaskVerdict:
-    b, c = _pair(task, baseline, candidate)
+    pair = _pair(task, baseline, candidate)
+    b, c = pair.base_scores, pair.cand_scores
     n, t, min_n = len(b), policy.threshold_for(task), policy.min_samples_for(task)
+    n_base_errors = sum(pair.base_errors)
+    n_cand_errors = sum(pair.cand_errors)
+    n_ties = len(pair.tie_indices)
+    error_note = ""
+    if n_base_errors or n_cand_errors:
+        parts = []
+        if n_base_errors:
+            parts.append(f"{n_base_errors} baseline error(s)")
+        if n_cand_errors:
+            parts.append(f"{n_cand_errors} candidate error(s)")
+        if n_ties:
+            parts.append(f"{n_ties} tie(s)")
+        error_note = "; " + ", ".join(parts)
     common: dict[str, Any] = {
         "task": task,
         "n": n,
@@ -317,7 +407,7 @@ def evaluate_task(
             ci_high=None,
             bootstrap_low=None,
             bootstrap_high=None,
-            reason=f"n={n} is below min_samples={min_n} (delta {_pts(delta)})",
+            reason=f"n={n} is below min_samples={min_n} (delta {_pts(delta)}){error_note}",
             **common,
         )
     boot = paired_bootstrap_delta(
@@ -330,23 +420,36 @@ def evaluate_task(
     ci = f"{_pts(boot.point)} [{_pts(lo)}, {_pts(hi)}], n={n}"
     real_drop = hi < 0.0
     if boot.point < -t:
-        verdict, why = Verdict.FAIL, f"delta {ci} is a drop of more than {100 * t:.2f} pts"
+        verdict, why = (
+            Verdict.FAIL,
+            f"delta {ci} is a drop of more than {100 * t:.2f} pts{error_note}",
+        )
     elif hi < -t:
-        verdict, why = Verdict.FAIL, f"delta {ci}: whole CI below -{100 * t:.2f} pts"
+        verdict, why = Verdict.FAIL, f"delta {ci}: whole CI below -{100 * t:.2f} pts{error_note}"
     elif lo >= -t:
         verdict, why = Verdict.PASS, f"delta {ci}: non-inferior at {100 * t:.2f} pts"
         if real_drop:
             why += ", but measurably lower (CI below 0)"
+        # F24/F25: if baseline has errors, check the worst-case bound.
+        if n_base_errors and not _worst_case_pass(pair, t, policy):
+            verdict = Verdict.INCONCLUSIVE
+            why = (
+                f"delta {ci}: non-inferior on measured scores, but "
+                f"worst-case with {n_base_errors} errored baseline item(s) scored 1.0 "
+                f"would not pass{error_note}"
+            )
+        elif error_note:
+            why += error_note
     elif real_drop:
         verdict, why = (
             Verdict.INCONCLUSIVE,
             f"delta {ci}: a real drop (CI below 0), not shown to be within "
-            f"{100 * t:.2f} pts; more samples needed",
+            f"{100 * t:.2f} pts; more samples needed{error_note}",
         )
     else:
         verdict, why = (
             Verdict.INCONCLUSIVE,
-            f"delta {ci}: CI crosses -{100 * t:.2f} pts, more samples needed",
+            f"delta {ci}: CI crosses -{100 * t:.2f} pts, more samples needed{error_note}",
         )
     return TaskVerdict(
         verdict=verdict,
@@ -420,7 +523,10 @@ def _divergence_verdict(
         "limits": lim,
         "self_divergence": None if self_div is None else self_div.model_dump(mode="json"),
     }
+    n_total = div.n_prompts + div.n_skipped
     measured = f"{div.n_prompts} prompts, {div.n_positions} positions"
+    if div.n_skipped:
+        measured += f", {div.n_skipped} of {n_total} skipped"
     over = []
     if lim.max_kl is not None and kl > lim.max_kl:
         over.append(f"mean KL {kl:.4f} nats exceeds {lim.max_kl:.4f}")
@@ -430,6 +536,17 @@ def _divergence_verdict(
         return DivergenceVerdict(
             verdict=Verdict.FAIL,
             reason=f"{'; '.join(over)} ({measured}); {limits_text(lim)}",
+            **record,
+        )
+    # F27: any skipped prompt makes the check INCONCLUSIVE (the owner, 2026-12-27:
+    # zero tolerance).  A FAIL (above) takes priority.
+    if div.n_skipped > 0:
+        return DivergenceVerdict(
+            verdict=Verdict.INCONCLUSIVE,
+            reason=(
+                f"{div.n_skipped} of {n_total} prompts skipped; "
+                f"divergence not fully measured ({measured}); {limits_text(lim)}"
+            ),
             **record,
         )
     return DivergenceVerdict(

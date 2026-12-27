@@ -344,21 +344,34 @@ With threshold t (default 0.01 = 1 point absolute; per task in the suite):
 |---|---|
 | n < min_samples (default 300) | INCONCLUSIVE |
 | delta < -t, or CI upper bound < -t | FAIL |
-| CI lower bound >= -t | PASS (non-inferiority shown) |
+| CI lower bound >= -t, and no baseline errors, or worst-case passes | PASS (non-inferiority shown) |
+| CI lower bound >= -t, but worst-case with errored baseline items scored 1.0 would not pass | INCONCLUSIVE (baseline errors, v4) |
 | otherwise | INCONCLUSIVE (needs more samples) |
 
 The PASS rule is a one-sided non-inferiority test at 2.5%. The FAIL rule also fires on a
 point drop beyond t even when the CI is wide: a measured drop larger than the allowed margin
 is not shipped on the hope that it is noise.
 
+**Baseline request errors (v4, 2026-12-27).** Baseline items whose `meta` carries an
+`"error"` key are scored 0 by the task (a request that failed after retries). Before v4
+this lowered the baseline mean and made the candidate look better. Since v4, each
+errored baseline item is also scored 1.0 (worst case for the candidate), and a would-be
+PASS becomes INCONCLUSIVE when that worst-case delta would not pass. A FAIL stays FAIL.
+An item that errored with the same HTTP status on both sides (baseline and candidate) is
+excluded from both (a tie): the same fault on both engines tells nothing about the
+candidate. Candidate errors keep scoring 0: a config that cannot answer reliably must
+not look as good as one that can. Stored verdicts are not changed.
+
 The verdicts never test against zero, but the reasons do. When the CI lies wholly below 0
 the drop is real, and the reason says so whatever the verdict: a PASS reads "non-inferior
 at t pts, but measurably lower (CI below 0)", an INCONCLUSIVE reads "a real drop (CI below
 0), not shown to be within t pts". An INCONCLUSIVE therefore never hides a regression the
 data already shows. The procedure is named by `GATE_METHOD`
-(`paired-bootstrap-over-items/replicate-means/v3`; v3, 2026-12-05: hard divergence limits,
-every verdict but PASS blocks, and a required check that was not measured is
-INCONCLUSIVE), stored in every decision with each side's replicate count.
+(`paired-bootstrap-over-items/replicate-means/v4`; v4, 2026-12-27: baseline request
+errors scored worst-case with a tie rule, and any skipped divergence prompt is
+INCONCLUSIVE; v3, 2026-12-05: hard divergence limits, every verdict but PASS blocks, and
+a required check that was not measured is INCONCLUSIVE), stored in every decision with
+each side's replicate count.
 
 ### Replicated passes (engine nondeterminism)
 
@@ -438,6 +451,7 @@ and made a divergence past them with every task passing a non-blocking REVIEW. T
 | asked for by the suite, none recorded | INCONCLUSIVE ("not measured: the suite requires a divergence and none was recorded") |
 | the suite has no divergence limits | PASS ("not in this suite") |
 | mean KL > `max_kl` or top-1 < `min_top1` | FAIL, whatever the task verdicts |
+| any prompts skipped (v4, 2026-12-27) | INCONCLUSIVE ("N of M prompts skipped; divergence not fully measured") |
 | otherwise (equality passes) | PASS |
 
 The limits apply to the point estimates (mean KL and top-1 agreement over the scored

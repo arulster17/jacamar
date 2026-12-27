@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 import numpy as np
 import pytest
@@ -352,7 +353,7 @@ def test_decision_is_json_able_for_store():
     d = evaluate_gate(base, base, _div(0.2, 0.99), CLEAN, FAST, self_divergence=_floor(0.02, 0.98))
     doc = json.loads(json.dumps(d.details()))
     assert doc["decision"] == "fail" and doc["blocked"] is True
-    assert doc["method"].endswith("/v3")
+    assert doc["method"].endswith("/v4")
     assert doc["tasks"][0]["task"] == "a"
     assert doc["policy"]["threshold"] == 0.01
     assert doc["policy"]["max_kl"] == 0.05 and doc["policy"]["min_top1"] == 0.95
@@ -440,3 +441,159 @@ def test_recorded_policy_reads_a_stored_policy_and_drops_superseded_keys():
     assert (got.threshold, got.min_samples, got.max_kl, got.min_top1) == (0.02, 300, 0.05, 0.95)
     assert (got.seed, got.n_boot) == (FAST.seed, FAST.n_boot)
     assert got.review_blocks is True
+
+
+# ---------------------------------------------------------------------------
+# F24 + F25: baseline request errors scored 0 lower the bar
+# ---------------------------------------------------------------------------
+
+WIDE = GatePolicy(n_boot=2000, min_samples=50, threshold=0.03, max_kl=None, min_top1=None)
+
+
+def items_with_errors(n, *, n_base_errors=0, n_cand_wrong=0, n_ties=0, seed=100):
+    """Build a (baseline, candidate) pair of n items.
+
+    - The first n_base_errors baseline items have an error (scored 0, meta has error/status).
+    - The next n_cand_wrong candidate items are wrong (scored 0 instead of 1).
+    - The first n_ties of the errored baseline items also error on the candidate with the
+      same HTTP status (a tie).
+    - Everything else scores 1.0 on both sides.
+    """
+    base = []
+    cand = []
+    for i in range(n):
+        item_id = f"item{i}"
+        if i < n_base_errors:
+            # Baseline error: scored 0
+            b_meta: dict[str, Any] = {"error": "HTTP 500", "status": 500}
+            b_score = 0.0
+            if i < n_ties:
+                # Same error on both sides: a tie
+                c_meta: dict[str, Any] = {"error": "HTTP 500", "status": 500}
+                c_score = 0.0
+            else:
+                c_meta = {}
+                c_score = 1.0
+        elif i < n_base_errors + n_cand_wrong:
+            # Candidate wrong (no error, just scored 0)
+            b_meta = {}
+            b_score = 1.0
+            c_meta = {}
+            c_score = 0.0
+        else:
+            b_meta = {}
+            b_score = 1.0
+            c_meta = {}
+            c_score = 1.0
+        base.append(ItemResult(item_id=item_id, score=b_score, meta=b_meta))
+        cand.append(ItemResult(item_id=item_id, score=c_score, meta=c_meta))
+    return base, cand
+
+
+def test_baseline_errors_lower_the_bar_today_becomes_inconclusive():
+    """F24/F25: 300 items, threshold 0.03. 15 baseline errors (scored 0), candidate
+    wrong on 12 others. Without the fix this PASSes (baseline mean is low due to
+    errors). With the fix: INCONCLUSIVE (worst-case with errored baseline items scored
+    1.0 would not pass)."""
+    base, cand = items_with_errors(300, n_base_errors=15, n_cand_wrong=12)
+    v = evaluate_task("t", base, cand, WIDE)
+    # The normal delta: candidate mean = (300 - 12) / 300 = 0.96,
+    # baseline mean = (300 - 15) / 300 = 0.95, delta = +0.01 -> would be PASS.
+    # But worst-case baseline mean = (285*1 + 15*1) / 300 = 1.0,
+    # so worst-case delta = 0.96 - 1.0 = -0.04, which is worse than -0.03 -> not PASS.
+    assert v.verdict is Verdict.INCONCLUSIVE
+    assert "worst-case" in v.reason
+    assert "15" in v.reason  # mentions the error count
+    assert "baseline error" in v.reason
+
+
+def test_baseline_errors_with_ties_excluded():
+    """The tie rule: 2 items get HTTP 500 on both sides. These are excluded from both
+    sides. With 13 remaining baseline errors scored worst-case, check the verdict."""
+    # 300 items, 15 baseline errors, 2 of which are ties, candidate wrong on 12 others.
+    base, cand = items_with_errors(300, n_base_errors=15, n_cand_wrong=12, n_ties=2)
+    v = evaluate_task("t", base, cand, WIDE)
+    # After removing 2 ties: 298 items left.
+    # Worst-case baseline mean on the 298: (285 * 1.0 + 13 * 1.0) / 298 = 1.0
+    # Candidate mean on the 298: (298 - 12) / 298 = 286 / 298 ~= 0.9597
+    # Worst-case delta = 0.9597 - 1.0 = -0.0403, below -0.03 -> still INCONCLUSIVE.
+    assert v.verdict is Verdict.INCONCLUSIVE
+    assert "tie" in v.reason
+
+
+def test_baseline_errors_all_ties_still_passes():
+    """When all errored items are ties (same error on both sides), and the non-errored
+    items pass, the result should still be PASS."""
+    # 300 items, 5 baseline errors, all 5 are ties, candidate has 0 wrong non-errored items.
+    base, cand = items_with_errors(300, n_base_errors=5, n_cand_wrong=0, n_ties=5)
+    v = evaluate_task("t", base, cand, WIDE)
+    # After ties removed: 295 items, all score 1.0 on both sides -> delta 0 -> PASS.
+    assert v.verdict is Verdict.PASS
+
+
+def test_baseline_errors_fail_stays_fail():
+    """A FAIL stays FAIL even when baseline has errors -- the worst-case never softens
+    a FAIL into something else."""
+    base, cand = items_with_errors(300, n_base_errors=5, n_cand_wrong=50)
+    v = evaluate_task("t", base, cand, WIDE)
+    # candidate mean = (300-50)/300 = 0.833, baseline mean = (300-5)/300 = 0.983
+    # delta = 0.833 - 0.983 = -0.15, well below -0.03 -> FAIL
+    assert v.verdict is Verdict.FAIL
+
+
+def test_no_errors_no_change():
+    """When there are no errors on either side, the behaviour is exactly as before."""
+    base, cand = items_with_errors(300, n_base_errors=0, n_cand_wrong=0)
+    v = evaluate_task("t", base, cand, WIDE)
+    assert v.verdict is Verdict.PASS
+    assert "error" not in v.reason
+
+
+# ---------------------------------------------------------------------------
+# F27: divergence check passes however many prompts were skipped
+# ---------------------------------------------------------------------------
+
+
+def _div_with_skipped(kl, top1, n_prompts, n_skipped):
+    """Build a DivergenceResult with the given skip count."""
+
+    def iv(x):
+        return Interval(point=x, lo=x, hi=x, n=n_prompts, confidence=0.95, n_boot=100, seed=0)
+
+    return DivergenceResult(
+        n_prompts=n_prompts,
+        n_positions=n_prompts * 50,
+        n_skipped=n_skipped,
+        top_k=5,
+        kl=iv(kl),
+        top1=iv(top1),
+    )
+
+
+def test_skipped_prompts_make_divergence_inconclusive():
+    """F27: n_prompts=1, n_skipped=47, KL=0, top-1=1.0 -> INCONCLUSIVE."""
+    d = gate(_div_with_skipped(0.0, 1.0, n_prompts=1, n_skipped=47))
+    assert d.divergence.verdict is Verdict.INCONCLUSIVE
+    assert "47 of 48 prompts skipped" in d.divergence.reason
+    assert d.decision is Verdict.INCONCLUSIVE and d.blocked
+
+
+def test_skipped_prompts_fail_takes_priority():
+    """F27: n_prompts=1, n_skipped=47, KL over limit -> FAIL (not INCONCLUSIVE)."""
+    d = gate(_div_with_skipped(0.2, 0.8, n_prompts=1, n_skipped=47))
+    assert d.divergence.verdict is Verdict.FAIL
+    assert d.decision is Verdict.FAIL
+
+
+def test_no_skipped_prompts_still_passes():
+    """F27: n_prompts=48, n_skipped=0, KL over limit -> FAIL (the skip rule does
+    not interfere)."""
+    d = gate(_div_with_skipped(0.2, 0.99, n_prompts=48, n_skipped=0))
+    assert d.divergence.verdict is Verdict.FAIL
+
+
+def test_no_skipped_prompts_passes_normally():
+    """When nothing is skipped and values are within limits, the result is PASS."""
+    d = gate(_div_with_skipped(0.01, 0.99, n_prompts=48, n_skipped=0))
+    assert d.divergence.verdict is Verdict.PASS
+    assert "skipped" not in d.divergence.reason
