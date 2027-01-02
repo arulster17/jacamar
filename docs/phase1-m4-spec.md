@@ -1670,7 +1670,7 @@ are P11, a C0 gate before the 70B session, and the operator, who watches the Run
 console during the 70B session and terminates by hand any pod not yet at `ssh_online`
 if the box is lost. If it happens anyway, record it and report it with the session's
 results; up to the $50 balance it is not by itself a reason to stop M4 (the user's answer
-of 2026-12-04, §9 Q8, and CLAUDE.md's M4 exception). The driver's rules still hold: once
+of 2026-12-04, §9 Q8). The driver's rules still hold: once
 M4-to-date is above its cap ($52.50; $35 before 2026-12-11), its per-step rule and `plan` refuse any further step that keeps or creates a pod, and going
 on past that needs the user's yes. An overrun from any other cause (a create the driver
 started) is outside that answer: stop and report to the user.
@@ -2902,7 +2902,8 @@ answer recorded in 19 (2026-12-10: the probe pod).
     The user's message, read at about 06:04:19Z, decision 3, exact: `"Re-runs after a
     FAIL": confirmed as written in CLAUDE.md, for M4.` So that rule (CLAUDE.md,
     "Acceptance gates: no explained misses", "Re-runs after a FAIL"), until then the
-    operator's reading, is the user's rule for M4, as written. The user's answer in the
+    operator's reading, is the user's rule for M4, as written. (The text confirmed that day
+    is the one in `CLAUDE.md` at commit 795a444.) The user's answer in the
     second question form (asked at about 07:47Z, read at about 07:48Z). The question,
     exact: "If a paid 8B or 70B session stops because RunPod has no capacity (no pod made,
     $0), the driver records the session as FAIL. May the same release run again, or does
@@ -3923,10 +3924,10 @@ answer recorded in 19 (2026-12-10: the probe pod).
     | Words | Where | Replaced for |
     |---|---|---|
     | "Rule (b), c2, (r) and the error limits stay as they are" | Item 28 (2026-12-12) | (b) only |
-    | "Rule (b) itself is unchanged" (the record's words) | CLAUDE.md, the bullet on rule (b)'s miss of 2026-12-12 | (b) |
+    | "Rule (b) itself is unchanged" (the record's words) | `CLAUDE.md` at commit 3ac9c7fe, the bullet on rule (b)'s miss of 2026-12-12 | (b) |
     | "Yes to the C10 bare-arm package ... rehearsal reading and order included", and "None of it is moved after a run" (the record's words) | Item 28 (2026-12-13) | The order (3 windows added) and the rehearsal's reading |
-    | "(b): G_i − D_i", the noise rule | CLAUDE.md, the noise bullet; §5 and item 30 (the yes of 2026-12-14) | (b)'s inputs only |
-    | "20 ms and 3 repetitions stay for the next 8B" (the questions session's wording) | CLAUDE.md, "The new work's holds" (question 10) | Not replaced: still 3 repetitions; each now holds a shared window as well, on new traces |
+    | "(b): G_i − D_i", the noise rule | `CLAUDE.md` at commit 3ac9c7fe, the noise bullet; §5 and item 30 (the yes of 2026-12-14) | (b)'s inputs only |
+    | "20 ms and 3 repetitions stay for the next 8B" (the questions session's wording) | `CLAUDE.md` at commit 3ac9c7fe, "The new work's holds" (question 10) | Not replaced: still 3 repetitions; each now holds a shared window as well, on new traces |
     | "yes, the rehearsal stop binds the new work, the invalid pair included" | Item 34, answer 2 | The same words, read on the new (b) form and one window more |
     | Row 1's reason, "roughly 3 to 15% of the time" | Item 34 | A dated note there; the 10 ms stays |
     | The $11 cap's reason: a first retry is always admitted | Item 32; §6 | No longer true; the cap stays |

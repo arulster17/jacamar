@@ -107,6 +107,7 @@ Of the five, the f6ed82b miss is the one that bears on the pod-hop allowance bel
 
 - The RunPod client that the lab and the pool manager share moved to RunPod's REST API v2 after the old API went away.
 - The lab's paid smoke run has not yet passed end to end on v2, and some v2 checks have never been seen live ([spec](runpod-v2-migration-spec.md), §9).
+- So RunPod REST v2 has no end-to-end smoke pass yet. What can close it: [the same spec](runpod-v2-migration-spec.md), §9, step 7.
 - Re-running the headline findings by id: not possible. The database of the first 41 experiments was lost, and the reports' `bench reproduce` lines name runs from it; their config hashes and image digests stay in [reports/](../reports/) ([bench/budget.yaml](../bench/budget.yaml)).
 - Speculative decoding (EAGLE3) on Qwen3-8B: its quality gate was inconclusive on IFEval, and settling that verdict needs more IFEval-like items or a second host, which has not been done ([write-up](perf/speculative-decoding.md)).
 - Live payments: payments run in Stripe test mode, so no real money changes hands ([record](phase1-m3-acceptance.md)).

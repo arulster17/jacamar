@@ -313,7 +313,7 @@ def test_m3_stage_b_table_is_parsed_with_its_known_rows() -> None:
 # ------------------------------------------------------ 2. the RunPod v2 migration record
 
 V2_RECORDS = (
-    "CLAUDE.md",
+    "docs/status.md",
     "docs/PLAN.md",
     "docs/runpod-v2-migration-spec.md",
     "docs/runbook-runpod.md",
@@ -421,6 +421,10 @@ STAGE_B_RECORDS = (
     "docs/phase1-runpod-plan.md",
     "docs/phase1-m3-acceptance.md",
     "docs/phase1-m4-spec.md",
+    # The rules files CLAUDE.md points to, and every topic file of the decisions folder.
+    "docs/rules/batch-merges.md",
+    "docs/rules/ci.md",
+    *sorted(p.relative_to(ROOT).as_posix() for p in (DOCS / "decisions").glob("*.md")),
 )
 # Table columns that state a requirement, not a result, left out of the full-pass scan:
 # doc -> (the table's header, the column). The M4 spec's P1 row requires "M3 Stage B done:
