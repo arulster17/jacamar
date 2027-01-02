@@ -1,69 +1,68 @@
 """M4's C18, "Teardown verified" (docs/phase1-m4-spec.md §4 C18, §9 Q16 and Q17), and
 C0's settled balance (§4 C0).
 
-C18 has four halves, and passes only when all four are clean:
+C18 passes on what the driver reads, most of it from RunPod's API (the owner's decision of
+2027-01-01; nobody opens a RunPod page for it). It has four halves, and passes only when all
+four are clean:
 
-1. **Automated** (as before): no live `serving_pods` row, every terminated row marked,
-   RunPod lists no pod and no lease record is left, and in the teardown the box in mode m3.
-2. **MANUAL** (the operator, at the stop, 300 s): network volumes, the serving reaper's
-   dry run, the P1a and P1b alarms.
-3. **Money** (the user's D4, D5, D6, 2026-12-09): the driver reads the serving balance and
-   RunPod's per-pod bill itself (`m4_billing_ops`, in the poolmgr container) until they
-   agree: the balance's drop over the window equals RunPod's GPU + disk + CPU bill for the
-   window's pods within $0.0001 ("settled": two separate RunPod pipelines agreeing; a
-   spend rate of 0 or equal repeated reads are not settlement). It reads every minute, for
-   at most 2 h after the window's last pod RunPod can bill is gone (a mock-backend row
-   never moves that time, `last_gone_at`); a read after that never counts, and
-   still unsettled then is a FAIL. On the
-   settled balance: over-count (the driver's accrual above the drop) at most max($0.05,
-   2% of the spend), under-count (the drop above the accrual) at most max($0.005, 0.5%).
+1. **Automated**: no live `serving_pods` row, every terminated row marked, RunPod lists no
+   pod and no lease record is left, and in the teardown the box in mode m3.
+2. **Volumes**: RunPod lists no network volume and no global volume (`m4_billing_ops
+   volumes-read`, in the poolmgr container), read for at most `VOLUMES_RETRY_S`. A volume is
+   a FAIL. A list that cannot be read does not stop the item: the other halves still run,
+   the lists are read once more after the money half, and only then is C18 NOT RUN. So a
+   FAIL of another half is never hidden by it.
+3. **MANUAL** (the operator, at the stop, 300 s): the serving reaper's dry run, the P1a and
+   P1b alarms.
+4. **Money** (the user's D4, D5, D6, 2026-12-09): the driver reads the serving balance and
+   RunPod's per-pod bill itself (`m4_billing_ops billing-read`) until they agree: the
+   balance's drop over the window equals RunPod's GPU + disk + CPU bill for the window's
+   pods within $0.0001 ("settled": two separate RunPod pipelines agreeing; equal repeated
+   reads are not settlement). It reads every minute, for at most 2 h after the window's last
+   pod RunPod can bill is gone (a mock-backend row never moves that time, `last_gone_at`); a
+   read after that never counts, and still unsettled then is a FAIL. On the settled balance:
+   over-count (the driver's accrual above the drop) at most max($0.05, 2% of the spend),
+   under-count (the drop above the accrual) at most max($0.005, 0.5%).
    A pod RunPod billed in the window that no `serving_pods` row holds fails too. The
    `earlier_session_lag` line items are retired: every session's C0 reads a settled
    balance (C0 refuses otherwise), so no earlier session's charge can land in a window.
-4. **The console look** (the user's D7 and D8, "When the page shows the hours"): someone
-   looks at the serving account's billing page once the money half has settled and
-   passed, lists the hourly rows the page showed, and the look decides only when every
-   hour in which RunPod's per-pod bill holds an amount for the window's pods is among
-   them, each with its Total within $0.001 of RunPod's bill for that hour (every pod). A
-   look before the page shows those hours in full (an hour missing, or a Total below the
-   bill by more than $0.001) is "not made yet": it decides nothing. A Total above the bill
-   by more than $0.001 (a charge the bill does not explain) or a data-transfer line is a
-   FAIL. The session ends with C18 `PENDING` (never a pass: the report is incomplete,
-   exit 4), and `loom-m4-acceptance c18-look --phase <phase>` takes the look later.
 
-The teardown (D9, "Check money before the switch") is two runs:
+A session's C18 is decided there: PASS, FAIL or NOT RUN, never `PENDING`.
+
+The teardown (D9, "Check money before the switch") is two runs and a later read:
 
 - `loom-m4-acceptance teardown-money`, while the box is still in an M4 mode (the poolmgr
-  container holds the RunPod key and the lease writer): the stop, RunPod's pods and the
-  lease prefix empty, and the money half over all of M4 (from `new-work-start.json`'s baseline,
-  the same settled rule, limits and 2 h bound). Its report, `m4-teardown-money.json`, is
-  the money step's record.
+  container holds the RunPod key and the lease writer): the stop, RunPod's pods, the
+  lease prefix and both volume lists empty, and the money half over all of M4 (from
+  `new-work-start.json`'s baseline, the same settled rule, limits and 2 h bound). Its
+  report, `m4-teardown-money.json`, is the money step's record.
 - `loom-m4-acceptance teardown`, after `loom-deploy apply --serving m3`: mode m3, no live
   row, every terminated row marked, the MANUAL half, and the money step's record: it
-  exists, is of this release and this M4 start, passed, was made after the last pod row
-  ended, and no `serving_pods` row was created after it (a later row makes it stale). A
-  record that failed fails C18; no record, or one that does not cover the teardown, leaves
-  C18 NOT RUN (the check was not made; never a pass). C18
-  then waits for the look over the hours billed in M4's window and for **M4's late
-  re-read** (D8): made at least 25 h after the last pod was gone (the Global Volumes tab
-  bills about a day late, plus the page's hour of lag), showing no data-transfer line, no
-  Global Volumes amount in M4's window and the balance unchanged from the money step's
-  settled balance to the cent the page shows (`c18-look --phase teardown --kind late`). A
-  late re-read that shows a charge is a FAIL.
+  exists, is of this release and this M4 start, passed, saw both volume lists empty, was
+  made after the last pod row ended, and no `serving_pods` row was created after it (a later
+  row makes it stale). A record that failed fails C18; no record, or one that does not cover
+  the teardown, leaves C18 NOT RUN (the check was not made; never a pass). C18 then ends
+  `PENDING` (never a pass: the report is incomplete, exit 4).
+- `loom-m4-acceptance c18-late`, the work's **late re-read**, at least 25 h after the last
+  pod was gone: the driver reads the balance and both volume lists again. The balance
+  within $0.0001 of the money step's settled balance and both lists empty: PASS. Another
+  balance, or a volume: FAIL, whenever it is read. A clean read before the 25 h, or a
+  failed read, decides nothing and is made again. The 25 h run from the last pod RunPod can
+  bill, one made after the money step included, so the pod rows must be read too. RunPod's
+  per-pod bill is recorded; it decides nothing there.
 """
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from loom_devstack.acceptance import AcceptanceError, ItemResult, check, say
+from loom_devstack.acceptance import AcceptanceError, ItemResult, check
 from loom_devstack.m4_items_pod import pod_ops, probe
 from loom_devstack.m4_session import (
     PENDING,
@@ -73,6 +72,7 @@ from loom_devstack.m4_session import (
     PodRow,
     SessionCtx,
     billed_micros,
+    redact,
     usd,
 )
 
@@ -80,12 +80,20 @@ BILLING = "m4_billing_ops"  # the piped script (loom_devstack/m4_billing_ops.py)
 # How long RunPod's list and the lease prefix may take to empty after the stop.
 SETTLE_S = 120.0
 SETTLE_POLL_S = 10.0
+# How long the volume lists may take to be read before the other halves go on. C18 and the
+# money step need it: one short API outage must not leave the check unmade. Copied from
+# `SETTLE_S`, which waits for the same API at the same moment. It never turns a volume into
+# a pass.
+VOLUMES_RETRY_S = SETTLE_S
+# One `volumes-read` command's time limit. C18 needs it: a command cut short prints nothing,
+# so a volume it had already read would be lost. From `RunpodApi`: a call is tried 3 times,
+# 30 s each, with two waits of at most 30 s (150 s); two lists are 300 s, and 30 s to start.
+VOLUMES_TIMEOUT_S = 330.0
 C18_MANUAL_PROMPT = (
-    "C18's MANUAL half, with your credentials and the RunPod console: network volumes in "
-    'the serving account; invoke the serving reaper with {"dry_run": true}; check the P1a '
-    'and P1b alarms. Answer {"volumes": <n>, "reaper_error": <bool>, "reaper_targets": <n>, '
-    '"p1a_ok": <bool>, "p1b_ok": <bool>}. The driver reads the balance itself; the console '
-    "look for a data-transfer line comes later, with `loom-m4-acceptance c18-look`."
+    "C18's MANUAL half, with your credentials: invoke the serving reaper with"
+    ' {"dry_run": true}; check the P1a and P1b alarms. Answer {"reaper_error": <bool>,'
+    ' "reaper_targets": <n>, "p1a_ok": <bool>, "p1b_ok": <bool>}. The driver reads the'
+    " balance, RunPod's pod bill and the volume lists itself."
 )
 # §4 C18, §9 Q16 (D6): settled = the balance drop equals RunPod's per-pod bill within this.
 IDENTITY_USD = Decimal("0.0001")
@@ -105,24 +113,23 @@ AMOUNTS = ("gpuAmount", "diskAmount", "cpuAmount")
 MONEY_PHASE = "teardown-money"
 MONEY_FILE = "m4-teardown-money.json"
 TEARDOWNS = ("teardown", MONEY_PHASE)
-LOOK = "c18-look"  # the MANUAL name of the later look (manual/<phase>-c18-look.json)
-LATE = "c18-late"  # the teardown's late re-read (manual/teardown-c18-late.json)
-KINDS = ("look", "late")
-LOOK_KEYS = ("looked_by", "looked_at", "hour_rows", "data_transfer_line")
-LATE_KEYS = (
-    "looked_by",
-    "looked_at",
-    "data_transfer_line",
-    "global_volumes_usd",
-    "balance_shown",
-)
-# The page shows amounts to $0.001; a listed hour's Total must equal RunPod's per-pod bill
-# for that hour within one unit of that last digit (it may round or cut).
-PAGE_USD = Decimal("0.001")
-# D8 (§9 Q17): M4's late re-read, at least this long after M4's last pod was gone: the
-# Global Volumes tab says its usage is billed about a day after it happens (24 h), plus
-# the page's stated hour of lag ("Billing data is 1 hour behind").
+# D8 (§9 Q17): the work's late re-read, at least this long after its last pod was gone:
+# RunPod's page says Global Volumes are billed about a day after they are used (24 h), plus
+# the page's stated hour of lag. Never measured: no such charge has happened.
 LATE_AFTER = dt.timedelta(hours=25)
+# The late re-read's balance equals the money step's settled balance within this. The
+# teardown needs it to see a late charge. Copied from the settled rule; RunPod's API gives
+# the balance with 10 decimals.
+LATE_BALANCE_USD = IDENTITY_USD
+LATE_FIELDS = (
+    "not_before",
+    "last_pod_gone_at",
+    "money_checked_at",
+    "balance_usd",
+    "billed_usd",
+    "window_from",
+    "window_pods",
+)
 NO_BASELINE = (
     "no baseline yet: the new work has no pod before this read, so it is not checked against"
     " a bill here; it becomes the new work's baseline, and the session's C18 identity checks"
@@ -167,6 +174,11 @@ def floor_hour(t: dt.datetime) -> dt.datetime:
     return t.replace(minute=0, second=0, microsecond=0)
 
 
+def hour_text(t: dt.datetime) -> str:
+    """`t` cut to its UTC hour, as `billing-read` takes the bill's start."""
+    return floor_hour(t.astimezone(dt.UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def money(value: Any) -> Decimal | None:
     """A RunPod amount (its exact text, or an int) as a finite Decimal; None otherwise."""
     if isinstance(value, bool) or not isinstance(value, (str, int)):
@@ -178,14 +190,6 @@ def money(value: Any) -> Decimal | None:
     return d if d.is_finite() else None
 
 
-def shown_money(value: Any) -> Decimal | None:
-    """An amount as the billing page shows it ("$47.56", "47.56", "0"): a finite Decimal
-    that keeps the digits shown; None otherwise."""
-    if isinstance(value, str):
-        value = value.strip().removeprefix("$").replace(",", "")
-    return money(value)
-
-
 @dataclass(frozen=True)
 class BillingRead:
     """One `billing-read`, judged against a window: the balance, RunPod's GPU + disk + CPU
@@ -193,16 +197,11 @@ class BillingRead:
 
     at: dt.datetime
     balance: Decimal | None
-    spend_per_hr: Any
     billed: Decimal
     per_pod: dict[str, Decimal]
     hours: tuple[dt.datetime, dt.datetime] | None  # first bucket start, last bucket end
     unknown: dict[str, Decimal]  # pods no serving_pods row holds, billed from the window
     problems: list[str] = field(default_factory=list)
-    # Every pod's GPU + disk + CPU bill per UTC hour start, for each hour in which RunPod's
-    # records hold an amount (not 0) for the window's pods: what the billing page's hourly
-    # Total should show for that hour (D8).
-    hour_totals: dict[dt.datetime, Decimal] = field(default_factory=dict)
 
 
 def parse_read(
@@ -216,7 +215,7 @@ def parse_read(
     """`raw` (the script's JSON) against the window from `since` whose pods are `pods`
     (`known`: every pod id `serving_pods` holds). Anything that would make the per-pod
     bill incomplete is a problem, never a smaller bill: a partial list, a window that
-    starts after `since` (the API's default is a month back), a record without its pod,
+    starts after `since` (RunPod cut what was asked for), a record without its pod,
     its hour or one of its three amounts."""
     problems: list[str] = []
     doc = raw if isinstance(raw, dict) else {}
@@ -226,7 +225,8 @@ def parse_read(
     body = doc.get("billing_pods")
     records = body.get("records") if isinstance(body, dict) else None
     if not isinstance(records, list):
-        problems.append("the per-pod bill has no list of records")
+        why = doc.get("billing_error")
+        problems.append(f"the per-pod bill has no list of records ({why or 'no error given'})")
         records = []
     meta = (body or {}).get("metadata") if isinstance(body, dict) else None
     meta = meta if isinstance(meta, dict) else {}
@@ -246,8 +246,6 @@ def parse_read(
     unknown: dict[str, Decimal] = {}
     first: dt.datetime | None = None
     last: dt.datetime | None = None
-    every_hour: dict[dt.datetime, Decimal] = {}
-    window_hour: dict[dt.datetime, Decimal] = {}
     for rec in records:
         if not isinstance(rec, dict) or not isinstance(rec.get("podId"), str):
             problems.append(f"a record without its pod id: {str(rec)[:200]}")
@@ -259,27 +257,15 @@ def parse_read(
             problems.append(f"record of {pod} without its hour or one of {AMOUNTS}")
             continue
         amount = sum((a for a in amounts if a is not None), Decimal(0))
-        every_hour[start] = every_hour.get(start, Decimal(0)) + amount
         if pod in pods:
             billed += amount
             per_pod[pod] = per_pod.get(pod, Decimal(0)) + amount
-            window_hour[start] = window_hour.get(start, Decimal(0)) + amount
             first = start if first is None or start < first else first
             last = end if last is None or end > last else last
         elif pod not in known and start >= floor_hour(since) and amount:
             unknown[pod] = unknown.get(pod, Decimal(0)) + amount
     hours = None if first is None or last is None else (first, last)
-    return BillingRead(
-        at,
-        balance,
-        doc.get("current_spend_per_hr"),
-        billed,
-        per_pod,
-        hours,
-        unknown,
-        problems,
-        hour_totals={h: every_hour[h] for h in sorted(window_hour) if window_hour[h]},
-    )
+    return BillingRead(at, balance, billed, per_pod, hours, unknown, problems)
 
 
 def identity_gap(base: Decimal, read: BillingRead) -> Decimal | None:
@@ -329,7 +315,9 @@ def money_problems(spend_micros: int, drop: Decimal) -> tuple[list[str], dict[st
 def read_once(
     ctx: SessionCtx, *, pods: set[str], known: set[str], since: dt.datetime
 ) -> tuple[BillingRead, Any]:
-    out = ctx.poolmgr.module(BILLING, "billing-read", timeout=180)
+    """One `billing-read`: the balance, and RunPod's per-pod bill from `since`'s hour on."""
+    data = {"start_time": hour_text(since)}
+    out = ctx.poolmgr.module(BILLING, "billing-read", data=data, timeout=180)
     lines = [ln for ln in out.strip().splitlines() if ln.strip()]
     if not lines:
         raise AcceptanceError(f"{BILLING} billing-read: no output")
@@ -345,7 +333,6 @@ def _summary(base: Decimal, read: BillingRead) -> dict[str, Any]:
         "drop_usd": None if read.balance is None else str(base - read.balance),
         "billed_usd": str(read.billed),
         "identity_gap_usd": None if gap is None else str(gap),
-        "current_spend_per_hr": read.spend_per_hr,
         "unknown_pods_usd": {p: str(a) for p, a in sorted(read.unknown.items())},
         "problems": read.problems,
     }
@@ -449,6 +436,103 @@ def last_gone_at(rows: Sequence[PodRow], since: dt.datetime, now: dt.datetime) -
         if r.created_at >= since and r.terminated_at and not mock_row(r)
     ]
     return max(ends, default=now)
+
+
+# ---------------------------------------------------------------------------- the volumes
+
+
+@dataclass(frozen=True)
+class VolumesRead:
+    """One `volumes-read`: RunPod's network and global volumes. None: that list was not read
+    in full, which is never an empty one. A list that failed after a volume was seen holds
+    that volume, with its error in `errors`."""
+
+    at: dt.datetime
+    network: list[dict[str, Any]] | None
+    global_: list[dict[str, Any]] | None
+    errors: list[str]
+
+    @property
+    def found(self) -> list[str]:
+        lists = (("network volumes", self.network), ("global volumes", self.global_))
+        return [f"{name}: {volumes}" for name, volumes in lists if volumes]
+
+    @property
+    def complete(self) -> bool:
+        return self.network is not None and self.global_ is not None
+
+
+def volumes_once(ctx: SessionCtx) -> VolumesRead:
+    """Both volume lists, read once. Never raises on a failed call: an answer that is
+    missing or not a list of objects is None, with its error."""
+    try:
+        out = ctx.poolmgr.module(BILLING, "volumes-read", timeout=VOLUMES_TIMEOUT_S)
+        lines = [ln for ln in out.strip().splitlines() if ln.strip()]
+        if not lines:
+            raise AcceptanceError(f"{BILLING} volumes-read: no output")
+        doc = json.loads(lines[-1])
+        if not isinstance(doc, dict):
+            raise AcceptanceError(f"{BILLING} volumes-read: not an object")
+    except Exception as e:  # a failed read is recorded, never an empty list
+        return VolumesRead(ctx.clock.now(), None, None, [redact(f"{type(e).__name__}: {e}")[:400]])
+    said = doc.get("errors")
+    said = said if isinstance(said, dict) else {}
+    errors: list[str] = []
+
+    def volumes(key: str) -> list[dict[str, Any]] | None:
+        value = doc.get(key)
+        if (
+            isinstance(value, list)
+            and all(isinstance(v, dict) for v in value)
+            and (value or key not in said)  # empty with an error: not read in full
+        ):
+            if key in said:  # volumes were seen, then the list failed
+                errors.append(redact(f"{key}: {said[key]}")[:400])
+            return [{"id": v.get("id"), "name": v.get("name")} for v in value]
+        why = said.get(key) or f"not a list of volumes: {value!r}"
+        errors.append(redact(f"{key}: {why}")[:400])
+        return None
+
+    network, global_ = volumes("network_volumes"), volumes("global_volumes")
+    return VolumesRead(ctx.clock.now(), network, global_, errors)
+
+
+def volumes_half(ctx: SessionCtx, res: ItemResult, *, wait_s: float) -> bool:
+    """RunPod's volume lists (§4 C18), read until both are read or a volume is seen, at most
+    `wait_s` (at least once; a signal ends the wait). True: both read and empty. False: a
+    list was not read. Raises on a volume, also when the other list was not read."""
+    n = res.numbers
+    t0 = ctx.clock.monotonic()
+    while True:
+        read = volumes_once(ctx)
+        n.update(
+            network_volumes=read.network,
+            global_volumes=read.global_,
+            volumes_read_at=read.at.isoformat(),
+            volume_reads=n.get("volume_reads", 0) + 1,
+        )
+        n.setdefault("volume_read_errors", []).extend(read.errors)
+        if read.found:
+            raise AcceptanceError("C18 volumes: " + "; ".join(read.found))
+        if read.complete:
+            return True
+        left = wait_s - (ctx.clock.monotonic() - t0)
+        if left <= 0 or ctx.stop_event.is_set():
+            return False
+        ctx.sleep(min(SETTLE_POLL_S, left))
+        if ctx.stop_event.is_set():
+            return False
+
+
+def volumes_after_money(ctx: SessionCtx, res: ItemResult, complete: bool) -> None:
+    """The last step of C18 when the lists were not read before (`complete` false): one more
+    read. Still not read: NOT RUN, never a pass. It comes last, so every FAIL wins over it."""
+    if complete or volumes_half(ctx, res, wait_s=0):
+        return
+    errors = res.numbers.get("volume_read_errors") or ["no error recorded"]
+    raise NotRun(
+        f"C18's volume check was not made: RunPod's volume lists could not be read ({errors[-1]})"
+    )
 
 
 # ---------------------------------------------------------------------------- C0
@@ -646,8 +730,6 @@ def manual_half(ctx: SessionCtx, res: ItemResult, spend: int) -> None:
     a = ctx.manual("c18", prompt)
     res.numbers["manual"] = a
     problems: list[str] = []
-    if a.get("volumes") != 0:
-        problems.append(f"network volumes: {a.get('volumes')}")
     if a.get("reaper_error") is not False or a.get("reaper_targets") != 0:
         problems.append(
             f"the reaper's dry run: error {a.get('reaper_error')}, "
@@ -655,11 +737,11 @@ def manual_half(ctx: SessionCtx, res: ItemResult, spend: int) -> None:
         )
     if a.get("p1a_ok") is not True or a.get("p1b_ok") is not True:
         problems.append(f"P1a {a.get('p1a_ok')}, P1b {a.get('p1b_ok')}")
-    ignored = [k for k in ("balance_usd", "data_transfer_line", "line_items") if k in a]
+    old = ("volumes", "balance_usd", "data_transfer_line", "line_items")
+    ignored = [k for k in old if k in a]
     if ignored:
         res.notes.append(
-            f"MANUAL keys not read: {ignored} (the driver reads the balance itself; the"
-            " data-transfer look is `c18-look`; line items are retired, §9 Q16)"
+            f"MANUAL keys not read: {ignored} (the driver reads the volumes and the balance itself)"
         )
     check(not problems, "C18 MANUAL: " + "; ".join(problems))
 
@@ -704,8 +786,7 @@ def money_window(ctx: SessionCtx, res: ItemResult) -> tuple[Decimal, dt.datetime
 
 def money_half(ctx: SessionCtx, res: ItemResult, rows: Sequence[PodRow], spend: int) -> None:
     """§4 C18's money half (D4, D5, D6): settle, then the two limits; raises on a problem.
-    Records under `money` every read, each distinct answer whole, and the verdict, and
-    under `look_needed` what the console look must show (D8)."""
+    Records under `money` every read, each distinct answer whole, and the verdict."""
     base0, since = money_window(ctx, res)
     record: dict[str, Any] = {}
     res.numbers["money"] = record
@@ -773,31 +854,14 @@ def money_half(ctx: SessionCtx, res: ItemResult, rows: Sequence[PodRow], spend: 
             + ", ".join(f"{p} ${a}" for p, a in sorted(read.unknown.items()))
         )
     check(not problems, "C18 money: " + "; ".join(problems))
-    res.numbers["look_needed"] = look_needed(read)
-
-
-def look_needed(read: BillingRead) -> dict[str, Any]:
-    """What the console look must show (D8, "When the page shows the hours"): `hours`,
-    RunPod's bill (every pod) for each UTC hour in which its records hold an amount for
-    the window's pods, which the look must find among the page's hourly rows with a Total
-    within $0.001; `not_before`, the settled read (a look counts only once the money half
-    has settled and passed); `from` and `to`, the first of those hours and the end of the
-    last (the operator's range on the page)."""
-    hours = sorted(read.hour_totals)
-    return {
-        "from": hours[0].isoformat() if hours else None,
-        "to": (hours[-1] + dt.timedelta(hours=1)).isoformat() if hours else None,
-        "not_before": read.at.isoformat(),
-        "hours": {h.isoformat(): str(read.hour_totals[h]) for h in hours},
-    }
 
 
 def c18(ctx: SessionCtx, res: ItemResult) -> None:
     """C18: teardown verified. The driver has already run `ctx.stop_and_wait` (its result
     is `ctx.report.stopping`); `ctx.stopping` is True, so `checkpoint` never raises.
     Also the body of `loom-m4-acceptance teardown` (`ctx.phase == "teardown"`, in mode m3)
-    and `teardown-money` (in an M4 mode). A session's C18 ends PENDING (`Pending`) when
-    everything it can check passed: the console look (`c18-look`) decides."""
+    and `teardown-money` (in an M4 mode). A session's C18 passes when every half is clean;
+    volume lists that could not be read are NOT RUN, decided last."""
     if ctx.phase == MONEY_PHASE:
         teardown_money(ctx, res)
         return
@@ -810,13 +874,15 @@ def c18(ctx: SessionCtx, res: ItemResult) -> None:
     problems = rows_half(ctx, res, rows, flags, spend)
     if ctx.rehearsal:
         res.notes.append(
-            "rehearsal (mock backend): no RunPod list, lease prefix, MANUAL, money or look half"
+            "rehearsal (mock backend): no RunPod list, volume lists, lease prefix, MANUAL or"
+            " money half"
         )
     else:
         problems += runpod_half(ctx, res, flags, need=True)
     check(not problems, "; ".join(problems))
     if ctx.rehearsal:
         return
+    volumes_read = volumes_half(ctx, res, wait_s=VOLUMES_RETRY_S)
     manual_half(ctx, res, spend)
     if not flags.get("p6_runpod_key"):  # runpod_half already failed a paid session
         raise NotRun(
@@ -825,17 +891,7 @@ def c18(ctx: SessionCtx, res: ItemResult) -> None:
             " serving balance or RunPod's per-pod bill (§4 C18)"
         )
     money_half(ctx, res, rows, spend)
-    raise Pending(look_wait(res.numbers["look_needed"], ctx.phase))
-
-
-def look_wait(need: dict[str, Any], phase: str) -> str:
-    hours = ", ".join(sorted(need.get("hours") or {})) or "none"
-    return (
-        f"C18 waits for the console look: from {need.get('not_before')} on, when the serving"
-        f" account's billing page lists the hours RunPod billed the window's pods in ({hours})"
-        f" with each Total, look for a data-transfer line and run `loom-m4-acceptance c18-look"
-        f" --phase {phase}`"
-    )
+    volumes_after_money(ctx, res, volumes_read)
 
 
 # ---------------------------------------------------------------------------- the teardown
@@ -845,11 +901,11 @@ def teardown_money(ctx: SessionCtx, res: ItemResult) -> None:
     """`loom-m4-acceptance teardown-money` (D9, §9 Q17): C18's money step for all of M4,
     while the box is still in an M4 mode (the poolmgr container holds the RunPod key and
     the lease writer). The stop has run; no live row, every terminated row marked,
-    RunPod's pods and the lease prefix empty, then the money half from M4's baseline
-    (`new-work-start.json`): the same settled rule, limits D4 and D5 and 2 h bound D6 as a
-    session's. Passes when all of that is clean; its report (`m4-teardown-money.json`) is
-    the record the teardown in mode m3 checks. No MANUAL step and no look here: those
-    follow the teardown in mode m3."""
+    RunPod's pods, the lease prefix and both volume lists empty, and the money half from
+    M4's baseline (`new-work-start.json`): the same settled rule, limits D4 and D5 and 2 h
+    bound D6 as a session's. Passes when all of that is clean; its report
+    (`m4-teardown-money.json`) is the record the teardown in mode m3 checks. No MANUAL step
+    here: the teardown in mode m3 asks it."""
     rows = ctx.rows()
     since = session_since(ctx)
     spend = spend_micros(rows, since, ctx.clock.now())
@@ -873,14 +929,23 @@ def teardown_money(ctx: SessionCtx, res: ItemResult) -> None:
     check(not problems, "; ".join(problems))
     problems += runpod_half(ctx, res, flags, need=True)
     check(not problems, "; ".join(problems))
+    volumes_read = volumes_half(ctx, res, wait_s=VOLUMES_RETRY_S)
     created = [r.created_at for r in rows]
     res.numbers["latest_row_created_at"] = max(created).isoformat() if created else None
     money_half(ctx, res, rows, spend)
+    volumes_after_money(ctx, res, volumes_read)
     res.notes.append(
         "the money step passed; next: `loom-deploy apply --serving m3`, then"
-        " `loom-m4-acceptance teardown` (it checks this record), the console look over the"
-        " hours above and the work's late re-read (§9 Q17)"
+        " `loom-m4-acceptance teardown` (it checks this record), and `c18-late` at least 25 h"
+        " after the last pod (§9 Q17)"
     )
+
+
+def text_list(value: Any) -> list[str] | None:
+    """`value` when it is a list of texts; None otherwise."""
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return value
+    return None
 
 
 def money_step(
@@ -888,11 +953,12 @@ def money_step(
 ) -> tuple[dict[str, Any] | None, list[str], str | None]:
     """The money step's record (`m4-teardown-money.json`) as the teardown in mode m3
     takes it (D9, §9 Q17): (what the teardown copies from it, the problems, the record's
-    C18 status or None when there is no record). It must
-    exist, be the driver's `teardown-money` report with C18 PASS, of this release and of
-    this M4 start and baseline, have seen RunPod's pods and the lease prefix empty, have
-    been made after the last `serving_pods` row ended, and no row may have been created
-    after it or be missing from its window (a later row makes it stale)."""
+    C18 status or None when there is no record). It must exist, be the driver's
+    `teardown-money` report with C18 PASS, of this release and of this M4 start and baseline,
+    have seen RunPod's pods, the lease prefix and both volume lists empty, hold the settled
+    balance and RunPod's bill for its window's pods, have been made after the last
+    `serving_pods` row ended, and no row may have been created after it or be missing from
+    its window (a later row makes it stale)."""
     path = ctx.acceptance_dir / MONEY_FILE
     try:
         doc = json.loads(path.read_text())
@@ -943,22 +1009,25 @@ def money_step(
         )
     if n.get("runpod_pods") != [] or n.get("lease_keys") != []:
         out.append(f"{MONEY_FILE} did not see RunPod's pods and the lease prefix empty")
+    if n.get("network_volumes") != [] or n.get("global_volumes") != []:
+        out.append(f"{MONEY_FILE} did not see RunPod's network and global volumes empty")
     checked = utc(n.get("checked_at"))
     settled_at = utc(m.get("settled_at"))
     gone = utc(m.get("last_pod_gone_at"))
     balance = money(m.get("balance_usd"))
-    need = n.get("look_needed")
+    billed = money(m.get("billed_usd"))
+    window = text_list(m.get("window_pods"))
     if checked is None or settled_at is None or gone is None or balance is None:
         out.append(f"{MONEY_FILE} records no check time, settled read or last pod")
-    if not isinstance(need, dict) or not isinstance(need.get("hours"), dict):
-        out.append(f"{MONEY_FILE} records no hours for the look (look_needed)")
+    if billed is None or window is None:
+        out.append(f"{MONEY_FILE} records no pod bill or window pods")
     ended = max((r.terminated_at for r in rows if r.terminated_at), default=None)
     if checked is not None and ended is not None and checked < ended:
         out.append(
             f"{MONEY_FILE} was made at {checked.isoformat()}, before the last pod row ended"
             f" ({ended.isoformat()}): run `teardown-money` again in the M4 mode"
         )
-    covered = set(m.get("window_pods") or [])
+    covered = set(window or [])
     stale = sorted(
         r.pod_id or r.pod_name or r.id
         for r in rows
@@ -984,7 +1053,10 @@ def money_step(
             "settled_at": settled_at.isoformat(),
             "balance_usd": str(balance),
             "last_pod_gone_at": last_gone.isoformat(),
-            "look_needed": need,
+            "billed_usd": str(billed),
+            "window_pods": window,
+            "network_volumes": n.get("network_volumes"),
+            "global_volumes": n.get("global_volumes"),
             "runpod_pods": n.get("runpod_pods"),
             "lease_keys": n.get("lease_keys"),
             "balance_window_from": n.get("balance_window_from"),
@@ -997,10 +1069,8 @@ def money_step(
 def teardown_c18(ctx: SessionCtx, res: ItemResult) -> None:
     """`loom-m4-acceptance teardown` in mode m3 (D9, §9 Q17): mode m3, no live row, every
     terminated row marked, the money step's record (`money_step`: a failed one fails C18,
-    none or a stale one is NOT RUN), then the MANUAL half. Ends PENDING: the console look
-    over the hours billed in M4's window (D8) and M4's late re-read, at least `LATE_AFTER`
-    after the last pod was gone, decide (`c18-look --phase teardown`, `--kind look` and
-    `--kind late`)."""
+    none or a stale one is NOT RUN), then the MANUAL half. Ends PENDING: the work's late
+    re-read, at least `LATE_AFTER` after the last pod was gone, decides (`c18-late`)."""
     rows = ctx.rows()
     spend = spend_micros(rows, session_since(ctx), ctx.clock.now())
     flags = pod_ops(ctx, "preflight")
@@ -1027,325 +1097,238 @@ def teardown_c18(ctx: SessionCtx, res: ItemResult) -> None:
         money_step={k: step[k] for k in ("file", "checked_at", "release", "settled_at")},
         runpod_pods=step["runpod_pods"],
         lease_keys=step["lease_keys"],
+        network_volumes=step["network_volumes"],
+        global_volumes=step["global_volumes"],
         balance_window_from=step["balance_window_from"],
         balance_usd=step["balance_usd"],
-        look_needed=step["look_needed"],
         late_needed={
             "not_before": (gone + LATE_AFTER).isoformat(),
             "last_pod_gone_at": gone.isoformat(),
+            "money_checked_at": step["checked_at"],
             "balance_usd": step["balance_usd"],
+            "billed_usd": step["billed_usd"],
             "window_from": step["balance_window_from"],
+            "window_pods": step["window_pods"],
         },
     )
     res.notes.append(
-        f"RunPod's pods, the lease prefix and the work's money: from {MONEY_FILE} at"
+        f"RunPod's pods and volumes, the lease prefix and the work's money: from {MONEY_FILE} at"
         f" {step['checked_at']} (settled at {step['settled_at']})"
     )
     manual_half(ctx, res, spend)
     late = res.numbers["late_needed"]
     raise Pending(
-        look_wait(res.numbers["look_needed"], "teardown")
-        + f"; and the work's late re-read, from {late['not_before']} on (25 h after the last"
-        " pod),"
-        " for a data-transfer line, a Global Volumes amount and the balance: `c18-look"
-        " --phase teardown --kind late`"
+        f"C18 waits for the work's late re-read: from {late['not_before']} on (25 h after the"
+        " last pod) run `loom-deploy acceptance --driver m4 -- c18-late`"
     )
 
 
-# ---------------------------------------------------------------------------- the look
+# ---------------------------------------------------------------------------- the late re-read
 
 
-LOOK_PROMPT = (
-    "C18's console look (§4 C18, §9 Q17, D8): on the serving account's RunPod billing page"
-    " (Billing Explorer, Hourly), from {not_before} on. RunPod billed the window's pods in"
-    " these UTC hours, its bill for each (every pod): {hours}. Answer"
-    ' {{"looked_by": "<who looked>", "looked_at": "<UTC time of the look>",'
-    ' "hour_rows": {{"<UTC hour start>": "<that hour\'s Total, as shown>", ...}},'
-    ' "data_transfer_line": <true|false>, "note": "<what the page showed>"}}.'
-    " hour_rows: every hourly row the page showed from {need_from} to {need_to} (the page"
-    " labels hours in local time: give them in UTC), never the date picker's range. It"
-    " decides when every hour above is listed with its Total within $0.001 of the bill; an"
-    " hour missing or a Total below the bill: not made yet, look again later; a Total above"
-    " the bill by more than $0.001, or a data-transfer line: FAIL."
-)
-LATE_PROMPT = (
-    "The work's late re-read (§4 C18, §9 Q17, D8): on the serving account's RunPod billing"
-    " page, from {not_before} on (25 h after the work's last pod was gone, {gone}). Answer"
-    ' {{"looked_by": "<who looked>", "looked_at": "<UTC time of the look>",'
-    ' "data_transfer_line": <true|false: a data-transfer line anywhere in the work\'s window,'
-    ' from {window_from}>, "global_volumes_usd": "<the Global Volumes tab\'s amounts in the'
-    ' work\'s window, summed, as shown; \\"0\\" when it lists none>", "balance_shown":'
-    ' "<the account balance as the page shows it, to the cent>", "note": "<what the page'
-    ' showed>"}}. It passes when made from {not_before} on, with no data-transfer line, no'
-    " Global Volumes amount and the balance equal to the money step's settled balance"
-    " ${balance} to the cent the page shows; any of those charges is a FAIL."
-)
+class LateRefused(AcceptanceError):
+    """The report cannot take a late re-read: not a teardown's, no C18, a C18 that is not
+    PENDING, or one that does not record what to compare with."""
 
 
-class LookRefused(AcceptanceError):
-    """The report cannot take a look: no C18, or a C18 that is not PENDING."""
+@dataclass(frozen=True)
+class LateNeed:
+    """What the late re-read is compared with: the teardown's `late_needed`."""
+
+    not_before: dt.datetime
+    money_checked_at: dt.datetime
+    window_from: dt.datetime
+    balance: Decimal
+    billed: Decimal
+    window_pods: set[str]
+
+
+@dataclass(frozen=True)
+class LateRead:
+    started_at: dt.datetime  # before the first call
+    read_at: dt.datetime  # after the last one
+    balance: Decimal | None
+    volumes: VolumesRead
+    billing: BillingRead | None  # for the record only
+    answer: Any  # billing-read's whole answer, or None
+    errors: list[str]
+    causes: list[str]  # what could explain a change; decides nothing
+    rows_read: bool  # without the rows, when the last pod was gone is not known
+    not_gone: list[str]  # pods RunPod can bill whose row is live or has no end
+    last_gone: dt.datetime | None  # the last of the others
 
 
 def c18_item(doc: dict[str, Any]) -> dict[str, Any]:
     for item in doc.get("items") or []:
         if isinstance(item, dict) and item.get("item") == "c18":
             return item
-    raise LookRefused("the report has no C18")
+    raise LateRefused("the report has no C18")
 
 
-def pending_item(doc: dict[str, Any], kind: str) -> dict[str, Any]:
-    """The report's C18, PENDING, able to take a look of `kind`; raises LookRefused."""
-    if kind not in KINDS:
-        raise LookRefused(f"a look's kind is one of {KINDS}, not {kind!r}")
+def late_need(doc: dict[str, Any]) -> tuple[dict[str, Any], LateNeed]:
+    """(the teardown report's C18, what the late re-read is compared with); raises
+    LateRefused. A report from before this rule lacks some of the fields and is refused."""
+    if doc.get("driver") != "loom-m4-acceptance" or doc.get("phase") != "teardown":
+        raise LateRefused("not loom-m4-acceptance's teardown report (§9 Q17)")
     item = c18_item(doc)
     if item.get("status") != PENDING:
-        raise LookRefused(f"C18 is {item.get('status')}, not {PENDING}: a look cannot change it")
-    n = item.get("numbers") or {}
-    if kind == "late" and (doc.get("phase") != "teardown" or not n.get("late_needed")):
-        raise LookRefused("only the teardown's C18 takes the work's late re-read (§9 Q17)")
-    return item
+        raise LateRefused(f"C18 is {item.get('status')}, not {PENDING}: no read can change it")
+    late = (item.get("numbers") or {}).get("late_needed")
+    late = late if isinstance(late, dict) else {}
+    not_before, gone = utc(late.get("not_before")), utc(late.get("last_pod_gone_at"))
+    checked, since = utc(late.get("money_checked_at")), utc(late.get("window_from"))
+    balance, billed = money(late.get("balance_usd")), money(late.get("billed_usd"))
+    pods = text_list(late.get("window_pods"))
+    if (
+        not_before is None
+        or gone is None
+        or checked is None
+        or since is None
+        or balance is None
+        or billed is None
+        or pods is None
+    ):
+        got = (not_before, gone, checked, balance, billed, since, pods)
+        bad = [name for name, value in zip(LATE_FIELDS, got, strict=True) if value is None]
+        raise LateRefused(f"C18's late_needed has no readable {', '.join(bad)}")
+    return item, LateNeed(not_before, checked, since, balance, billed, set(pods))
 
 
-def look_prompt(doc: dict[str, Any], kind: str = "look") -> str:
-    n = pending_item(doc, kind).get("numbers") or {}
-    if kind == "late":
-        late = n.get("late_needed") or {}
-        return LATE_PROMPT.format(
-            not_before=late.get("not_before"),
-            gone=late.get("last_pod_gone_at"),
-            window_from=late.get("window_from"),
-            balance=late.get("balance_usd"),
+def late_read(ctx: SessionCtx, need: LateNeed) -> LateRead:
+    """The late re-read's calls, each once (`RunpodApi` tries each again itself): the rows,
+    the balance with RunPod's bill, both volume lists. A failed call is recorded in
+    `errors`, never taken as an answer. Mock rows do not count: RunPod never bills them."""
+    started = ctx.clock.now()
+    errors: list[str] = []
+    causes: list[str] = []
+    rows: list[PodRow] | None = None
+    try:
+        rows = ctx.rows()
+    except Exception as e:
+        errors.append(redact(f"serving_pods: {type(e).__name__}: {e}")[:400])
+    known = need.window_pods | {r.pod_id for r in rows or [] if r.pod_id}
+    billing: BillingRead | None = None
+    answer: Any = None
+    try:
+        billing, answer = read_once(ctx, pods=need.window_pods, known=known, since=need.window_from)
+    except Exception as e:
+        errors.append(redact(f"billing-read: {type(e).__name__}: {e}")[:400])
+    if billing is not None and billing.balance is None:
+        errors.append("billing-read: no balance in the answer")
+    volumes = volumes_once(ctx)
+    errors += [f"volumes-read: {e}" for e in volumes.errors]
+    real = [r for r in rows or [] if not mock_row(r)]
+    new = [r.pod_id or r.pod_name or r.id for r in real if r.created_at >= need.money_checked_at]
+    not_gone = [r.pod_id or r.pod_name or r.id for r in real if r.live or r.terminated_at is None]
+    last_gone = max((r.terminated_at for r in real if r.terminated_at), default=None)
+    if new:
+        causes.append(f"serving_pods rows created since the money step: {sorted(new)}")
+    if billing is not None and rows is None:  # without the rows no pod can be called unknown
+        billing = replace(billing, unknown={})
+    if billing is not None and billing.unknown:
+        causes.append(
+            "RunPod billed pods no serving_pods row holds: "
+            + ", ".join(f"{p} ${a}" for p, a in sorted(billing.unknown.items()))
         )
-    need = n.get("look_needed") or {}
-    hours = need.get("hours") or {}
-    return LOOK_PROMPT.format(
-        not_before=need.get("not_before"),
-        need_from=need.get("from"),
-        need_to=need.get("to"),
-        hours=", ".join(f"{h} ${a}" for h, a in sorted(hours.items()))
-        if hours
-        else "none (RunPod billed no hour)",
+    added = ctx.start.deposits_after(need.money_checked_at)
+    if added:
+        causes.append(f"deposits recorded since the money step: ${added}")
+    balance = None if billing is None else billing.balance
+    return LateRead(
+        started_at=started,
+        read_at=ctx.clock.now(),
+        balance=balance,
+        volumes=volumes,
+        billing=billing,
+        answer=answer,
+        errors=errors,
+        causes=causes,
+        rows_read=rows is not None,
+        not_gone=sorted(not_gone),
+        last_gone=last_gone,
     )
 
 
-def _common(
-    item: dict[str, Any], answer: dict[str, Any], keys: Sequence[str]
-) -> tuple[list[str], dt.datetime | None, dt.datetime | None]:
-    """The checks both kinds share: (why the answer is refused, `looked_at`, C18's
-    `checked_at`)."""
-    checked = utc((item.get("numbers") or {}).get("checked_at"))
-    missing = [k for k in keys if k not in answer]
-    if missing:
-        return [f"the answer lacks {missing}"], None, checked
+def judge_late(need: LateNeed, read: LateRead) -> tuple[str, list[str]]:
+    """The late re-read's outcome (§4 C18), with the reasons, in this order:
+
+    - "fail": the balance differs from the money step's settled balance by more than
+      `LATE_BALANCE_USD`, or a volume was seen; whenever it is read, and also when another
+      call failed;
+    - "not read": the balance, a volume list or the pod rows were not read;
+    - "too early": a clean read begun while a pod is not gone, or less than 25 h after the
+      last one was (`not_before`, or later when a pod was made after the money step);
+    - "pass".
+
+    Only "pass" and "fail" decide. RunPod's bill and a deposit never do: they are named as
+    causes."""
     why: list[str] = []
-    by = answer.get("looked_by")
-    if not isinstance(by, str) or not by.strip():
-        why.append("looked_by is not a name")
-    looked = utc(answer.get("looked_at"))
-    if looked is None:
-        why.append(f"looked_at {answer.get('looked_at')!r} is not an ISO time")
-    line = answer.get("data_transfer_line")
-    if not isinstance(line, bool):
-        why.append(f"data_transfer_line {line!r} is not true or false")
-    if checked is None:
-        why.append("the report's C18 records no checked_at")
-    return why, looked, checked
-
-
-def judge_look(
-    item: dict[str, Any], answer: dict[str, Any], now: dt.datetime
-) -> tuple[str, list[str]]:
-    """The look's outcome (D8, §9 Q17), with the reasons, in this order:
-
-    - "refused": the answer is incomplete or ill-typed, or lists an hour that starts
-      after the look (a date picker's range, not a row the page showed);
-    - "not made yet": the look is not between the session's C18 and now;
-    - "fail": the look saw a data-transfer line; or the page's Total for an hour RunPod
-      billed the window's pods in is above RunPod's bill for that hour (every pod) by more
-      than $0.001: a charge the bill does not explain;
-    - "not made yet": the look was before the money half settled (`not_before`); an hour
-      RunPod billed the window's pods in is not among the listed rows, or its Total is
-      below the bill by more than $0.001 (the page has not shown it in full yet);
-    - "pass": every such hour listed, each Total within $0.001 of the bill.
-
-    Only "pass" and "fail" decide; "not made yet" and "refused" decide nothing, and a
-    later look may be made."""
-    need = (item.get("numbers") or {}).get("look_needed") or {}
-    not_before = utc(need.get("not_before"))
-    hours = need.get("hours")
-    if not_before is None or not isinstance(hours, dict):
-        return "refused", ["the report's C18 records no hours or time to look at"]
-    bills: dict[dt.datetime, Decimal] = {}
-    for h, text in hours.items():
-        hour, bill = utc(h), money(text)
-        if hour is None or bill is None:
-            return "refused", [f"the report's look_needed hour {h!r}: {text!r} is unreadable"]
-        bills[hour] = bill
-    why, looked, checked = _common(item, answer, LOOK_KEYS)
-    rows: dict[dt.datetime, Decimal] = {}
-    listed = answer.get("hour_rows")
-    if not isinstance(listed, dict):
-        why.append(f"hour_rows {listed!r} is not an object")
-    else:
-        for key, value in listed.items():
-            hour, amount = utc(key), shown_money(value)
-            if hour is None or amount is None or hour != floor_hour(hour):
-                why.append(f"hour_rows {key!r}: {value!r} is not a UTC hour and an amount")
-            else:
-                rows[hour] = amount
-    if not why and looked is not None:
-        future = sorted(h.isoformat() for h in rows if h >= looked)
-        if future:
-            why.append(
-                f"hour_rows lists hours that start after the look ({future}): not rows the"
-                " page showed"
-            )
-    if why:
-        return "refused", why
-    assert looked is not None and checked is not None
-    if looked < checked or looked > now:
-        return "not made yet", [
-            f"looked_at {looked.isoformat()} is not between the session's C18"
-            f" ({checked.isoformat()}) and now ({now.isoformat()})"
-        ]
-    if answer["data_transfer_line"]:
-        return "fail", ["the billing page shows a data-transfer line"]
-    above = [
-        f"{h.isoformat()}: the page ${rows[h]}, RunPod's bill ${bills[h]}"
-        for h in sorted(bills)
-        if h in rows and rows[h] - bills[h] > PAGE_USD
-    ]
-    if above:
-        return "fail", [
-            f"the page's hourly Total is above RunPod's per-pod bill by more than ${PAGE_USD}"
-            f" ({'; '.join(above)}): a charge the bill does not explain"
-        ]
-    if looked < not_before:
-        return "not made yet", [
-            f"looked_at {looked.isoformat()} is before the money half settled"
-            f" ({not_before.isoformat()})"
-        ]
-    missing = sorted(h.isoformat() for h in bills if h not in rows)
-    if missing:
-        return "not made yet", [f"the page did not list the billed hours {missing}"]
-    below = [
-        f"{h.isoformat()}: the page ${rows[h]}, RunPod's bill ${bills[h]}"
-        for h in sorted(bills)
-        if bills[h] - rows[h] > PAGE_USD
-    ]
-    if below:
-        return "not made yet", [
-            f"the page's hourly Total is below RunPod's per-pod bill by more than ${PAGE_USD}"
-            f" ({'; '.join(below)}): the page has not shown those hours in full yet"
-        ]
-    return "pass", []
-
-
-def balance_unchanged(shown: Decimal, settled_balance: Decimal) -> bool:
-    """The balance the page shows equals the settled balance to the digits it shows: the
-    settled balance is within half a unit of the last digit shown (the page rounds: it
-    showed $47.56 for 47.5586753462 on 2026-12-09, so it does not cut)."""
-    exponent = shown.as_tuple().exponent
-    assert isinstance(exponent, int)
-    half = Decimal(1).scaleb(exponent) / 2
-    return abs(settled_balance - shown) <= half
-
-
-def judge_late(
-    item: dict[str, Any], answer: dict[str, Any], now: dt.datetime
-) -> tuple[str, list[str]]:
-    """M4's late re-read (D8, §9 Q17), with the reasons, in this order:
-
-    - "refused": the answer is incomplete or ill-typed (the balance must be given to the
-      cent at least, as the page shows it);
-    - "not made yet": not between the teardown's C18 and now;
-    - "fail": a data-transfer line, a Global Volumes amount in M4's window, or a balance
-      that differs from the money step's settled balance at the digits the page shows: a
-      charge (or a change) after the teardown;
-    - "not made yet": made before `late_needed.not_before` (25 h after the last pod);
-    - "pass"."""
-    late = (item.get("numbers") or {}).get("late_needed") or {}
-    not_before = utc(late.get("not_before"))
-    settled_balance = money(late.get("balance_usd"))
-    if not_before is None or settled_balance is None:
-        return "refused", ["the report's C18 records no late re-read to make"]
-    why, looked, checked = _common(item, answer, LATE_KEYS)
-    volumes = shown_money(answer.get("global_volumes_usd"))
-    shown = shown_money(answer.get("balance_shown"))
-    if "global_volumes_usd" in answer and volumes is None:
-        why.append(f"global_volumes_usd {answer.get('global_volumes_usd')!r} is not an amount")
-    if "balance_shown" in answer:
-        exponent = None if shown is None else shown.as_tuple().exponent
-        if shown is None or not isinstance(exponent, int) or exponent > -2:
-            why.append(
-                f"balance_shown {answer.get('balance_shown')!r} is not the balance to the"
-                " cent as the page shows it"
-            )
-    if why:
-        return "refused", why
-    assert looked is not None and checked is not None
-    assert volumes is not None and shown is not None
-    if looked < checked or looked > now:
-        return "not made yet", [
-            f"looked_at {looked.isoformat()} is not between the teardown's C18"
-            f" ({checked.isoformat()}) and now ({now.isoformat()})"
-        ]
-    charges = []
-    if answer["data_transfer_line"]:
-        charges.append("a data-transfer line")
-    if volumes != 0:
-        charges.append(f"Global Volumes ${volumes} in the work's window")
-    if not balance_unchanged(shown, settled_balance):
-        charges.append(
-            f"the balance ${shown}, not the money step's settled ${settled_balance} at the"
-            " digits the page shows"
+    if read.balance is not None and abs(read.balance - need.balance) > LATE_BALANCE_USD:
+        why.append(
+            f"the balance is ${read.balance}, not the money step's settled ${need.balance}"
+            f" (within ${LATE_BALANCE_USD})"
         )
-    if charges:
-        return "fail", [f"the late re-read shows {'; '.join(charges)}"]
-    if looked < not_before:
-        return "not made yet", [
-            f"looked_at {looked.isoformat()} is before {not_before.isoformat()} (25 h after"
-            " the work's last pod): Global Volumes may not be billed yet"
+    why += read.volumes.found
+    if why:
+        return "fail", why + read.causes
+    if read.balance is None or not read.volumes.complete:
+        return "not read", list(read.errors) or ["the balance or a volume list was not read"]
+    if not read.rows_read:
+        return "not read", list(read.errors) or ["the pod rows were not read"]
+    if read.not_gone:
+        return "too early", [
+            f"pods not gone yet: {read.not_gone}: the late re-read is made at least 25 h after"
+            " the last one"
+        ]
+    not_before = need.not_before
+    if read.last_gone is not None:  # a pod made after the money step moves it later
+        not_before = max(not_before, read.last_gone + LATE_AFTER)
+    if read.started_at < not_before:
+        return "too early", [
+            f"read at {read.started_at.isoformat()}, before {not_before.isoformat()} (25 h"
+            " after the work's last pod): a late charge may not be taken yet"
         ]
     return "pass", []
 
 
-def _passed(entries: Any) -> bool:
-    return any(isinstance(e, dict) and e.get("outcome") == "pass" for e in entries or [])
-
-
-def apply_look(
-    doc: dict[str, Any], answer: dict[str, Any], now: dt.datetime, kind: str = "look"
-) -> str:
-    """Write a look of `kind` into the report `doc` (in place): every look is kept under
-    C18's `looks` (the late re-read under `late_reads`). "fail" sets C18 FAIL. "pass" sets
-    it PASS, for the teardown only once both a look and the late re-read passed. "not
-    made yet" and "refused" leave it PENDING. Recomputes the report's `passed`,
-    `complete`, `not_run`, `pending` and `missing` from its items. Returns the outcome."""
-    item = pending_item(doc, kind)
-    if kind == "late":
-        outcome, why = judge_late(item, answer, now)
-    else:
-        outcome, why = judge_look(item, answer, now)
-    numbers = item.setdefault("numbers", {})
-    key = "late_reads" if kind == "late" else "looks"
-    numbers.setdefault(key, []).append(
-        {"judged_at": now.isoformat(), "outcome": outcome, "why": why, "answer": answer}
+def apply_late(doc: dict[str, Any], read: LateRead, *, release: str | None) -> str:
+    """Write the late re-read into the teardown's report `doc` (in place): every read is kept
+    under C18's `late_reads`. "fail" sets C18 FAIL, "pass" sets it PASS; any other outcome
+    leaves it PENDING. Recomputes the report's `passed`, `complete`, `not_run`, `pending` and
+    `missing` from its items. Returns the outcome."""
+    item, need = late_need(doc)
+    outcome, why = judge_late(need, read)
+    balance, billing = read.balance, read.billing
+    # No bill in the answer: no figure, never $0.
+    no_bill = not isinstance(read.answer, dict) or read.answer.get("billing_pods") is None
+    billed = None if billing is None or no_bill else billing.billed
+    item["numbers"].setdefault("late_reads", []).append(
+        {
+            "started_at": read.started_at.isoformat(),
+            "read_at": read.read_at.isoformat(),
+            "release": release,
+            "outcome": outcome,
+            "why": why,
+            "causes": read.causes,
+            "errors": read.errors,
+            "balance_usd": None if balance is None else str(balance),
+            "settled_balance_usd": str(need.balance),
+            "balance_change_usd": None if balance is None else f"{balance - need.balance:f}",
+            "network_volumes": read.volumes.network,
+            "global_volumes": read.volumes.global_,
+            "billed_usd": None if billed is None else str(billed),
+            "billed_change_usd": None if billed is None else f"{billed - need.billed:f}",
+            "bill_problems": [] if billing is None else billing.problems,
+            "unknown_pods_usd": {}
+            if billing is None
+            else {p: str(a) for p, a in sorted(billing.unknown.items())},
+            "answer": read.answer,
+        }
     )
-    notes = item.setdefault("notes", [])
-    notes.append(
-        f"{'late re-read' if kind == 'late' else 'look'} judged {now.isoformat()}: {outcome}"
-        + (f": {'; '.join(why)}" if why else "")
-    )
-    if outcome == "fail":
-        item["status"] = "FAIL"
-    elif outcome == "pass":
-        both = _passed(numbers.get("looks")) and _passed(numbers.get("late_reads"))
-        if doc.get("phase") != "teardown" or both:
-            item["status"] = "PASS"
-        else:
-            left = "the work's late re-read" if kind == "look" else "the console look"
-            notes.append(f"C18 stays {PENDING}: {left} has not passed yet")
+    note = f"late re-read at {read.read_at.isoformat()}: {outcome}"
+    item.setdefault("notes", []).append(redact(note + (f": {'; '.join(why)}" if why else "")))
+    if outcome in ("pass", "fail"):
+        item["status"] = outcome.upper()
     judged = M4Report.judged(doc)
     doc.update(
         passed=judged.passed,
@@ -1355,25 +1338,3 @@ def apply_look(
         missing=judged.missing,
     )
     return outcome
-
-
-def wait_look(ctx_clock: Any, path: Any, prompt: str, timeout_s: float) -> dict[str, Any] | None:
-    """The look's MANUAL step, as `SessionCtx.manual` runs one: a stale answer deleted,
-    the prompt printed, the file polled every 2 s up to `timeout_s`; None on a timeout."""
-    with contextlib.suppress(FileNotFoundError):
-        path.unlink()
-    say(f"   MANUAL {path.stem}: {prompt}")
-    say(f"   answer by writing a JSON object to {path} (waiting up to {timeout_s:.0f} s)")
-    t0 = ctx_clock.monotonic()
-    while True:
-        if path.is_file():
-            try:
-                got = json.loads(path.read_text())
-            except json.JSONDecodeError:
-                got = None
-            if isinstance(got, dict):
-                path.unlink()
-                return got
-        if ctx_clock.monotonic() - t0 >= timeout_s:
-            return None
-        ctx_clock.sleep(2)

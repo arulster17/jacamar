@@ -1,5 +1,5 @@
 """`loom-deploy acceptance --driver m4 -- probe` (deploy.py): the probe runs only in serving
-mode m4-8b, takes no --phase, --only or --kind, and its report is `m4-probe-<UTC>.json`, a
+mode m4-8b, takes no --phase or --only, and its report is `m4-probe-<UTC>.json`, a
 new name each run, never a session's report; the command line deploy builds is one the
 driver accepts. Pure: no box, no container.
 """
@@ -38,11 +38,10 @@ def test_the_probe_is_a_driver_command_with_its_own_report_name() -> None:
         ["probe", "--phase", "8b"],
         ["probe", "--phase=70b"],
         ["probe", "--only", "c10"],
-        ["probe", "--kind", "late"],
     ],
 )
-def test_deploy_refuses_a_phase_items_or_a_kind_for_the_probe(extra: list[str]) -> None:
-    with pytest.raises(deploy.Refused, match="probe takes no --phase, --only or --kind"):
+def test_deploy_refuses_a_phase_or_items_for_the_probe(extra: list[str]) -> None:
+    with pytest.raises(deploy.Refused, match="probe takes no --phase or --only after --"):
         deploy.m4_args(extra)
 
 
@@ -61,7 +60,7 @@ def test_the_other_commands_mode_rules_are_unchanged() -> None:
     assert deploy.m4_mode_refusal("rehearse", None, "m4-8b") is not None
     assert deploy.m4_mode_refusal("teardown-money", None, "m4-70b") is None
     assert deploy.m4_mode_refusal("teardown-money", None, "m3") is not None
-    for command in ("plan", "teardown", "verdict", "c18-look"):
+    for command in ("plan", "teardown", "verdict", "c18-late"):
         assert deploy.m4_mode_refusal(command, None, "m3") is None
 
 

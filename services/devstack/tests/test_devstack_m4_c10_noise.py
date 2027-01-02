@@ -614,8 +614,8 @@ def test_withhold_verdicts_takes_out_inconclusive() -> None:
 def test_the_summary_says_c10_inconclusive_with_what_is_still_owed(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Exit 6 with C18 still PENDING: the summary's line names the owed look, as exit 4's
-    line does (not run, pending, missing)."""
+    """Exit 6 with C18 still PENDING: the summary's line names the owed late step, as
+    exit 4's line does (not run, pending, missing)."""
     from types import SimpleNamespace
 
     r = M4Report.judged(_session(c10=INCONCLUSIVE, c18=PENDING))
@@ -626,55 +626,10 @@ def test_the_summary_says_c10_inconclusive_with_what_is_still_owed(
     assert "pending ['c18']" in line and "not run -" in line and "missing -" in line
 
 
-def test_the_c18_look_exits_6_for_a_session_whose_c10_is_inconclusive(tmp_path: Path) -> None:
-    """`c18-look` exits with the rewritten report's code: C18 PASS after the look, C10
-    INCONCLUSIVE and nothing failed: 6, never 0. (`_c18_look`, the command without its
-    one-driver lock, which is Linux's fcntl.)"""
-    import datetime as dt
-    import json
-
-    from devstack_m4_driver_kit import T0, FakeClock, box_args
-
-    def at(s: float) -> dt.datetime:
-        return T0 + dt.timedelta(seconds=s)
-
-    doc = _session(c10=INCONCLUSIVE, c18=PENDING)
-    doc["driver"] = "loom-m4-acceptance"
-    doc["passed"] = False
-    for i in doc["items"]:
-        if i["item"] == "c18":
-            i["numbers"] = {
-                "checked_at": at(3600).isoformat(),
-                "look_needed": {
-                    "from": at(0).isoformat(), "to": at(3600).isoformat(),
-                    "not_before": at(4000).isoformat(), "hours": {at(0).isoformat(): "1.1702"},
-                },
-            }  # fmt: skip
-    look = {
-        "looked_by": "the operator, in the user's Chrome",
-        "looked_at": at(20000).isoformat(),
-        "hour_rows": {at(0).isoformat(): "1.170"},
-        "data_transfer_line": False,
-        "note": "test",
-    }
-    args = box_args(tmp_path, command="c18-look", phase="8b", kind="look")
-    acc = Path(args.acceptance_dir)
-    acc.mkdir(parents=True)
-    (acc / "m4-8b.json").write_text(json.dumps(doc))
-    clock = FakeClock(start=at(50000))
-    path = acc / "manual" / "8b-c18-look.json"
-
-    def operator(t: float) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(look))
-        clock.on_sleep.remove(operator)
-
-    clock.on_sleep.append(operator)
-    assert m4_acceptance._c18_look(args, clock) == EXIT_INCONCLUSIVE
-    after = json.loads((acc / "m4-8b.json").read_text())
-    status = {i["item"]: i["status"] for i in after["items"]}
-    assert status["c18"] == "PASS" and status["c10"] == INCONCLUSIVE
-    assert after["passed"] is not True
+def test_a_session_with_c10_inconclusive_and_c18_passed_exits_6() -> None:
+    """C18 is decided in the session: with it PASS, C10 INCONCLUSIVE still exits 6, never 0."""
+    r = M4Report.judged(_session(c10=INCONCLUSIVE, c18="PASS"))
+    assert r.exit_code == EXIT_INCONCLUSIVE and not r.passed and r.pending == []
 
 
 # ---------------------------------------------------------------------------- the owner's yes

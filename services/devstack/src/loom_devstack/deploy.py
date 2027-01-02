@@ -48,6 +48,7 @@ import os
 import re
 import secrets as pysecrets
 import shutil
+import signal
 import ssl
 import stat
 import struct
@@ -57,7 +58,7 @@ import tarfile
 import tempfile
 import time
 import urllib.parse
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -138,6 +139,10 @@ PROXY_BUNDLE_FILE = "podproxy-bundle.tar"
 POOLMGR_SECRETS_IN_CONTAINER = "/run/loom/secrets/poolmgr"
 SSH_KEY_FILE = "id_ed25519"  # the manager reads `<key>.pub` next to it (SshIdentity.load)
 AWS_CREDENTIALS_FILE = "aws-credentials"
+# The manager's RunPod key for `c18-late` in serving mode m3, where no container holds it:
+# in the same directory for that one command only (`late_key_file`). The reader is the piped
+# script m4_billing_ops.py (its LATE_KEY_PATH; a test holds the two equal).
+LATE_KEY_FILE = "c18-late-runpod-key"
 # Serving mode m3: the mock backend (provider local, the pods inside the poolmgr
 # container), reached over the compose network (compose.prod.yml's fixed subnet).
 MOCK_ENV = {
@@ -163,7 +168,7 @@ AWS_KEY_ID = re.compile(r"^[A-Z0-9]{16,128}$")
 # M4's driver (docs/phase1-m4-spec.md §7): its subcommands and phases, as `--driver m4` reads
 # the words after `--`.
 M4_COMMANDS = (
-    "plan", "rehearse", "run", "teardown-money", "teardown", "c18-look", "probe",
+    "plan", "rehearse", "run", "teardown-money", "teardown", "c18-late", "probe",
     "record-deposit",
 )  # fmt: skip
 # No `verdict` (deleted with the owner's answer of 2026-12-21, docs/phase1-m4-spec.md §9 item
@@ -176,10 +181,9 @@ M4_PHASES = ("8b", "70b")
 # `probe` (loom_devstack.m4_probe): one 8B pod, a diagnostic run with no verdict, in serving
 # mode m4-8b only; its report is `m4-probe-<UTC>.json`, never a session's.
 M4_PROBE_MODE = "m4-8b"
-# `c18-look --phase P` (C18's later console look, spec §4 C18, §9 Q16 and Q17): the report
-# it completes, the teardown's too; `--kind late` (the work's late re-read) the teardown's only.
-M4_LOOK_PHASES = ("8b", "70b", "teardown")
-M4_LOOK_KINDS = ("look", "late")
+# `c18-late` (the teardown's late re-read, spec §4 C18): the balance and the volume lists,
+# read through RunPod's API at least 25 h after the last pod. It runs in any serving mode;
+# in m3 loom-deploy places the key file (`LATE_KEY_FILE`) for it.
 # A prepared request set's file name (P13): `manifest.json`, `chat-sharegpt-8b.jsonl`, ...
 REQUEST_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -1276,15 +1280,22 @@ M4_SECRET_HINTS = {
 }
 
 
+def one_runpod_key(store: dict[str, str | None]) -> str:
+    """The manager's RunPod key. Refused, naming the secret and never its value, when the
+    value is not one key."""
+    key = plain_secret(store, "poolmgr-runpod-key")
+    if not key or any(c.isspace() for c in key):
+        raise Refused(f"secret {secret_id('poolmgr-runpod-key')} is not one RunPod API key")
+    return key
+
+
 def m4_secrets(store: dict[str, str | None], mode: str) -> tuple[dict[str, str], dict[str, str]]:
     """The manager's M4 values: (poolmgr.env additions, poolmgr secret files). Refused,
     naming the secret and never its value, when one is missing or malformed."""
     for name, hint in M4_SECRET_HINTS.items():
         if not store.get(name):
             raise Refused(f"the serving mode {mode} needs secret {secret_id(name)}: {hint}")
-    key = plain_secret(store, "poolmgr-runpod-key")
-    if not key or any(c.isspace() for c in key):
-        raise Refused(f"secret {secret_id('poolmgr-runpod-key')} is not one RunPod API key")
+    key = one_runpod_key(store)
     try:
         ssh = json_secret(store, "poolmgr-ssh", "private_key", "public_key")
         lease = json_secret(store, "poolmgr-lease-writer", "access_key_id", "secret_access_key")
@@ -3227,23 +3238,20 @@ class M4Args:
     """What `--driver m4` reads from loom-m4-acceptance's arguments (the words after `--`):
     the subcommand, the phase (`run` and `plan`) and the `--only` items (lower case)."""
 
-    def __init__(
-        self, command: str, phase: str | None, only: list[str] | None, kind: str = "look"
-    ) -> None:
+    def __init__(self, command: str, phase: str | None, only: list[str] | None) -> None:
         self.command = command
         self.phase = phase
         self.only = only
-        self.kind = kind
 
     def report(self, now: dt.datetime | None = None) -> str:
         """The report's file name (docs/phase1-m4-spec.md §7): `run --phase P` writes
         `m4-P.json`, `plan --phase P` `m4-plan-P.json`, `rehearse` and `teardown`
         `m4-<command>.json`; an `--only` run adds `-only-<items>`, so a partial
-        rerun never lands on the full session's report. `c18-look --phase P` writes the
-        record of one look, `m4-c18-look-P.json` (`m4-c18-look-teardown-late.json` for
-        `--kind late`; it rewrites `m4-P.json` itself, which is therefore never moved
-        aside). `teardown-money` writes `m4-teardown-money.json`. `probe` writes
-        `m4-probe-<UTC>.json` (`now`, default the current time), a new name each run."""
+        rerun never lands on the full session's report. `c18-late` writes the record of
+        one read, `m4-c18-late.json` (it rewrites `m4-teardown.json` itself, which is
+        therefore never moved aside). `teardown-money` writes `m4-teardown-money.json`.
+        `probe` writes `m4-probe-<UTC>.json` (`now`, default the current time), a new name
+        each run."""
         if self.command == "probe":
             when = now or dt.datetime.now(dt.timezone.utc)  # noqa: UP017 (the box's 3.9)
             return f"m4-probe-{when.strftime('%Y%m%dT%H%M%SZ')}.json"
@@ -3251,8 +3259,6 @@ class M4Args:
             stem = f"m4-{self.phase}"
         elif self.command == "plan":
             stem = f"m4-plan-{self.phase}"
-        elif self.command == "c18-look":
-            stem = f"m4-c18-look-{self.phase}" + ("-late" if self.kind == "late" else "")
         else:
             stem = f"m4-{self.command}"
         if self.only:
@@ -3264,12 +3270,11 @@ def m4_args(extra: Sequence[str]) -> M4Args:
     """Read `extra` (see `M4Args`). Refused: no subcommand or an unknown one, a `run`/`plan`
     without `--phase 8b|70b`, `--external` (the laptop's mode, never through the box), an
     option `--driver m4` sets itself (`M4_SET_OPTIONS`), a dev-stack option
-    (`M4_LOCAL_OPTIONS`), and an `--only` item that is not a
-    plain item name (it goes into the report's file name)."""
+    (`M4_LOCAL_OPTIONS`), an `--only` item that is not a plain item name (it goes into the
+    report's file name), and `--phase` or `--only` for `probe` and `c18-late`."""
     command: str | None = None
     phase: str | None = None
     only: str | None = None
-    kind: str | None = None
     skip = False
     for i, word in enumerate(extra):
         if skip:
@@ -3294,11 +3299,9 @@ def m4_args(extra: Sequence[str]) -> M4Args:
                     "sessions keep the acceptance directory (new-work-start.json, the one-driver "
                     "lock) and go through the public URL (docs/phase1-m4-spec.md §3)"
                 )
-        if word in ("--phase", "--only", "--kind") and i + 1 < len(extra):
+        if word in ("--phase", "--only") and i + 1 < len(extra):
             if word == "--phase":
                 phase = extra[i + 1]
-            elif word == "--kind":
-                kind = extra[i + 1]
             else:
                 only = extra[i + 1]
             skip = True
@@ -3306,8 +3309,6 @@ def m4_args(extra: Sequence[str]) -> M4Args:
             phase = word.split("=", 1)[1]
         elif word.startswith("--only="):
             only = word.split("=", 1)[1]
-        elif word.startswith("--kind="):
-            kind = word.split("=", 1)[1]
         elif command is None and not word.startswith("-"):
             command = word
     if command not in M4_COMMANDS:
@@ -3322,10 +3323,10 @@ def m4_args(extra: Sequence[str]) -> M4Args:
         if bad or not items:
             raise Refused(f"--only takes item names such as c1,c19 after --, not {only!r}")
     if command == "probe":
-        # The 8B only (its serving mode decides): no --phase, no --only, no --kind.
-        if phase is not None or items is not None or kind is not None:
+        # The 8B only (its serving mode decides): no --phase, no --only.
+        if phase is not None or items is not None:
             raise Refused(
-                "probe takes no --phase, --only or --kind after -- (it runs the 8B, in serving"
+                "probe takes no --phase or --only after -- (it runs the 8B, in serving"
                 " mode m4-8b; skip its steps with --skip-*)"
             )
         return M4Args(command, None, None)
@@ -3333,19 +3334,10 @@ def m4_args(extra: Sequence[str]) -> M4Args:
         if phase not in M4_PHASES:
             raise Refused(f"{command} needs --phase {'|'.join(M4_PHASES)} after --")
         return M4Args(command, phase, items)
-    if command == "c18-look":
-        if phase not in M4_LOOK_PHASES or items:
-            raise Refused(f"c18-look needs --phase {'|'.join(M4_LOOK_PHASES)} after --, no --only")
-        if kind is None:
-            kind = "look"
-        if kind not in M4_LOOK_KINDS or (kind == "late" and phase != "teardown"):
-            raise Refused(
-                "c18-look takes --kind look, or --kind late with --phase teardown (M4's late"
-                " re-read)"
-            )
-        return M4Args(command, phase, None, kind)
-    if kind is not None:
-        raise Refused("--kind is c18-look's option only")
+    if command == "c18-late" and (phase is not None or items is not None):
+        raise Refused(
+            "c18-late takes no --phase or --only after -- (it reads the teardown's report)"
+        )
     return M4Args(command, None, items)
 
 
@@ -3354,8 +3346,9 @@ def m4_mode_refusal(command: str, phase: str | None, mode: str | None) -> str | 
     (None: it runs). `rehearse` only in m3 (the mock backend, free), `run --phase P` only in
     m4-P, `teardown-money` only in an M4 mode (C18's money step reads the balance with the
     manager's RunPod key, which only the M4 modes hold; spec §9 Q17); `probe` only in
-    m4-8b (`M4_PROBE_MODE`: one 8B pod); `plan`, `teardown`, `c18-look` and
-    `record-deposit` in any mode (the teardown checks the mode m3 itself)."""
+    m4-8b (`M4_PROBE_MODE`: one 8B pod); `plan`, `teardown`, `c18-late` and
+    `record-deposit` in any mode (the teardown checks the mode m3 itself; `c18-late` gets
+    the key from `late_key_file` in m3)."""
     if command == "probe":
         if mode == M4_PROBE_MODE:
             return None
@@ -3435,6 +3428,112 @@ def move_aside(path: Path) -> Path | None:
     return dest
 
 
+# ---- the late re-read's key (mode m3)
+#
+# In mode m3 no container holds the manager's RunPod key, and `c18-late` reads RunPod from
+# the poolmgr container. loom-deploy puts the key in the manager's secrets directory (the
+# tmpfs, mounted read-only into that container only), as it gives the manager its SSH key in
+# the M4 modes, and removes it when the command ends. The driver never receives it.
+
+
+def late_key_dir(paths: Paths) -> Path:
+    return paths.run_loom / "secrets" / "poolmgr"
+
+
+def late_runpod_key(paths: Paths) -> str:
+    """The key `late_key_file` places, read with the box's own role. Every check that can
+    refuse is here, before anything is moved or started."""
+    d = late_key_dir(paths)
+    if not d.is_dir():
+        raise Refused(
+            f"{d} does not exist (nothing rendered since the last boot): run `loom-deploy"
+            " apply` first"
+        )
+    name = "poolmgr-runpod-key"
+    value = get_secret(secret_id(name))
+    if not value:
+        raise Refused(
+            f"c18-late in the serving mode m3 needs secret {secret_id(name)}: "
+            + M4_SECRET_HINTS[name]
+        )
+    return one_runpod_key({name: value})
+
+
+def remove_late_key(paths: Paths) -> bool:
+    """Remove the key file, and the temporary file of an unfinished `write_file`. True: a
+    file was removed."""
+    d = late_key_dir(paths)
+    names = (LATE_KEY_FILE, f".{LATE_KEY_FILE}.tmp")
+    left = [d / n for n in names if os.path.lexists(d / n)]
+    if not left:
+        return False
+    d.chmod(0o700)
+    try:
+        for p in left:
+            with contextlib.suppress(FileNotFoundError):
+                p.unlink()
+    finally:
+        d.chmod(0o500)
+    return True
+
+
+def clear_late_key(paths: Paths) -> bool:
+    """`remove_late_key`, with a failure said as a warning: it must not hide the command's
+    own result."""
+    try:
+        return remove_late_key(paths)
+    except OSError as e:
+        say(
+            f"warning: cannot remove the RunPod key file {late_key_dir(paths) / LATE_KEY_FILE}:"
+            f" {e}; remove it by hand"
+        )
+        return False
+
+
+@contextlib.contextmanager
+def late_key_file(paths: Paths, key: str) -> Iterator[None]:
+    """The key file (0400, the manager's uid) while the block runs. It is removed on success,
+    on an error, and on SIGTERM, SIGHUP or SIGINT, which raise KeyboardInterrupt here. After
+    SIGKILL it stays until the next loom-deploy command (`main`), an apply or a reboot."""
+    d = late_key_dir(paths)
+    old: dict[signal.Signals, Any] = {}
+
+    def ignore_all() -> None:
+        for sig in old:
+            signal.signal(sig, signal.SIG_IGN)
+
+    def stop(signum: int, frame: Any) -> None:
+        ignore_all()  # raise once at most: a second signal must not cut the removal short
+        raise KeyboardInterrupt
+
+    try:
+        try:
+            for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+                sig = getattr(signal, name, None)  # Windows has no SIGHUP
+                if sig is None or signal.getsignal(sig) == signal.SIG_IGN:  # e.g. nohup
+                    continue
+                old[sig] = signal.getsignal(sig)
+                signal.signal(sig, stop)
+            try:
+                d.chmod(0o700)
+                try:
+                    write_file(d / LATE_KEY_FILE, key, 0o400, owner=UIDS["poolmgr"])
+                finally:
+                    d.chmod(0o500)
+            except OSError as e:
+                raise DeployError(f"cannot write {d / LATE_KEY_FILE}: {e}") from None
+            yield
+        finally:
+            ignore_all()
+    finally:
+        # Two nested blocks: a signal just as the inner one starts still reaches this one.
+        try:
+            clear_late_key(paths)
+        finally:
+            for sig, handler in old.items():
+                signal.signal(sig, handler)
+
+
 def cmd_acceptance_m4(extra: list[str]) -> int:
     """`loom-deploy acceptance --driver m4 -- <loom-m4-acceptance arguments>` (docs/phase1-m4-
     spec.md §2 P12, §7): the driver in the `acceptance` service, started **detached** as
@@ -3448,8 +3547,10 @@ def cmd_acceptance_m4(extra: list[str]) -> int:
     name is moved aside first (`move_aside`). Refused (exit 2) while another driver's
     container runs, and for a phase the serving mode does not serve (`m4_mode_refusal`:
     `rehearse` only in mode m3, `run --phase P` only in mode m4-P, `teardown-money` only in
-    an M4 mode, `probe` only in mode m4-8b; `plan`, `teardown`, `c18-look` and
-    `record-deposit` in any mode). Exits with the
+    an M4 mode, `probe` only in mode m4-8b; `plan`, `teardown`, `c18-late` and
+    `record-deposit` in any mode). `c18-late` in mode m3 runs with the manager's RunPod key
+    in a file for that one command (`late_key_file`); stopping the follow then removes the
+    file, so the read may fail (run it again). Exits with the
     driver's exit code (1: an item failed or a stop; 3: its plan refused; 4: incomplete, an
     item NOT RUN, PENDING or missing, which never passes; `teardown` in mode m4 exits 1 by
     design), 1 when it did not start or its code cannot be read."""
@@ -3482,8 +3583,11 @@ def cmd_acceptance_m4(extra: list[str]) -> int:
     if why is not None:
         say(f"refused: {why}")
         return 2
+    late_key: str | None = None
     try:
         site_args = m4_site_args(rec, mode or DEFAULT_SERVING)
+        if command == "c18-late" and (mode or DEFAULT_SERVING) == "m3":
+            late_key = late_runpod_key(paths)
     except Refused as e:
         say(f"refused: {e}")
         return 2
@@ -3506,9 +3610,33 @@ def cmd_acceptance_m4(extra: list[str]) -> int:
     moved = move_aside(paths.acceptance / report)
     if moved is not None:
         say(f"moved the earlier report {report} to {moved.name}")
+    argv = m4_driver_args(extra, report, site_args)
+    if late_key is None:
+        return follow_m4_driver(compose, argv, report)
+    try:
+        with late_key_file(paths, late_key):
+            return follow_m4_driver(compose, argv, report, with_key=True)
+    except KeyboardInterrupt:
+        # Again, for a signal that came between `late_key_file` and this block's own frame.
+        clear_late_key(paths)
+        say(
+            "stopped following; the key file is removed, so the read may fail; it then decides"
+            " nothing: run c18-late again"
+        )
+        return 130
+
+
+def follow_m4_driver(
+    compose: Compose, argv: Sequence[str], report: str, *, with_key: bool = False
+) -> int:
+    """Start loom-m4-acceptance with `argv` detached, follow its log, and return its exit
+    code (`cmd_acceptance_m4`). `with_key`: inside `late_key_file`, which needs to see a
+    KeyboardInterrupt."""
+    name = m4_container()
+    stop = f"docker stop -t {M4_STOP_TIMEOUT_S} {name}"
     cmd = [
         "--profile", "acceptance", "run", "-d", "--name", name, "acceptance",
-        "loom-m4-acceptance", *m4_driver_args(extra, report, site_args),
+        "loom-m4-acceptance", *argv,
     ]  # fmt: skip
     r = compose.run(*cmd, check=False)
     if r.returncode != 0:
@@ -3524,9 +3652,13 @@ def cmd_acceptance_m4(extra: list[str]) -> int:
         f"it again with `docker logs -f {name}`; `{stop}` stops the driver (it stops the "
         "model first, up to 630 s)"
     )
+    if with_key:
+        say("a dropped session also removes the key file this read needs: then run it again")
     try:
         run_cmd(["docker", "logs", "-f", name], check=False, inherit=True)
     except KeyboardInterrupt:
+        if with_key:
+            raise
         say(f"stopped following; the driver keeps running in {name}")
         return 130
     w = run_cmd(["docker", "wait", name], check=False)
@@ -3623,6 +3755,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(args_list)
     if extra and args.command != "acceptance":
         parser().error("`--` options are for `acceptance`")
+    paths = Paths()
+    if clear_late_key(paths):
+        say(
+            f"removed {late_key_dir(paths) / LATE_KEY_FILE}: an earlier c18-late was killed"
+            " before it could (or still runs: then run it again)"
+        )
     try:
         if args.command == "secrets":
             return cmd_secrets_init()

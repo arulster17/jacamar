@@ -685,15 +685,15 @@ and copies `release.json` into `/var/lib/loom/acceptance/` (0644) for the driver
 passes none of M3's other options, runs no m3-p, and exits with the driver's exit code (3:
 its plan refused). Reports: `m4-8b.json`, `m4-70b.json`, `m4-rehearse.json`,
 `m4-teardown-money.json`, `m4-teardown.json`, `m4-plan-<phase>.json`,
-`m4-c18-look-<phase>.json`; an `--only` run writes its own,
+`m4-c18-late.json`; an `--only` run writes its own,
 `m4-<phase>-only-<items>.json` (`--only c19` on the 8B: `m4-8b-only-c19.json`), so a partial
 rerun never replaces the full session's report, and an earlier report of the same name is
 moved aside to `<name>.<its mtime, UTC>.json` first, never overwritten. A driver container
 left `created` (compose could not start it) is removed. Refused (exit 2, nothing started):
 `-h`/`--help`, `--external` (the laptop's C3 mode), `--json`, `--release`, `--domain` or
 `--elastic-ip` after `--`; no subcommand (`plan`, `rehearse`, `run`, `teardown-money`,
-`teardown`, `c18-look`, `probe`, `record-deposit`; `verdict` is refused since 2026-12-21,
-spec §9 item 33) or a `run`/`plan` without `--phase 8b|70b`; an `--only`
+`teardown`, `c18-late`, `probe`, `record-deposit`; `verdict` is refused since 2026-12-21,
+spec §9 item 33; `c18-look` is gone since 2027-01) or a `run`/`plan` without `--phase 8b|70b`; an `--only`
 that is not a list of item names; `rehearse` outside serving mode m3, `run --phase P`
 outside mode m4-P and `teardown-money` outside the m4 modes; an m4 mode with
 no `elastic_ip` in the site parameter; a driver container still running; `--p4-release`
@@ -1329,7 +1329,7 @@ of 2026-12-05, spec §9 Q11, and the driver's $35 cap; spec §6).
 
 | Mode | `/run/loom/serving/` (gateway and poolmgr, read-only) | compose.env sets | Secrets read |
 |---|---|---|---|
-| `m3` | `serving.yaml`: the release's `serving.m3.yaml` as it is (provider local) | `LOOM_POOLMGR_MOCK_BACKEND=true`, `LOOM_POOLMGR_LOCAL_HOST`, `LOOM_POOLMGR_ALLOW_CIDRS` | none of M4's |
+| `m3` | `serving.yaml`: the release's `serving.m3.yaml` as it is (provider local) | `LOOM_POOLMGR_MOCK_BACKEND=true`, `LOOM_POOLMGR_LOCAL_HOST`, `LOOM_POOLMGR_ALLOW_CIDRS` | none of M4's (`c18-late` alone reads `poolmgr-runpod-key`) |
 | `m4-8b`, `m4-70b` | `serving.yaml`: `serving.m4-8b.yaml` or `serving.m4-70b.yaml` (provider runpod, one model) with the site key `elastic_ip` in `gateway_egress_cidrs`; `podproxy-bundle.tar` | gateway `LOOM_CLOUD=runpod`; poolmgr `LOOM_POOLMGR_LEASE_BUCKET` (site key `lease_bucket`), `LOOM_POOLMGR_PROXY_BUNDLE`, `LOOM_POOLMGR_SSH_KEY`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_DEFAULT_REGION`, `AWS_EC2_METADATA_DISABLED=true` | `poolmgr-runpod-key` (`RUNPOD_API_KEY` in `poolmgr.env`), `poolmgr-ssh` (`id_ed25519`, `id_ed25519.pub`), `poolmgr-lease-writer` (`aws-credentials`, an AWS shared credentials file), each 0400 in `/run/loom/secrets/poolmgr` |
 
 A name compose.env does not set is not set in the container (`deploy/compose.prod.yml`
@@ -1422,49 +1422,36 @@ mode; report `m4-verdict.json`). Since 2026-12-21 there is no `verdict` command 
 item 33, the owner's "Delete it (Recommended)"): M4's verdict ran on 2026-12-16, and only
 release ac675c6's code reproduces it; `loom-deploy` refuses `-- verdict` and moves nothing.
 
-**C18's money and the console look** (spec §4 C18, §9 Q16: the user's D4-D7 of
-2026-12-09). The operator gives no balance: the driver reads it, with RunPod's per-pod bill,
-from the poolmgr container (`m4_billing_ops`), at C0 and at C18. C0 takes the balance only
-settled against M4's baseline, else it refuses ($0 spent). At C18, after the MANUAL half
-(`{"volumes": 0, "reaper_error": false, "reaper_targets": 0, "p1a_ok": true, "p1b_ok":
-true}`, 300 s, at the stop), the driver reads every minute until the balance's drop since
-C0 equals RunPod's per-pod bill within $0.0001, for at most 2 h after the last pod was
-gone: the session's end can take up to 2 h more, at no cost (no pod runs). A read after
-that bound never counts, even when it agrees: C18 FAIL, and so is a balance still
-unsettled at the bound. On the settled drop the driver's accrual may be at most max($0.05,
-2%) above it and at most max($0.005, 0.5%) below it. There are no line items any more.
-When all of that passed, the session ends with C18 `PENDING` and exits 4: the session has
-not passed, and the 70B's C0 refuses it, until the look is made. RunPod's per-pod bill
-answers about one month back only (its `metadata.query.startTime`; the driver sends no
-start), so a window that starts earlier than that cannot settle: C0 refuses and C18
-fails, never passes (M4's baseline of 2026-12-05 leaves that bound in early January).
+**C18's money and volumes** (spec §4 C18, §9 Q16: the user's D4-D6 of 2026-12-09). The
+operator gives no balance: the driver reads it, with RunPod's per-pod bill, from the
+poolmgr container (`m4_billing_ops`), at C0 and at C18. C0 takes the balance only settled
+against M4's baseline, else it refuses ($0 spent). At C18, before the prompt, the driver
+lists RunPod's network and global volumes (up to 120 s); a volume is a FAIL; a list it
+cannot read is tried once more after the money check and is then NOT RUN. After the MANUAL
+half (`{"reaper_error": false, "reaper_targets": 0, "p1a_ok": true, "p1b_ok": true}`, 300
+s, at the stop), the driver reads every minute until the balance's drop since C0 equals
+RunPod's per-pod bill within $0.0001, for at most 2 h after the last pod was gone: the
+session's end can take up to 2 h more, at no cost (no pod runs). A read after that bound
+never counts, even when it agrees: C18 FAIL, and so is a balance still unsettled at the
+bound. On the settled drop the driver's accrual may be at most max($0.05, 2%) above it and
+at most max($0.005, 0.5%) below it. There are no line items any more. When all of that
+passed, the session's C18 is PASS. Nobody opens a RunPod page for it. The driver asks for
+the per-pod bill from the window's start, cut to the hour, so a baseline older than 30
+days works (a window of 62 days was read; a longer one is not tested).
 
-The look (the user's D8 of 2026-12-09, "When the page shows the hours", spec §9 Q17):
-C18's `look_needed` names `hours` (each UTC hour in which RunPod's per-pod records hold an
-amount for the window's pods, with RunPod's bill for that hour, every pod), `not_before`
-(the settled read: never look before the money half settled) and `from`/`to` (the first of
-those hours and the end of the last). The look may be the operator's own read of the
-console in the user's Chrome (the user, 2026-12-09, "Yes, for all M4 checks
-(Recommended)"); the answer says who looked. From `not_before` on, open the serving
-account's Billing Explorer, Hourly, Summary (the page labels hours in local time; give them
-in UTC), list the hourly rows it shows, look for a data-transfer line, then run
+**Once, before the first paid start on a release with this rule**, check that the serving key
+may list volumes. C0 does not check it, and a key without that right ends a paid session's
+C18 as NOT RUN. The check is free and only reads. With the box in an M4 mode (`...` as in
+"Switching" above; this command has not been run yet):
 
 ```sh
-loom_deploy acceptance --driver m4 -- c18-look --phase 8b   # or 70b, teardown
+sudo docker compose -p loom ... --profile acceptance run --rm --no-deps -T acceptance \
+  python -c 'import loom_devstack.m4_billing_ops as m; print(open(m.__file__).read())' \
+  | sudo docker compose -p loom ... exec -T poolmgr python - volumes-read
 ```
 
-and answer its MANUAL step `manual/<phase>-c18-look.json` within 300 s:
-`{"looked_by": "<who>", "looked_at": "<UTC>", "hour_rows": {"<UTC hour start>": "<that
-hour's Total, as shown>", ...}, "data_transfer_line": false|true, "note": "<what the page
-showed>"}`. `hour_rows` are rows the page listed, never the date picker's range: a row for
-an hour that starts after `looked_at` refuses the answer. It rewrites `m4-<phase>.json`:
-PASS when every hour in `hours` is listed and each Total is within $0.001 of its bill (the
-page shows three decimals); FAIL when a data-transfer line was seen, or a Total is above
-its bill by more than $0.001 (a charge the bill does not explain); otherwise still
-`PENDING`: an hour missing, a Total below its bill by more than $0.001, or a look before
-`not_before` ("not made yet": the page has not shown those hours in full; look again
-later), or an incomplete answer ("refused"). Usually the page shows the hours 1 to 9 hours
-after the session. Each look is kept in C18's `looks` and in `m4-c18-look-<phase>.json`.
+Expected: `{"network_volumes": [], "global_volumes": [], "errors": {}}`. An entry in
+`errors` names the list that could not be read: fix it before a paid start.
 
 **The teardown** (spec §3 step 5, §9 Q17: the user's D8 and D9 of 2026-12-09) is two runs.
 Right after the last session, while the box is still in its M4 mode (`loom-deploy` refuses
@@ -1477,8 +1464,8 @@ loom_deploy acceptance --driver m4 -- teardown-money
 ```
 
 It stops the model, checks no live row, every terminated row marked, RunPod's pods and the
-lease prefix empty, then the settled money check for all of M4 from `m4-start.json`'s
-baseline (the same rule and limits as a session's C18); its report
+lease prefix empty, both volume lists empty, then the settled money check for all of M4
+from `m4-start.json`'s baseline (the same rule and limits as a session's C18); its report
 `m4-teardown-money.json` is the record. Then `loom_deploy apply --release $SHA --serving
 m3` and
 
@@ -1489,24 +1476,34 @@ loom_deploy acceptance --driver m4 -- teardown
 which checks mode m3, no live row, every terminated row marked and the money step's record
 (it exists, of this release and M4 start, passed, made after the last pod row ended, no row
 created after it: a failed record is a FAIL, none or a stale one is NOT RUN), then asks the
-MANUAL half and ends `PENDING`. Then the look over the hours billed in M4's window
-(`c18-look --phase teardown`), and, at least 25 h after the last pod was gone
-(`late_needed.not_before` in the teardown's C18: the Global Volumes tab bills about a day
-late, plus the page's hour of lag), M4's late re-read:
+MANUAL half (reaper and alarms) and ends `PENDING`. At least 25 h after the last pod was
+gone (`late_needed.not_before` in the teardown's C18), run the late re-read:
 
 ```sh
-loom_deploy acceptance --driver m4 -- c18-look --phase teardown --kind late
+loom_deploy acceptance --driver m4 -- c18-late
 ```
 
-answered in `manual/teardown-c18-late.json`: `{"looked_by": "<who>", "looked_at": "<UTC>",
-"data_transfer_line": false|true, "global_volumes_usd": "<the Global Volumes tab's amounts
-in M4's window, summed, as shown; \"0\" when it lists none>", "balance_shown": "<the
-account balance as the page shows it, to the cent>", "note": "..."}`. It passes with no
-data-transfer line, no Global Volumes amount and the balance equal to the money step's
-settled balance to the cent; a line, an amount or a changed balance is a FAIL; before the
-25 h it is "not made yet". The teardown's C18 passes only when a look and the late re-read
-both passed (record `m4-c18-look-teardown-late.json`), and M4's `verdict` checked both
-(history: the command was deleted on 2026-12-21, spec §9 item 33).
+The driver reads the balance and both volume lists and rewrites `m4-teardown.json`. Its line
+`late re-read: <outcome>; m4-teardown.json's C18 is now <status>` gives the verdict:
+
+- Exit 0: PASS.
+- Exit 1 with that line: FAIL, the balance differs from the money step's by more than
+  $0.0001, or there is a volume; the output names any pod or deposit since. A late FAIL
+  stands: a new `teardown` does not replace it in the record.
+- Exit 4: too early (less than 25 h after the last pod, one made since the money step
+  included), or a read failed: run it again.
+- Exit 2 with `refused: m4-teardown.json: ...`: the report cannot take the read.
+- Exit 1 or 2 without either line: no read was judged and the report is unchanged (another
+  driver runs, a secret could not be read, nothing is rendered since a reboot). Fix what the
+  output names and run it again.
+- Exit 130: following was stopped. Look at C18 in `m4-teardown.json`; still `PENDING`: run it
+  again.
+
+Make no deposit and no paid start between `teardown-money` and this read. In mode m3
+`loom-deploy` puts the serving key in a file for this one command and deletes it after
+(docs/security.md). Run no other `loom-deploy` command until it ends: each one deletes that
+file, and the read may then fail (it decides nothing). If `loom-deploy` was killed hard, run
+`loom_deploy status`: it deletes a file left behind. The record is `m4-c18-late.json`.
 
 **After M4** the box rests in `m3` (spec §3 step 4): `loom_deploy apply --release $SHA
 --serving m3`. `loom_deploy acceptance` (loom-m3-acceptance, which calls both models) is

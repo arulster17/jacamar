@@ -144,6 +144,37 @@ def test_verdict_is_gone_from_deploy_and_the_driver(capsys: pytest.CaptureFixtur
     assert not hasattr(m4, "cmd_verdict") and not hasattr(m4, "m4_verdict")
 
 
+def test_c18_late_as_deploy_passes_it(driver: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The teardown's late re-read (spec §4 C18): its own report name; the driver finds
+    m4-teardown.json in the acceptance directory itself."""
+
+    def late(args: argparse.Namespace, ctx: Any = None) -> int:
+        raise Recorded(args.command, args, None)
+
+    monkeypatch.setattr(m4, "cmd_c18_late", late)
+    got, report = driver(["c18-late"], "m3")
+    assert got.command == "c18-late" and report == "m4-c18-late.json"
+    a = got.ns
+    assert (a.json, a.release, a.domain, a.elastic_ip) == (
+        "/var/lib/loom/acceptance/m4-c18-late.json",
+        RELEASE,
+        DOMAIN,
+        EIP,
+    )
+
+
+def test_c18_look_is_gone_from_deploy_and_the_driver(capsys: pytest.CaptureFixture[str]) -> None:
+    """Nobody reads RunPod's pages for C18: loom-deploy refuses `c18-look` before anything
+    is moved aside, and the driver's parser has no such subcommand (exit 2)."""
+    assert "c18-look" not in deploy.M4_COMMANDS
+    with pytest.raises(deploy.Refused, match="subcommand"):
+        deploy.m4_args(["c18-look", "--phase", "8b"])
+    with pytest.raises(SystemExit) as e:
+        m4.parser().parse_args(["c18-look", "--phase", "8b"])
+    assert e.value.code == 2
+    assert not hasattr(m4, "cmd_c18_look")
+
+
 def test_the_options_deploy_sets_are_the_drivers_box_options() -> None:
     """Every option deploy refuses after `--` because it sets it itself is one each of the
     driver's subcommands takes."""
