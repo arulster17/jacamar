@@ -2,6 +2,25 @@
 
 What counts as a pass or a fail, for every check except C10 ([c10.md](c10.md)), and the rules that bind all checks. Older decisions on this topic are still in section 9 of the [M4 spec](../phase1-m4-spec.md) and in [PLAN.md](../PLAN.md), "Decisions so far". The form of an entry is in the [README](README.md).
 
+## 2027-01-02: Stage B is recorded as passed
+
+- **State:** in force. It is about the heading of M3's Stage B record only.
+- **Owner's words** (typed, whole message, exact): "ok sure im good with ttaht. use ultracode as needed ofc". The operator's question, exact: 'May I change the heading to "Stage B (passed 2027-01-02; started 2026-12-02)"?'
+- **Why** (the operator's wording): the old heading was out of date once B7, the last open row, passed.
+- **The operator's reading, not the owner's words:** every check row of Stage B reads pass. B22 reads "keep": it is the owner's decision to keep the site up, not a check. B7's pass rests on the owner's decision of the same day ("2027-01-02: For B7, knowing Stripe's resend limit is enough", below), with the dashboard's own resend limit not measured.
+- **Rule lives in:** the heading "Stage B (passed 2027-01-02; started 2026-12-02)" of the [M3 record](../phase1-m3-acceptance.md) and the table under it.
+- **Replaces:** the heading "Stage B (in progress since 2026-12-02)".
+
+## 2027-01-02: For B7, knowing Stripe's resend limit is enough
+
+- **State:** in force. It is about M3's check B7 only.
+- **Owner's words** (typed, exact): "im good with 1 tbh". The question: what does spec B7's sentence "how long an event can still be resent (dashboard and `stripe events resend`) are recorded in the runbook" ask for? Option 1, whole, in the operator's words: '"Knowing the limit is enough." Both go to the same Stripe event, the command showed the limit is 30 days, and the button also failed after 30 days. B7 passes now.' ("The command" is `stripe events resend`; "the button" is the dashboard's Resend.) Option 2 and what was shown with both options stand whole in the [M3 record](../phase1-m3-acceptance.md), "B7 in detail: close item (1), the resend limit", paragraph "Spec B7's sentence, and the owner's decision (2027-01-02)".
+- **Why** (the operator's wording, shown with the options): "The only thing option 2 would catch is the button having a different limit than the command, for example working for 45 days or only 15. Nothing seen so far points to that, but one failed click cannot rule it out."
+- **The operator's reading, not the owner's words:** the sentence asks for Stripe's resend limit, and its parenthesis names the two ways an operator resends, so the limit measured with `stripe events resend` meets it.
+- **What this cannot catch:** a dashboard limit different from the API's. The dashboard's own limit stays not measured beyond one click.
+- **Rule lives in:** M3 spec ([phase1-m3-spec.md](../phase1-m3-spec.md)) section 13, "Done when", item B7 (the sentence), and B7's row in the [M3 record](../phase1-m3-acceptance.md) (the pass that rests on this decision).
+- **Replaces:** nothing.
+
 ## 2027-01-01: "Re-runs after a FAIL" is the owner's rule for M3 and the bench too
 
 - **State:** in force. Whether it binds M5 is decided at M5.
