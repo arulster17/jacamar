@@ -286,8 +286,9 @@ def test_m3_stage_b_table_is_parsed_with_its_known_rows() -> None:
     # B7, partly from 2026-12-05, passed on 2027-01-02: close item (2), the second failing
     # delivery, measured 2026-12-21/22, and close item (1), the resend limit, measured
     # 2027-01-01/02, when Stripe refused the resend at event age 30 d 0 h 10 min; the pass
-    # rests also on the owner's decision of 2027-01-02 on spec B7's sentence (docs/PLAN.md,
-    # Decisions). Its row is scanned for gap words like every pass row. The row names one
+    # rests also on the owner's decision of 2027-01-02 on spec B7's sentence
+    # (docs/decisions/gates.md, "2027-01-02: For B7, knowing Stripe's resend limit is enough").
+    # Its row is scanned for gap words like every pass row. The row names one
     # gap the scan does not catch: the dashboard's own limit is not measured, left so under
     # the owner's decision.
     assert PASS_CELL.match(results["B7"]), f"B7: {results['B7']!r}"
@@ -436,7 +437,7 @@ REQUIREMENT_COLUMNS = {
 # not one (the M4 rehearsal and sessions use it for their own items).
 _STAGE_B = r"(?:\bStage B\b|\bB1-B26\b|\bP1\b)"
 FULL_PASS_CLAIM = re.compile(
-    r"\bStage B (?:has |is |was )?(?:fully |now )?(?:passed|done|complete(?:d)?)\b"
+    r"\bStage B \(?(?:has |is |was )?(?:fully |now )?(?:passed|done|complete(?:d)?)\b"
     r"|\bB1-B26 (?:all |have |each )?(?:passed|done)\b"
     r"|\bevery B item\b|\ball (?:the )?B items (?:passed|pass|done)\b"
     rf"|{_STAGE_B}[^.]{{0,60}}?\bevery (?:B )?item passed\b"
@@ -483,6 +484,7 @@ def test_full_pass_detector_is_tied_to_stage_b() -> None:
     for claim in (
         "Stage B passed",
         "Stage B has passed on 2026-12-03",
+        "## Stage B (passed 2027-01-02; started 2026-12-02)",
         "B1-B26 passed",
         "P1 (M3 Stage B; every item passed by 2026-12-03, B22 keep",
         "every B item passed",
