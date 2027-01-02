@@ -245,8 +245,9 @@ and the rate-limit module).
 
 **Before deploying any release that carries `charge.dispute.funds_withdrawn` (audit F5, PR
 #202):** subscribe the Stripe webhook endpoint to that type by hand in the Stripe dashboard
-([runbook-stripe.md](runbook-stripe.md), "Inquiries"). First check that editing the endpoint
-does not disturb B7's resend measurement, still running on it ([B7's row](phase1-m3-acceptance.md)).
+([runbook-stripe.md](runbook-stripe.md), "Inquiries"). B7's resend measurement on that
+endpoint ended on 2027-01-02 and its job is off ([B7's row](phase1-m3-acceptance.md)), so
+editing the endpoint no longer needs a check against it.
 
 **Run loom-deploy: in an interactive session.** `apply`, `rollback` and `acceptance` take
 minutes, and `acceptance` stops for operator input (m3-g, m3-s). Run Command shows no
