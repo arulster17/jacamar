@@ -245,8 +245,9 @@ and the rate-limit module).
 
 **Before deploying any release that carries `charge.dispute.funds_withdrawn` (audit F5, PR
 #202):** subscribe the Stripe webhook endpoint to that type by hand in the Stripe dashboard
-([runbook-stripe.md](runbook-stripe.md), "Inquiries"). First check that editing the endpoint
-does not disturb B7's resend measurement, still running on it ([B7's row](phase1-m3-acceptance.md)).
+([runbook-stripe.md](runbook-stripe.md), "Inquiries"). B7's resend measurement on that
+endpoint ended on 2027-01-02 and its job is off ([B7's row](phase1-m3-acceptance.md)), so
+editing the endpoint no longer needs a check against it.
 
 **Run loom-deploy: in an interactive session.** `apply`, `rollback` and `acceptance` take
 minutes, and `acceptance` stops for operator input (m3-g, m3-s). Run Command shows no
@@ -502,8 +503,10 @@ failed apply").
 `release.json` (`previous`) with the same order, as a full apply: the apply-in-progress
 marker does not stop it, and it clears the marker when it succeeds. It is not the way back
 from a failed apply: re-apply the current release instead (section 5, "After a failed
-apply"). A rollback across a migration relies on the
-backward-compatible rule. A rollback to a pre-M3 release is a last resort for billing: M1's
+apply"). `loom-deploy` cannot roll back across a migration: the older release's migrate
+step stops with "database has migrations this code does not". Today that rules out every
+release older than 576347a (migration 0013), and so the pre-M3 rollback described next.
+A rollback to a pre-M3 release is a last resort for billing: M1's
 `retry_unapplied` catches only `BadEvent`, so a stored poison event fails its job every
 minute and starves the rest, and M1 has no sweep that reopens a clawback an admin resolved
 when its purchase arrives later. Before such a rollback, list both kinds: resolved
@@ -1403,7 +1406,10 @@ item was NOT RUN (a MANUAL step's 300 s timeout, C19 left mid-rollover, C3 witho
 other-IP host's report) or is missing (an `--only` run). Exit 4 never passes: run the
 session again. C3 needs the other-IP host's JSON report (the operator EC2 instance
 `loom-m4-operator`, or a laptop) written to `/var/lib/loom/acceptance/manual/<phase>-c3.json`
-while the box run waits. The next paid C0 after M4 started with no balance baseline
+while the box run waits. The operator EC2 instance is reached only through SSM Run Command,
+and its role reads only the bench bucket and the `/loom/m4-operator/*` parameters. A bench
+run there also writes its job files and results to that bucket. The next paid C0 after M4
+started with no balance baseline
 recorded (the 8B of 2026-12-04) takes the balance at M4's start from the report of the
 session that set it, moved-aside ones included; when none holds it, its MANUAL answer also
 needs `m4_start_balance_usd` (the serving balance at `m4-start.json`'s `started_at`, from

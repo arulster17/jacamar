@@ -283,9 +283,14 @@ def test_m3_stage_b_table_is_parsed_with_its_known_rows() -> None:
     assert len(results) >= 25, f"only {len(results)} Stage B rows parsed"
     for item in ("B1", "B2", "B3", "B5", "B6", "B26"):
         assert PASS_CELL.match(results[item]), f"{item}: {results[item]!r}"
-    # Corrected 2026-12-05: it names a check its pass rule needs that was not made. It
-    # changes only with the measurement that closes it, in the same commit.
-    assert results["B7"].lower().startswith("partly"), f"B7: {results['B7']!r}"
+    # B7, partly from 2026-12-05, passed on 2027-01-02: close item (2), the second failing
+    # delivery, measured 2026-12-21/22, and close item (1), the resend limit, measured
+    # 2027-01-01/02, when Stripe refused the resend at event age 30 d 0 h 10 min; the pass
+    # rests also on the owner's decision of 2027-01-02 on spec B7's sentence (docs/PLAN.md,
+    # Decisions). Its row is scanned for gap words like every pass row. The row names one
+    # gap the scan does not catch: the dashboard's own limit is not measured, left so under
+    # the owner's decision.
+    assert PASS_CELL.match(results["B7"]), f"B7: {results['B7']!r}"
     # B20, partly from 2026-12-05, passed on 2026-12-08 (release 24324b4, mode m3): the
     # rollover under load with both halves read over the whole window, both positive
     # controls found, every pod's log complete, the delivery control at each step, and each
@@ -308,7 +313,7 @@ def test_m3_stage_b_table_is_parsed_with_its_known_rows() -> None:
 # ------------------------------------------------------ 2. the RunPod v2 migration record
 
 V2_RECORDS = (
-    "CLAUDE.md",
+    "docs/status.md",
     "docs/PLAN.md",
     "docs/runpod-v2-migration-spec.md",
     "docs/runbook-runpod.md",
@@ -416,6 +421,10 @@ STAGE_B_RECORDS = (
     "docs/phase1-runpod-plan.md",
     "docs/phase1-m3-acceptance.md",
     "docs/phase1-m4-spec.md",
+    # The rules files CLAUDE.md points to, and every topic file of the decisions folder.
+    "docs/rules/batch-merges.md",
+    "docs/rules/ci.md",
+    *sorted(p.relative_to(ROOT).as_posix() for p in (DOCS / "decisions").glob("*.md")),
 )
 # Table columns that state a requirement, not a result, left out of the full-pass scan:
 # doc -> (the table's header, the column). The M4 spec's P1 row requires "M3 Stage B done:
