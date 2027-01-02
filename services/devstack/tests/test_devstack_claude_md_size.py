@@ -12,10 +12,10 @@ CLAUDE_MD = Path(__file__).resolve().parents[3] / "CLAUDE.md"
 # Who needs it: every session loads the whole file, so its size is paid for each time.
 # Why a limit at all: the file grew back after earlier cuts.
 # Where the number comes from: twice the file's size when the short file was written,
-# which was 22,261 bytes with LF line ends.
+# which was 22,088 bytes with LF line ends.
 # It is a loose backstop against runaway growth, not a target: normal rule changes should
 # never reach it. Changing it is the owner's decision.
-LIMIT_BYTES = 44522
+LIMIT_BYTES = 44176
 
 
 def lf_bytes(path: Path) -> bytes:

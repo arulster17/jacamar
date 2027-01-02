@@ -6,7 +6,6 @@ In this file the owner is the user, and the operator is Claude's main session. T
 
 - Where things stand: `docs/status.md`. Decisions: `docs/decisions/`; older ones in `docs/PLAN.md`, "Decisions so far", and `docs/phase1-m4-spec.md` §9. Acceptance records: `docs/phase1-m3-acceptance.md`, `docs/phase1-m4-acceptance.md`. Plans: `docs/PLAN.md`, `docs/phase1-runpod-plan.md`.
 - The live site stays up: no teardown.
-- M3's item B7 stays "partly" until every close item in its row of `docs/phase1-m3-acceptance.md` is measured: no early pass. Paid 8B and 70B sessions do not wait for that.
 - M4 is recorded as passed only when the 8B and the 70B have both passed on the release that ships, as "Re-runs after a FAIL" says. That record names the date and the release and needs the owner's yes. Until then every doc says M4 is not passed. Afterwards the old failure stands only in the acceptance record and in history, and its verdict is not rewritten.
 - "The new work" is the return to the 70B after M4 was closed: the 8B and 70B sessions, their trial pods and the FP8 smoke. It is not M4 reopened: it has its own caps, counted from its own start.
 - Public name Jacamar, domain `jacamar.dev`; both are single settings (`brand_name`, `domain`). Internal `loom` names stay. Names a client sees are fixed: key tag `jac_sk_` (`loom_sk_` keys are refused), response headers `X-Jacamar-*`, `JACAMAR_API_KEY` in samples, `owned_by` `jacamar`, `jacamar-usage-*.csv`. `X-Loom-Pod-Token` and the `X-Loom-Request-Id` sent to the pod stay internal.
