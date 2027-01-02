@@ -1,18 +1,17 @@
 """M4's C18 and C0's settled balance (docs/phase1-m4-spec.md §4 C0 and C18, §9 Q16 and
-Q17: the user's D4-D9 of 2026-12-09), on the driver kit's fakes; nothing waits (the fake
-clock moves only when slept on) and nothing calls RunPod.
+Q17, and the owner's decision of 2027-01-01: C18 passes on RunPod's API), on the driver
+kit's fakes; nothing waits (the fake clock moves only when slept on) and nothing calls
+RunPod.
 
 - the rule's pure parts: reading RunPod's answer, "settled" (the balance's drop equals
   RunPod's per-pod bill within $0.0001), the over- and under-count limits;
 - the rule on the stored data of the 8B session of 2026-12-09 (release 24324b4), its
   teardown and M4 through 2026-12-05 (numbers copied from the evidence files named beside
   them);
-- C18 as an item: the automated and MANUAL halves, the money half's wait, PENDING until
-  the look;
+- C18 as an item: the automated and MANUAL halves, the volume lists, the money half's wait;
 - the teardown (D9): `teardown-money` in an M4 mode, then `teardown` in mode m3 taking its
-  record;
-- the look (D8) and the work's late re-read (`c18-look`): their judgement and the report they
-  rewrite;
+  record and ending PENDING;
+- the work's late re-read (`c18-late`): its judgement and the report it rewrites;
 - what reads a report: PENDING is incomplete everywhere, never a pass;
 - C0's settled balance.
 """
@@ -24,18 +23,21 @@ import json
 import sys
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from devstack_m4_c18_kit import FakeBilling, answer, record
-from devstack_m4_driver_kit import PRICE_8B, T0, Kit, answer_manual, make_ctx
+from devstack_m4_driver_kit import PRICE_8B, T0, Kit, make_ctx
+from pydantic import SecretStr
 
-from loom_devstack import deploy
+from loom_bench.providers import runpod_api
 from loom_devstack import m4_acceptance as m4
 from loom_devstack import m4_c18 as c18m
 from loom_devstack.acceptance import AcceptanceError, ItemResult
 from loom_devstack.m4_session import (
     PENDING,
+    Deposit,
     M4Report,
     M4Start,
     NotRun,
@@ -52,7 +54,6 @@ GOOD_FLAGS = {
     "serving_yaml": "/etc/loom/serving/serving.yaml",
 }
 GOOD_MANUAL = {
-    "volumes": 0,
     "reaper_error": False,
     "reaper_targets": 0,
     "p1a_ok": True,
@@ -95,9 +96,23 @@ def spend_of(ctx: SessionCtx) -> D:
     return D(micros) / 1_000_000
 
 
+def answer_when_asked(ctx: SessionCtx, k: Kit, doc: dict[str, Any]) -> None:
+    """Write the operator's answer once C18 has asked (an earlier file is deleted as stale)."""
+    path = ctx.manual_path("c18")
+    asked = len(ctx.report.manual)
+
+    def hook(t: float) -> None:
+        if len(ctx.report.manual) > asked:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(doc))
+            k.clock.on_sleep.remove(hook)
+
+    k.clock.on_sleep.append(hook)
+
+
 def run_c18(ctx: SessionCtx, k: Kit, manual: dict[str, Any] | None = GOOD_MANUAL) -> ItemResult:
     if manual is not None:
-        answer_manual(ctx, k.clock, "c18", manual, at=k.clock.t + 5)
+        answer_when_asked(ctx, k, manual)
     res = ItemResult("c18", "Teardown verified")
     try:
         c18m.c18(ctx, res)
@@ -131,22 +146,6 @@ def test_parse_read_bills_the_windows_pods_only_and_names_unknown_ones() -> None
     assert got.billed == D("1.51") and got.per_pod == {"pod1": D("1.51")}
     assert got.unknown == {"stray": D("0.2")}
     assert got.hours == (at(0), at(7200))
-
-
-def test_the_look_needs_only_hours_with_an_amount_for_the_windows_pods() -> None:
-    """D8: "every hour for which RunPod's own per-pod billing records hold an amount for
-    the session's pods"; the bill quoted for such an hour is every pod's."""
-    raw = answer(
-        "10.0",
-        [
-            record("pod1", at(0), gpu="1.0"),
-            record("other", at(0), gpu="0.25"),  # another pod in the same hour
-            record("pod1", at(3600), gpu="0"),  # a record with no amount
-            record("other", at(7200), gpu="0.5"),  # no record of the window's pods
-        ],
-    )
-    got = c18m.parse_read(raw, at=at(0), pods={"pod1"}, known={"pod1", "other"}, since=T0)
-    assert got.hour_totals == {at(0): D("1.25")}
 
 
 @pytest.mark.parametrize(
@@ -256,7 +255,7 @@ def test_the_8b_session_of_2026_12_09_settles_only_at_the_0240_read() -> None:
     """The corrected rule on the failed session's stored reads: only 02:40:20Z settles
     (78.3 min after the last pod was gone, inside the 2 h bound); on it the driver's
     accrual is $0.0077 above RunPod's charge (within max($0.05, 2%)) and RunPod charged
-    nothing above it. The money half passes there. The looks: below. The recorded FAIL of
+    nothing above it. The money half passes there. The recorded FAIL of
     24324b4 stands whatever the corrected rule says (a later judgement never turns a
     recorded FAIL into a pass)."""
     reads = {n: stored_read(n, pods={"session-8b-1"}, since=SINCE) for n in STORED}
@@ -274,8 +273,6 @@ def test_the_8b_session_of_2026_12_09_settles_only_at_the_0240_read() -> None:
     assert old_gap > D("0.05")
 
 
-C18_CHECKED_8B = "2026-12-09T01:22:11.609552+00:00"  # m4-8b.json c18.checked_at
-H = dt.timedelta(hours=1)
 DEC9_00, DEC9_01 = (dt.datetime(2026, 12, 9, h, tzinfo=dt.UTC) for h in (0, 1))
 # evidence/teardown-1/balance-v2-first.capture.json (read 2026-12-09T11:19:39Z): the first
 # stored /v2/billing/pods body that was not cut, 6 records, 5 pods; totals equal to the
@@ -294,13 +291,6 @@ CAPTURE_1119 = [
 SESSION_PODS = {"1do565kq537qd6", "kplte6jirp1m85"}
 M4_PODS = SESSION_PODS | {"vl1zypagwztlgr", "m9lsjoj0aik954", "rw8yj3xv88erps"}
 SETTLED_0240 = dt.datetime(2026, 12, 9, 2, 40, 20, tzinfo=dt.UTC)
-# The page's hourly rows, as each look recorded them (local PST labels turned to UTC).
-ROWS_1205 = {
-    "2026-12-05T08:00:00Z": "0.007",
-    "2026-12-05T13:00:00Z": "0.822",
-    "2026-12-05T14:00:00Z": "0.377",
-}
-ROWS_ALL = {**ROWS_1205, "2026-12-09T00:00:00Z": "0.824", "2026-12-09T01:00:00Z": "0.412"}
 
 
 def capture_read(pods: set[str], since: dt.datetime) -> c18m.BillingRead:
@@ -320,97 +310,37 @@ def test_the_capture_holds_the_settled_reads_sums() -> None:
     assert c18m.settled(D("50"), m4)
 
 
-@pytest.mark.parametrize(
-    ("looked_at", "rows", "outcome"),
-    [
-        # look-c18.json: the three 2026-12-05 rows, none of the session's; before the
-        # money settled (02:40:20Z): not made yet.
-        ("2026-12-09T01:23:05Z", ROWS_1205, "not made yet"),
-        # console-c18-late.txt (8b-1): the same rows at 02:39:29Z (before the settle) and
-        # 02:50:20Z (after it, the session's hours still missing): not made yet.
-        ("2026-12-09T02:39:29Z", ROWS_1205, "not made yet"),
-        ("2026-12-09T02:50:20Z", ROWS_1205, "not made yet"),
-        # console-c18-look3.txt: the session's hours, $0.824 and $0.412, each within
-        # $0.001 of the bill (0.82444, 0.41123), no data-transfer line: a look that decides.
-        ("2026-12-09T09:30:30Z", ROWS_ALL, "pass"),
-    ],
-)
-def test_the_8b_sessions_looks_under_the_corrected_rule(
-    looked_at: str, rows: dict[str, str], outcome: str
-) -> None:
-    """D8 on the failed session's stored looks: the first two are "not made yet", the third
-    would have decided C18 as passed. C18 of 24324b4 was recorded FAIL on 2026-12-09
-    (the old rule's read at 93 s), and that FAIL stands: a later judgement never turns a
-    recorded FAIL into a pass."""
-    need = c18m.look_needed(capture_read(SESSION_PODS, SINCE))
-    # RunPod's totalAmount per hour (every pod): 0.8244366220897063, 0.41123259207233787
-    # (the parsed sums of gpu + disk differ from those floats in the 17th digit).
-    assert sorted(need["hours"]) == [DEC9_00.isoformat(), DEC9_01.isoformat()]
-    for hour, total in ((DEC9_00, "0.8244366220897063"), (DEC9_01, "0.41123259207233787")):
-        assert abs(D(need["hours"][hour.isoformat()]) - D(total)) < D("1e-15")
-    assert need["not_before"] == SETTLED_0240.isoformat()
-    item = {
-        "item": "c18",
-        "status": PENDING,
-        "numbers": {"checked_at": C18_CHECKED_8B, "look_needed": need},
-    }
-    look = {
-        "looked_by": "the operator, in the user's Chrome",
-        "looked_at": looked_at,
-        "hour_rows": rows,
-        "data_transfer_line": False,
-    }
-    got, why = c18m.judge_look(item, look, dt.datetime(2026, 12, 9, 12, tzinfo=dt.UTC))
-    assert got == outcome, why
-
-
-def test_the_teardown_look_of_2026_12_09_meets_d8_ii_and_iii_but_not_i() -> None:
-    """look-c18-td.json (09:36:06Z): the five hours of M4's window, each within $0.001 of
-    RunPod's bill. Judged as a look it would pass, but no money step was made in an M4
-    mode before the switch (the box went to m3 at 02:41Z; the teardown's own read at
-    09:36:41Z came 8 h 15 min after the last pod, past the 2 h bound), so the teardown's
-    C18 never reaches PENDING and the look decides nothing (`test_..._not_run`)."""
-    base_at = dt.datetime(2026, 12, 5, 7, 50, 53, tzinfo=dt.UTC)
-    need = c18m.look_needed(capture_read(M4_PODS, base_at))
-    assert {c18m.utc(h) for h in need["hours"]} == {c18m.utc(h) for h in ROWS_ALL}
-    item = {
-        "item": "c18",
-        "status": PENDING,
-        "numbers": {"checked_at": "2026-12-09T09:35:15Z", "look_needed": need},
-    }
-    look = {"looked_by": "the operator", "looked_at": "2026-12-09T09:36:06Z",
-            "hour_rows": ROWS_ALL, "data_transfer_line": False}  # fmt: skip
-    assert c18m.judge_look(item, look, dt.datetime(2026, 12, 9, 12, tzinfo=dt.UTC))[0] == "pass"
-    read_0936 = dt.datetime(2026, 12, 9, 9, 36, 41, tzinfo=dt.UTC)
-    assert (read_0936 - GONE).total_seconds() > c18m.SETTLE_BOUND_S
-
-
-def test_the_late_reread_of_2026_12_09_is_not_made_yet_and_shows_no_charge() -> None:
-    """console-c18-late.txt (teardown-1, 10:55:07Z): 9 h 33 min after the last pod, before
-    the 25 h mark (2026-12-10T02:21:59Z): not made yet. It shows no data-transfer line, no
-    Global Volumes row, and $47.56 for the API balance 47.5586753462 (rounded to the cent),
-    so no FAIL either."""
-    item = {
-        "item": "c18",
-        "status": PENDING,
-        "numbers": {
-            "checked_at": "2026-12-09T09:35:15Z",
-            "late_needed": {
-                "not_before": (GONE + c18m.LATE_AFTER).isoformat(),
-                "last_pod_gone_at": GONE.isoformat(),
-                "balance_usd": "47.5586753462",
-            },
-        },
-    }
-    late = {
-        "looked_by": "the operator",
-        "looked_at": "2026-12-09T10:55:07Z",
-        "data_transfer_line": False,
-        "global_volumes_usd": "0",
-        "balance_shown": "$47.56",
-    }
-    got, why = c18m.judge_late(item, late, dt.datetime(2026, 12, 9, 12, tzinfo=dt.UTC))
-    assert got == "not made yet" and "2026-12-10T02:21:59.682895+00:00" in why[0], why
+def test_the_late_reread_of_2026_12_09_is_too_early_and_shows_no_change() -> None:
+    """The balance stored at 2026-12-09T11:19:39Z, 9 h 58 min after the last pod and so before
+    the 25 h mark, equals the settled one to the last digit: too early, and no FAIL. No volume
+    list was stored that day, so this test gives empty ones."""
+    when = dt.datetime(2026, 12, 9, 11, 19, 39, tzinfo=dt.UTC)
+    settled_balance = D("47.5586753462")
+    need = c18m.LateNeed(
+        not_before=GONE + c18m.LATE_AFTER,
+        money_checked_at=SETTLED_0240,
+        window_from=dt.datetime(2026, 12, 5, 7, 50, 53, tzinfo=dt.UTC),
+        balance=settled_balance,
+        billed=D("2.441324644139968"),
+        window_pods=M4_PODS,
+    )
+    billing = capture_read(M4_PODS, need.window_from)
+    volumes = c18m.VolumesRead(when, [], [], [])
+    read = c18m.LateRead(
+        started_at=when,
+        read_at=when,
+        balance=billing.balance,
+        volumes=volumes,
+        billing=billing,
+        answer=None,
+        errors=[],
+        causes=[],
+        rows_read=True,
+        not_gone=[],
+        last_gone=GONE,
+    )
+    got, why = c18m.judge_late(need, read)
+    assert got == "too early" and "2026-12-10T02:21:59.682895+00:00" in why[0], why
 
 
 def test_m4_through_the_teardown_window_settles_on_the_same_read() -> None:
@@ -456,10 +386,10 @@ def bill_of(ctx: SessionCtx, k: Kit, bill: FakeBilling, *, billed: D, base: str 
     bill.records = [record("pod1", T0, gpu=str(billed))]
 
 
-def test_c18_after_a_session_settles_then_waits_for_the_look(tmp_path: Path) -> None:
+def test_c18_after_a_session_settles_then_passes(tmp_path: Path) -> None:
     """RunPod posts late: the balance first lacks part of the charge, and the per-pod bill
     lags longer (as on 2026-12-09). The driver reads until both agree, then checks the
-    limits; C18 ends PENDING with the hours the look must show."""
+    limits; C18 is PASS, with no later step."""
     ctx, k, bill = session(tmp_path)
     spend = spend_of(ctx)
     billed = spend - D("0.0077")
@@ -476,7 +406,7 @@ def test_c18_after_a_session_settles_then_waits_for_the_look(tmp_path: Path) -> 
 
     bill.at = posting
     res = run_c18(ctx, k)
-    assert res.status == PENDING, res.notes
+    assert res.status == "PASS", res.notes
     n = res.numbers
     money = n["money"]
     assert money["settled"] is True
@@ -484,15 +414,8 @@ def test_c18_after_a_session_settles_then_waits_for_the_look(tmp_path: Path) -> 
     assert money["settled_after_last_pod_s"] >= 3600
     assert D(money["balance_drop_usd"]) == billed
     assert D(money["over_count_usd"]) == D("0.0077")
-    # D8: the hour RunPod billed the pod in, with its bill; the look counts from the
-    # settled read on.
-    assert n["look_needed"] == {
-        "from": at(0).isoformat(),
-        "to": at(3600).isoformat(),
-        "not_before": money["settled_at"],
-        "hours": {at(0).isoformat(): str(billed)},
-    }
-    assert "c18-look --phase 8b" in res.notes[-1] and money["settled_at"] in res.notes[-1]
+    assert "look_needed" not in n and "current_spend_per_hr" not in money["reads"][0]
+    assert set(bill.starts) == {T0}  # the bill is asked for from C0's hour on
     # Every read is summarised; each distinct answer is kept whole, once.
     assert len(money["reads"]) == bill.reads
     assert len(money["answers"]) == 3
@@ -518,7 +441,7 @@ def test_a_zero_rate_or_equal_reads_are_not_settled(tmp_path: Path) -> None:
     assert len(money["answers"]) == 1  # the same answer every time, kept once
 
 
-@pytest.mark.parametrize(("settles_at", "status"), [(0, PENDING), (1, "FAIL")])
+@pytest.mark.parametrize(("settles_at", "status"), [(0, "PASS"), (1, "FAIL")])
 def test_a_read_after_the_2h_bound_never_counts_as_settled(
     tmp_path: Path, settles_at: float, status: str
 ) -> None:
@@ -623,24 +546,28 @@ def test_c18_manual_timeout_is_not_run_before_any_read(tmp_path: Path) -> None:
 
 
 def test_c18_manual_half_failures_and_old_keys(tmp_path: Path) -> None:
-    ctx, k, _ = session(tmp_path)
-    res = run_c18(ctx, k, manual={**GOOD_MANUAL, "volumes": 1})
-    assert res.status == "FAIL" and "network volumes: 1" in res.notes[0]
+    for i, (bad, why) in enumerate(
+        [({"reaper_targets": 1}, "targets 1"), ({"p1b_ok": False}, "P1b False")]
+    ):
+        ctx, k, _ = session(tmp_path / str(i))
+        res = run_c18(ctx, k, manual={**GOOD_MANUAL, **bad})
+        assert res.status == "FAIL" and why in res.notes[0]
     ctx2, k2, bill2 = session(tmp_path / "old")
     bill_of(ctx2, k2, bill2, billed=spend_of(ctx2))
-    old = {**GOOD_MANUAL, "balance_usd": "1", "data_transfer_line": False, "line_items": []}
-    res2 = run_c18(ctx2, k2, manual=old)
-    assert res2.status == PENDING  # the balance is the driver's read, the look comes later
-    assert any("MANUAL keys not read" in n for n in res2.notes)
+    # Typed by hand, never read: the driver lists the volumes and reads the balance.
+    old = {"volumes": 1, "balance_usd": "1", "data_transfer_line": True, "line_items": []}
+    res2 = run_c18(ctx2, k2, manual={**GOOD_MANUAL, **old})
+    assert res2.status == "PASS", res2.notes
+    assert any("MANUAL keys not read" in n and "volumes" in n for n in res2.notes)
 
 
-def test_c18_in_the_rehearsal_skips_runpod_manual_money_and_look(tmp_path: Path) -> None:
+def test_c18_in_the_rehearsal_skips_runpod_volumes_manual_and_money(tmp_path: Path) -> None:
     ctx, k, bill = session(
         tmp_path, phase="rehearse", p6_runpod_key=False, p10_lease_bucket=False, mock_backend=True
     )
     res = run_c18(ctx, k, manual=None)
     assert res.status == "PASS", res.notes
-    assert ctx.report.manual == [] and bill.reads == 0
+    assert ctx.report.manual == [] and bill.reads == 0 and bill.volume_reads == 0
 
 
 def test_c18_in_a_paid_session_needs_the_runpod_key(tmp_path: Path) -> None:
@@ -656,6 +583,168 @@ def test_a_signal_during_the_wait_is_not_run(tmp_path: Path) -> None:
     k.clock.on_sleep.append(lambda t: ctx.stop_event.set() if bill.reads >= 3 else None)
     res = run_c18(ctx, k)
     assert res.status == "NOT RUN" and "a signal stopped" in res.notes[0]
+
+
+VOLUME = {"id": "vol0example", "name": "left behind"}
+
+
+def paid(tmp_path: Path) -> tuple[SessionCtx, Kit, FakeBilling]:
+    """A session whose money settles at once."""
+    ctx, k, bill = session(tmp_path)
+    bill_of(ctx, k, bill, billed=spend_of(ctx))
+    return ctx, k, bill
+
+
+def test_c18_records_both_empty_volume_lists(tmp_path: Path) -> None:
+    ctx, k, bill = paid(tmp_path)
+    checked = ctx.clock.now().isoformat()
+    res = run_c18(ctx, k)
+    assert res.status == "PASS", res.notes
+    n = res.numbers
+    assert n["network_volumes"] == [] and n["global_volumes"] == []
+    assert n["volume_reads"] == bill.volume_reads == 1 and n["volume_read_errors"] == []
+    assert n["volumes_read_at"] == checked
+
+
+@pytest.mark.parametrize(
+    ("lists", "why"),
+    [
+        (([VOLUME], []), "network volumes: [{'id': 'vol0example'"),
+        (([], [VOLUME]), "global volumes: [{'id': 'vol0example'"),
+        # A volume in one list fails C18 whatever the other list is.
+        (([VOLUME], None), "network volumes"),
+        ((None, [VOLUME]), "global volumes"),
+    ],
+)
+def test_a_volume_fails_c18_before_the_prompt_and_the_money(
+    tmp_path: Path, lists: Any, why: str
+) -> None:
+    ctx, k, bill = paid(tmp_path)
+    bill.network, bill.global_ = lists
+    res = run_c18(ctx, k)
+    assert res.status == "FAIL" and "C18 volumes: " in res.notes[0] and why in res.notes[0]
+    assert ctx.report.manual == [] and bill.reads == 0 and bill.volume_reads == 1
+
+
+@pytest.mark.parametrize("how", ["no output", "both null", "one null"])
+def test_unreadable_volume_lists_are_not_run_after_the_money(tmp_path: Path, how: str) -> None:
+    """The money half still runs and is recorded; only then is C18 NOT RUN."""
+    ctx, k, bill = paid(tmp_path)
+    bill.volumes_fail = how == "no output"
+    bill.global_ = None
+    bill.network = None if how == "both null" else []
+    res = run_c18(ctx, k)
+    assert res.status == "NOT RUN" and "could not be read" in res.notes[-1], res.notes
+    n = res.numbers
+    assert n["money"]["settled"] is True and n["manual"] == GOOD_MANUAL
+    assert n["global_volumes"] is None
+    assert n["network_volumes"] == ([] if how == "one null" else None)
+    # Every 10 s for 120 s, then once after the money.
+    assert n["volume_reads"] == bill.volume_reads == 13 + 1
+    assert len(n["volume_read_errors"]) >= 14
+    assert n["volume_read_errors"][-1] in res.notes[-1]
+
+
+def test_volume_lists_read_after_the_money_pass_or_fail(tmp_path: Path) -> None:
+    for name, later, status in (("empty", [], "PASS"), ("volume", [VOLUME], "FAIL")):
+        ctx, k, bill = paid(tmp_path / name)
+
+        def lists(
+            t: float, bill: FakeBilling = bill, later: list[dict[str, Any]] = later
+        ) -> tuple[Any, Any]:
+            return (None, None) if bill.reads == 0 else (later, [])
+
+        bill.volumes_at = lists
+        res = run_c18(ctx, k)
+        assert res.status == status, res.notes
+        assert res.numbers["money"]["settled"] is True
+        assert res.numbers["network_volumes"] == later
+
+
+def test_a_volume_seen_before_its_list_failed_fails_and_keeps_the_error(tmp_path: Path) -> None:
+    ctx, k, _ = paid(tmp_path)
+    out = {"network_volumes": [VOLUME], "global_volumes": [], "errors": {"network_volumes": "x"}}
+    k.runner.scripts["volumes-read"] = lambda a, s: json.dumps(out)
+    res = run_c18(ctx, k)
+    assert res.status == "FAIL" and "C18 volumes: network volumes" in res.notes[0]
+    assert res.numbers["volume_read_errors"] == ["network_volumes: x"]
+
+
+def test_the_volumes_command_outlasts_the_clients_own_retries(tmp_path: Path) -> None:
+    """Killed sooner, it would print nothing and lose a volume it had already read."""
+    client = runpod_api.RunpodApi(SecretStr("x"))
+    each = client._client.timeout.read
+    client.close()
+    assert each is not None
+    tries = runpod_api.RETRIES
+    one_list = tries * each + (tries - 1) * runpod_api.RETRY_AFTER_CAP_S
+    assert one_list * 2 < c18m.VOLUMES_TIMEOUT_S
+    asked: list[float] = []
+
+    def module(name: str, *args: str, timeout: float) -> str:
+        asked.append(timeout)
+        return json.dumps({"network_volumes": [], "global_volumes": [], "errors": {}})
+
+    ctx, _, _ = session(tmp_path)
+    ctx.poolmgr = cast(Any, SimpleNamespace(module=module))
+    assert c18m.volumes_once(ctx).complete and asked == [c18m.VOLUMES_TIMEOUT_S]
+
+
+def test_a_bill_that_keeps_failing_never_settles_c18(tmp_path: Path) -> None:
+    ctx, k, bill = paid(tmp_path)
+    bill.bill_error = "RunpodApiError: test"
+    res = run_c18(ctx, k)
+    assert res.status == "FAIL" and "did not settle" in res.notes[0], res.notes
+    assert res.numbers["money"]["settled"] is False
+
+
+def test_a_money_fail_wins_over_unreadable_volume_lists(tmp_path: Path) -> None:
+    ctx, k, bill = session(tmp_path)
+    bill_of(ctx, k, bill, billed=spend_of(ctx) - D("0.0501"))
+    bill.volumes_fail = True
+    res = run_c18(ctx, k)
+    assert res.status == "FAIL" and "more than RunPod charged" in res.notes[0], res.notes
+
+
+def test_a_short_outage_of_the_volume_lists_is_waited_out(tmp_path: Path) -> None:
+    ctx, k, bill = paid(tmp_path)
+    t0 = k.clock.t
+    bill.volumes_at = lambda t: ([], [] if t >= t0 + 110 else None)
+    res = run_c18(ctx, k)
+    assert res.status == "PASS", res.notes
+    assert res.numbers["volume_reads"] == 12 and len(res.numbers["volume_read_errors"]) == 11
+
+
+def test_a_signal_ends_the_wait_for_the_volume_lists(tmp_path: Path) -> None:
+    ctx, _, bill = paid(tmp_path)
+    bill.volumes_fail = True
+    ctx.stop_event.set()
+    res = ItemResult("c18", "Teardown verified")
+    assert c18m.volumes_half(ctx, res, wait_s=c18m.VOLUMES_RETRY_S) is False
+    assert bill.volume_reads == 1
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        "not json",
+        "[]",
+        json.dumps({"global_volumes": []}),
+        json.dumps({"network_volumes": {}, "global_volumes": []}),
+        json.dumps({"network_volumes": ["vol"], "global_volumes": []}),
+        # An empty list that comes with an error was not read in full.
+        json.dumps(
+            {"network_volumes": [], "global_volumes": [], "errors": {"network_volumes": "x"}}
+        ),
+    ],
+)
+def test_an_answer_that_is_not_a_volume_list_is_never_an_empty_one(
+    tmp_path: Path, out: str
+) -> None:
+    ctx, k, _ = session(tmp_path)
+    k.runner.scripts["volumes-read"] = lambda a, s: out
+    read = c18m.volumes_once(ctx)
+    assert read.network is None and not read.complete and read.errors and read.found == []
 
 
 BASE_AT = at(-7200)  # M4's baseline in the teardown tests: $20 two hours before T0
@@ -694,8 +783,7 @@ def write_money(ctx: SessionCtx) -> dict[str, Any]:
 def test_teardown_money_settles_all_of_m4_in_an_m4_mode(tmp_path: Path) -> None:
     """D9: the money step, before the switch: the stop, RunPod and the lease prefix empty,
     then M4's whole window from the baseline settled within the 2 h bound. It passes (no
-    MANUAL, no look: those follow the teardown in mode m3) and records what that one
-    checks."""
+    MANUAL: the teardown in mode m3 asks it) and records what that one checks."""
     ctx, k, bill = money_ctx(tmp_path)
     res = run_money(ctx, k)
     assert res.status == "PASS", res.notes
@@ -703,9 +791,34 @@ def test_teardown_money_settles_all_of_m4_in_an_m4_mode(tmp_path: Path) -> None:
     assert n["serving_mode"] == "m4" and n["runpod_pods"] == [] and n["lease_keys"] == []
     assert n["release"] == "a" * 40 and n["new_work_started_at"] == BASE_AT.isoformat()
     assert n["balance_window_from"] == BASE_AT.isoformat() and n["money"]["settled"] is True
-    assert n["look_needed"]["hours"] == {at(0).isoformat(): bill.records[0]["gpuAmount"]}
-    assert ctx.report.manual == []
-    assert "teardown-money" in deploy.M4_COMMANDS
+    assert n["network_volumes"] == [] and n["global_volumes"] == []
+    assert n["money"]["billed_usd"] == bill.records[0]["gpuAmount"]
+    assert n["money"]["window_pods"] == ["pod1"]
+    assert bill.starts == [BASE_AT]
+    assert ctx.report.manual == [] and "c18-late" in res.notes[-1]
+
+
+def test_teardown_money_fails_on_a_volume(tmp_path: Path) -> None:
+    ctx, k, bill = money_ctx(tmp_path)
+    bill.global_ = [VOLUME]
+    res = run_money(ctx, k)
+    assert res.status == "FAIL" and "global volumes" in res.notes[0], res.notes
+    assert bill.reads == 0
+
+
+def test_teardown_money_without_volume_lists_is_not_run_and_so_is_the_teardown(
+    tmp_path: Path,
+) -> None:
+    money, mk, bill = money_ctx(tmp_path)
+    bill.network = None
+    res = run_money(money, mk)
+    assert res.status == "NOT RUN" and res.numbers["money"]["settled"] is True, res.notes
+    write_money(money)
+    ctx, k = m3_ctx(tmp_path, money)
+    res = run_c18(ctx, k)
+    assert res.status == "NOT RUN", res.notes
+    assert "the money step did not pass (C18 NOT RUN)" in res.notes[-1]
+    assert "network and global volumes empty" in res.notes[-1]
 
 
 @pytest.mark.parametrize(
@@ -828,7 +941,7 @@ def m3_after_money(tmp_path: Path) -> tuple[SessionCtx, Kit, SessionCtx]:
     return ctx, k, money
 
 
-def test_teardown_in_mode_m3_takes_the_money_step_and_waits_for_look_and_late_read(
+def test_teardown_in_mode_m3_takes_the_money_step_and_waits_for_the_late_read(
     tmp_path: Path,
 ) -> None:
     ctx, k, money = m3_after_money(tmp_path)
@@ -838,17 +951,21 @@ def test_teardown_in_mode_m3_takes_the_money_step_and_waits_for_look_and_late_re
     m = money.report.items[0].numbers
     assert n["serving_mode"] == "m3" and n["money_step"]["file"] == c18m.MONEY_FILE
     assert n["money_step"]["checked_at"] == m["checked_at"]
-    assert n["look_needed"] == m["look_needed"] and n["balance_usd"] == m["balance_usd"]
+    assert n["balance_usd"] == m["balance_usd"] and "look_needed" not in n
+    assert n["network_volumes"] == [] and n["global_volumes"] == []
     assert n["runpod_pods"] == [] and n["lease_keys"] == []
     gone = c18m.utc(m["money"]["last_pod_gone_at"])
     assert gone is not None
     assert n["late_needed"] == {
         "not_before": (gone + dt.timedelta(hours=25)).isoformat(),
         "last_pod_gone_at": gone.isoformat(),
+        "money_checked_at": m["checked_at"],
         "balance_usd": m["balance_usd"],
+        "billed_usd": m["money"]["billed_usd"],
         "window_from": BASE_AT.isoformat(),
+        "window_pods": ["pod1"],
     }
-    assert "--kind late" in res.notes[-1]
+    assert "`loom-deploy acceptance --driver m4 -- c18-late`" in res.notes[-1]
     assert ctx.report.manual[-1]["name"] == "c18"  # the MANUAL half is asked here
 
 
@@ -893,7 +1010,12 @@ def edit_money(ctx: SessionCtx, change: Any) -> None:
         (lambda d, n: n.update(balance_baseline_usd="21"), "is not the new work's baseline"),
         (lambda d, n: n.update(lease_keys=None), "the lease prefix empty"),
         (lambda d, n: n.update(checked_at=at(60).isoformat()), "before the last pod row ended"),
-        (lambda d, n: n.pop("look_needed"), "no hours for the look"),
+        (lambda d, n: n.pop("network_volumes"), "network and global volumes empty"),
+        (lambda d, n: n.update(global_volumes=None), "network and global volumes empty"),
+        (lambda d, n: n.update(global_volumes=[VOLUME]), "network and global volumes empty"),
+        (lambda d, n: n["money"].pop("billed_usd"), "no pod bill or window pods"),
+        (lambda d, n: n["money"].pop("window_pods"), "no pod bill or window pods"),
+        (lambda d, n: n["money"].update(window_pods=[{}]), "no pod bill or window pods"),
     ],
 )
 def test_a_money_record_that_does_not_cover_the_teardown_is_not_run(
@@ -933,224 +1055,308 @@ def test_teardown_in_an_m4_mode_asks_for_the_switch(tmp_path: Path) -> None:
     assert "teardown-money" in res.notes[0]
 
 
-# ---------------------------------------------------------------------------- the look
+# ---------------------------------------------------------------------------- the late re-read
 
 
-def pending_doc(phase: str = "8b") -> dict[str, Any]:
+SETTLED = D("18.8297654321")  # the money step's settled balance in these tests
+LATE_AT = at(3600 + 25 * 3600)  # 25 h after the last pod was gone
+MONEY_AT = at(4000)  # when the money step was made
+
+
+def pending_doc(phase: str = "teardown") -> dict[str, Any]:
     names = ["c18"] if phase == "teardown" else [*m4.run_order(phase), m4.RENEWAL]
     items = [{"item": i, "title": i, "status": "PASS", "numbers": {}, "notes": []} for i in names]
     for i in items:
         if i["item"] == "c18":
             i["status"] = PENDING
-            # The session's pod billed $1.1702 in T0's hour; the money settled at T0 + 4000 s.
-            i["numbers"] = {
-                "checked_at": at(3600).isoformat(),
-                "look_needed": {
-                    "from": at(0).isoformat(),
-                    "to": at(3600).isoformat(),
-                    "not_before": at(4000).isoformat(),
-                    "hours": {at(0).isoformat(): "1.1702"},
-                },
-            }
+            i["numbers"] = {"checked_at": at(5000).isoformat()}
             if phase == "teardown":
                 i["numbers"]["late_needed"] = {
-                    "not_before": at(3600 + 25 * 3600).isoformat(),
+                    "not_before": LATE_AT.isoformat(),
                     "last_pod_gone_at": at(3600).isoformat(),
-                    "balance_usd": "18.8298",
+                    "money_checked_at": MONEY_AT.isoformat(),
+                    "balance_usd": str(SETTLED),
+                    "billed_usd": "1.1702",
                     "window_from": BASE_AT.isoformat(),
+                    "window_pods": ["pod1"],
                 }
     return {"driver": "loom-m4-acceptance", "phase": phase, "model": m4.MODEL_OF.get(phase, ""),
             "stop": None, "items": items, "passed": False}  # fmt: skip
 
 
-LOOK = {
-    "looked_by": "the operator, in the user's Chrome",
-    "looked_at": at(20000).isoformat(),
-    # The page's hourly rows: the session's hour and an earlier one (listed, not judged).
-    "hour_rows": {at(0).isoformat(): "1.170", at(-3600).isoformat(): "0.500"},
-    "data_transfer_line": False,
-    "note": "Hourly Summary: GPU cloud and Storage only",
-}
-HOUR = at(0).isoformat()
+def late_ctx(
+    tmp_path: Path, doc: dict[str, Any] | None, *, when: dt.datetime = LATE_AT
+) -> tuple[SessionCtx, Kit, FakeBilling]:
+    """`c18-late` at `when` on the report `doc`: the balance, the bill and the volume lists
+    as the money step left them, until a test changes one."""
+    ctx, k = make_ctx(tmp_path, phase="teardown", command="c18-late")
+    ctx.args.json = str(ctx.acceptance_dir / "m4-c18-late.json")
+    ctx.acceptance_dir.mkdir(parents=True)
+    if doc is not None:
+        (ctx.acceptance_dir / m4.TEARDOWN_FILE).write_text(json.dumps(doc))
+    k.clock.start = when
+    k.platform.add_row("pod1", created_at=at(10), state="terminated", terminated_at=at(3600),
+                       terminated_by="manager")  # fmt: skip
+    bill = FakeBilling(k, balance=str(SETTLED))
+    bill.records = [record("pod1", T0, gpu="1.1702")]
+    return ctx, k, bill
+
+
+def teardown_report(ctx: SessionCtx) -> dict[str, Any]:
+    doc: dict[str, Any] = json.loads((ctx.acceptance_dir / m4.TEARDOWN_FILE).read_text())
+    return doc
+
+
+def run_late(ctx: SessionCtx) -> tuple[int, str, dict[str, Any]]:
+    """(the exit code, C18's status in the rewritten report, the last late read)."""
+    code = m4._c18_late(ctx.args, ctx)
+    item = c18m.c18_item(teardown_report(ctx))
+    return code, item["status"], item["numbers"]["late_reads"][-1]
+
+
+def test_the_late_reread_passes_on_the_same_balance_and_empty_lists(tmp_path: Path) -> None:
+    ctx, _, bill = late_ctx(tmp_path, pending_doc())
+    code, status, entry = run_late(ctx)
+    assert (code, status, entry["outcome"]) == (0, "PASS", "pass"), entry
+    doc = teardown_report(ctx)
+    assert doc["passed"] is True and doc["pending"] == [] and doc["complete"] is True
+    assert entry["started_at"] == entry["read_at"] == LATE_AT.isoformat()
+    assert entry["release"] == "a" * 40 and entry["why"] == entry["errors"] == []
+    assert entry["balance_usd"] == entry["settled_balance_usd"] == str(SETTLED)
+    assert D(entry["balance_change_usd"]) == D(entry["billed_change_usd"]) == 0
+    assert entry["network_volumes"] == [] and entry["global_volumes"] == []
+    assert entry["answer"]["balance"] == str(SETTLED)
+    assert bill.starts == [BASE_AT] and bill.reads == bill.volume_reads == 1
+    assert ctx.report.manual == []  # it asks the operator nothing
+    record = json.loads(Path(ctx.args.json).read_text())
+    assert record == {
+        "driver": "loom-m4-acceptance",
+        "command": "c18-late",
+        "report": "m4-teardown.json",
+        "release": "a" * 40,
+        "outcome": "pass",
+        "status": "PASS",
+        "exit_code": 0,
+        "read": entry,
+    }
 
 
 @pytest.mark.parametrize(
-    ("change", "outcome", "status"),
+    ("change", "code", "outcome"),
     [
-        ({}, "pass", "PASS"),
-        ({"hour_rows": {HOUR: "1.171"}}, "pass", "PASS"),  # $0.0008 above: within $0.001
-        ({"hour_rows": {HOUR: "$1.170"}}, "pass", "PASS"),  # as the page shows it
-        ({"hour_rows": {HOUR: "1.1692"}}, "pass", "PASS"),  # $0.001 below exactly
-        ({"data_transfer_line": True}, "fail", "FAIL"),
-        # A line seen on an early look fails too: it is a charge whenever it is seen.
-        ({"data_transfer_line": True, "looked_at": at(3700).isoformat()}, "fail", "FAIL"),
-        # A Total above the bill by more than $0.001: a charge the bill does not explain.
-        ({"hour_rows": {HOUR: "1.172"}}, "fail", "FAIL"),
-        ({"hour_rows": {HOUR: "1.172"}, "looked_at": at(3700).isoformat()}, "fail", "FAIL"),
-        # A Total below the bill, or the hour not listed: the page has not shown it in
-        # full yet. Not made yet, never a pass, a later look may be made.
-        ({"hour_rows": {HOUR: "1.169"}}, "not made yet", PENDING),  # $0.0012 below
-        ({"hour_rows": {HOUR: "0.300"}}, "not made yet", PENDING),
-        ({"hour_rows": {}}, "not made yet", PENDING),
-        ({"hour_rows": {at(-3600).isoformat(): "0.5"}}, "not made yet", PENDING),
-        ({"looked_at": at(3700).isoformat()}, "not made yet", PENDING),  # before the settle
-        ({"looked_at": at(3000).isoformat()}, "not made yet", PENDING),  # before C18
-        ({"looked_at": at(90000).isoformat()}, "not made yet", PENDING),  # in the future
-        # Rows for hours that start after the look: a date picker's range, not rows.
-        ({"hour_rows": {HOUR: "1.170", at(21600).isoformat(): "0"}}, "refused", PENDING),
-        ({"hour_rows": {at(60).isoformat(): "1.170"}}, "refused", PENDING),  # not an hour
-        ({"hour_rows": "1.170"}, "refused", PENDING),
-        ({"hour_rows": {"tomorrow": "1.170"}}, "refused", PENDING),
-        ({"hour_rows": {HOUR: 1.17}}, "refused", PENDING),  # a float
-        ({"data_transfer_line": "false"}, "refused", PENDING),
-        ({"looked_by": ""}, "refused", PENDING),
-        ({"looked_at": "tomorrow"}, "refused", PENDING),
-        ({"looked_by": None}, "refused", PENDING),
-    ],
-)  # fmt: skip
-def test_the_look_decides_c18(change: dict[str, Any], outcome: str, status: str) -> None:
-    doc = pending_doc()
-    got = c18m.apply_look(doc, {**LOOK, **change}, at(50000))
-    item = c18m.c18_item(doc)
-    assert got == outcome and item["status"] == status
-    assert item["numbers"]["looks"][-1]["outcome"] == outcome
-    assert doc["passed"] is (status == "PASS")
-    assert doc["pending"] == ([] if status != PENDING else ["c18"])
-    assert M4Report.judged(doc).exit_code == {"PASS": 0, "FAIL": 1, PENDING: 4}[status]
-
-
-def test_a_look_has_no_outcome_between_pass_and_fail_that_could_pass() -> None:
-    """D8 maps the old "mismatch" onto two cases: a Total below the bill is "not made yet",
-    above it is a FAIL. No other outcome exists, and only "pass" sets PASS."""
-    doc = pending_doc()
-    seen = set()
-    for total in ("1.000", "1.1690", "1.1691", "1.1702", "1.1712", "1.1713", "2.000"):
-        got, _ = c18m.judge_look(
-            c18m.c18_item(doc), {**LOOK, "hour_rows": {HOUR: total}}, at(50000)
-        )
-        seen.add(got)
-    assert seen == {"not made yet", "pass", "fail"}
-
-
-def test_a_look_without_a_key_is_refused_and_a_decided_c18_takes_none() -> None:
-    doc = pending_doc()
-    short = {k: v for k, v in LOOK.items() if k != "hour_rows"}
-    assert c18m.apply_look(doc, short, at(50000)) == "refused"
-    assert c18m.apply_look(doc, LOOK, at(50000)) == "pass"
-    with pytest.raises(c18m.LookRefused, match="C18 is PASS"):
-        c18m.apply_look(doc, LOOK, at(50001))
-    with pytest.raises(c18m.LookRefused, match="C18 is PASS"):
-        c18m.look_prompt(doc)
-    assert len(c18m.c18_item(doc)["numbers"]["looks"]) == 2
-
-
-LATE_AT = at(3600 + 25 * 3600)
-LATE = {
-    "looked_by": "the operator, in the user's Chrome",
-    "looked_at": (LATE_AT + dt.timedelta(minutes=5)).isoformat(),
-    "data_transfer_line": False,
-    "global_volumes_usd": "0",
-    "balance_shown": "$18.83",  # 18.8298 to the cent
-    "note": "Global Volumes: no rows",
-}
-LATE_NOW = LATE_AT + dt.timedelta(hours=1)
-
-
-@pytest.mark.parametrize(
-    ("change", "outcome"),
-    [
-        ({}, "pass"),
-        ({"balance_shown": "18.8298"}, "pass"),
-        ({"global_volumes_usd": "$0.00"}, "pass"),
-        ({"balance_shown": "18.82"}, "fail"),  # a cent gone after the teardown
-        ({"balance_shown": "18.84"}, "fail"),  # changed the other way: not unchanged
-        ({"global_volumes_usd": "0.01"}, "fail"),
-        ({"data_transfer_line": True}, "fail"),
-        # A charge seen before the 25 h mark fails too; no charge before it decides nothing.
-        ({"balance_shown": "18.82", "looked_at": at(7200).isoformat()}, "fail"),
-        ({"looked_at": (LATE_AT - dt.timedelta(seconds=1)).isoformat()}, "not made yet"),
-        ({"looked_at": at(3000).isoformat()}, "not made yet"),  # before the teardown's C18
-        ({"balance_shown": "18.8"}, "refused"),  # not to the cent
-        ({"balance_shown": "about 18"}, "refused"),
-        ({"global_volumes_usd": None}, "refused"),
-        ({"data_transfer_line": None}, "refused"),
+        (D("0.0001"), 0, "pass"),
+        (D("-0.0001"), 0, "pass"),
+        (D("0.00011"), 1, "fail"),
+        (D("-0.00011"), 1, "fail"),
     ],
 )
-def test_m4s_late_reread(change: dict[str, Any], outcome: str) -> None:
-    doc = pending_doc("teardown")
-    got = c18m.apply_look(doc, {**LATE, **change}, LATE_NOW, "late")
-    item = c18m.c18_item(doc)
-    assert got == outcome, item["numbers"]["late_reads"][-1]["why"]
-    # The late re-read alone never passes the teardown: the look must pass too.
-    assert item["status"] == ("FAIL" if outcome == "fail" else PENDING)
+def test_the_late_balance_may_differ_by_a_hundredth_of_a_cent(
+    tmp_path: Path, change: D, code: int, outcome: str
+) -> None:
+    ctx, _, bill = late_ctx(tmp_path, pending_doc())
+    bill.balance = str(SETTLED + change)
+    got, status, entry = run_late(ctx)
+    assert (got, entry["outcome"]) == (code, outcome) and status == outcome.upper()
+    assert D(entry["balance_change_usd"]) == change
 
 
-def test_the_teardown_passes_only_with_a_look_and_the_late_reread() -> None:
-    doc = pending_doc("teardown")
-    assert c18m.apply_look(doc, LATE, LATE_NOW, "late") == "pass"
-    assert c18m.c18_item(doc)["status"] == PENDING
-    assert "the console look has not passed" in c18m.c18_item(doc)["notes"][-1]
-    assert c18m.apply_look(doc, LOOK, LATE_NOW) == "pass"
-    assert c18m.c18_item(doc)["status"] == "PASS" and doc["passed"] is True
-    other = pending_doc("teardown")
-    assert c18m.apply_look(other, LOOK, LATE_NOW) == "pass"
-    assert c18m.c18_item(other)["status"] == PENDING
-    assert "the work's late re-read has not passed" in c18m.c18_item(other)["notes"][-1]
+@pytest.mark.parametrize("early", [False, True])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"balance": "18.80"},
+        {"network": [VOLUME]},
+        {"global_": [VOLUME]},
+        {"global_": [VOLUME], "fail": True},  # the balance was not read
+        {"balance": "18.80", "network": None},  # a list was not read
+    ],
+)
+def test_a_late_charge_or_volume_fails_whenever_it_is_read(
+    tmp_path: Path, change: dict[str, Any], early: bool
+) -> None:
+    ctx, _, bill = late_ctx(tmp_path, pending_doc(), when=at(9000) if early else LATE_AT)
+    for name, value in change.items():
+        setattr(bill, name, value)
+    code, status, entry = run_late(ctx)
+    assert (code, status, entry["outcome"]) == (1, "FAIL", "fail"), entry
+    assert entry["why"] and teardown_report(ctx)["passed"] is False
 
 
-def test_only_the_teardown_takes_a_late_reread() -> None:
-    with pytest.raises(c18m.LookRefused, match="only the teardown"):
-        c18m.apply_look(pending_doc("8b"), LATE, LATE_NOW, "late")
-    with pytest.raises(c18m.LookRefused, match="kind"):
-        c18m.look_prompt(pending_doc("teardown"), "later")
-    assert "25 h after" in c18m.look_prompt(pending_doc("teardown"), "late")
+def test_a_clean_late_reread_before_25_h_decides_nothing(tmp_path: Path) -> None:
+    when = LATE_AT - dt.timedelta(seconds=1)
+    ctx, k, _ = late_ctx(tmp_path, pending_doc(), when=when)
+    code, status, entry = run_late(ctx)
+    assert (code, status, entry["outcome"]) == (4, PENDING, "too early")
+    assert teardown_report(ctx)["pending"] == ["c18"]
+    k.clock.sleep(1)
+    assert run_late(ctx)[:2] == (0, "PASS")
+    reads = c18m.c18_item(teardown_report(ctx))["numbers"]["late_reads"]
+    assert [r["outcome"] for r in reads] == ["too early", "pass"]  # every read is kept
+
+
+@pytest.mark.parametrize(
+    "change", [{"fail": True}, {"network": None}, {"global_": None}, {"volumes_fail": True},
+               {"balance": None}]
+)  # fmt: skip
+def test_a_failed_late_reread_decides_nothing_and_is_made_again(
+    tmp_path: Path, change: dict[str, Any]
+) -> None:
+    ctx, _, bill = late_ctx(tmp_path, pending_doc())
+    good = {name: getattr(bill, name) for name in change}
+    for name, value in change.items():
+        setattr(bill, name, value)
+    code, status, entry = run_late(ctx)
+    assert (code, status, entry["outcome"]) == (4, PENDING, "not read"), entry
+    assert entry["errors"] and entry["why"] == entry["errors"]
+    for name, value in good.items():
+        setattr(bill, name, value)
+    assert run_late(ctx)[:2] == (0, "PASS")
+
+
+def test_the_late_bill_is_recorded_and_decides_nothing(tmp_path: Path) -> None:
+    ctx, _, bill = late_ctx(tmp_path, pending_doc())
+    bill.raw = lambda t: answer(str(SETTLED), [record("pod1", T0, gpu="1.1802")], count=2)
+    code, status, entry = run_late(ctx)
+    assert (code, status) == (0, "PASS")
+    assert entry["billed_usd"] == "1.1802" and D(entry["billed_change_usd"]) == D("0.0100")
+    assert any("a partial list" in p for p in entry["bill_problems"])
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "outcome"), [(D(0), 0, "pass"), (D("-0.40"), 1, "fail")]
+)
+def test_the_late_reread_decides_on_the_balance_when_the_bill_fails(
+    tmp_path: Path, change: D, code: int, outcome: str
+) -> None:
+    ctx, _, bill = late_ctx(tmp_path, pending_doc())
+    bill.bill_error = "RunpodApiError: test"
+    bill.balance = str(SETTLED + change)
+    got, status, entry = run_late(ctx)
+    assert (got, status, entry["outcome"]) == (code, outcome.upper(), outcome), entry
+    assert entry["billed_usd"] is None and entry["billed_change_usd"] is None  # never $0
+    assert "RunpodApiError: test" in entry["bill_problems"][0]
+
+
+@pytest.mark.parametrize("state", ["live", "no end"])
+def test_the_late_reread_waits_for_a_pod_that_is_not_gone(tmp_path: Path, state: str) -> None:
+    """A pod made just before the read: RunPod has not taken its money yet, so the balance
+    still agrees. The last pod is not gone, so a clean read decides nothing."""
+    ctx, k, bill = late_ctx(tmp_path, pending_doc())
+    made = LATE_AT - dt.timedelta(seconds=30)
+    k.platform.add_row("pod2", created_at=made, state="ready" if state == "live" else "terminated",
+                       terminated_at=None)  # fmt: skip
+    code, status, entry = run_late(ctx)
+    assert (code, status, entry["outcome"]) == (4, PENDING, "too early"), entry
+    assert "pod2" in entry["why"][0] and "pod2" in entry["causes"][0]
+    bill.balance = str(SETTLED - D("0.01"))
+    assert run_late(ctx)[:2] == (1, "FAIL")  # a moved balance still fails
+
+
+def test_a_live_mock_row_does_not_hold_the_late_reread(tmp_path: Path) -> None:
+    ctx, k, _ = late_ctx(tmp_path, pending_doc())
+    k.platform.add_row(MOCK_ID, created_at=LATE_AT - dt.timedelta(seconds=30), state="ready")
+    assert run_late(ctx)[:2] == (0, "PASS")
+
+
+def test_the_late_reread_names_what_could_explain_a_change(tmp_path: Path) -> None:
+    """A real row made since the money step, a billed pod no row holds and a recorded deposit
+    are named; a mock row is not. With the same balance, it passes 25 h after that row's pod
+    was gone, not before."""
+    later = MONEY_AT + dt.timedelta(seconds=60)
+    for name, balance, status in (("same", SETTLED, "PASS"), ("moved", D("38"), "FAIL")):
+        ctx, k, bill = late_ctx(tmp_path / name, pending_doc())
+        ctx.start = M4Start(
+            deposits=[Deposit(usd=D("20"), at=later, stated_by="test", recorded_at=later)]
+        )
+        for pod in ("pod2", MOCK_ID):
+            k.platform.add_row(pod, created_at=later, state="terminated", terminated_at=later,
+                               terminated_by="manager")  # fmt: skip
+        bill.records.append(record("stray", T0, gpu="0.30"))
+        bill.balance = str(balance)
+        if status == "PASS":
+            k.clock.start = later + dt.timedelta(hours=25, seconds=-1)
+            code, got, entry = run_late(ctx)
+            assert (code, got, entry["outcome"]) == (4, PENDING, "too early")
+            k.clock.sleep(1)
+        _, got, entry = run_late(ctx)
+        assert got == status
+        causes = "; ".join(entry["causes"])
+        assert "['pod2']" in causes and "stray $0.30" in causes and "$20" in causes
+        assert MOCK_ID not in causes and entry["unknown_pods_usd"] == {"stray": "0.30"}
+        assert all(c in entry["why"] for c in entry["causes"]) is (status == "FAIL")
+
+
+def test_without_the_rows_a_clean_late_reread_decides_nothing(tmp_path: Path) -> None:
+    """Without the rows, when the last pod was gone is not known. A moved balance still fails."""
+    ctx, k, bill = late_ctx(tmp_path, pending_doc())
+    k.platform.read_error = RuntimeError("no database")
+    bill.records.append(record("other", T0, gpu="0.30"))
+    code, status, entry = run_late(ctx)
+    assert (code, status, entry["outcome"]) == (4, PENDING, "not read")
+    assert "no database" in entry["errors"][0] and entry["why"] == entry["errors"]
+    assert entry["unknown_pods_usd"] == {}  # without the rows no pod is called unknown
+    bill.balance = str(SETTLED - D("0.01"))
+    assert run_late(ctx)[:2] == (1, "FAIL")
+
+
+def refused(ctx: SessionCtx, k: Kit, bill: FakeBilling) -> None:
+    """Exit 2, no call in the poolmgr container, and the report as it was."""
+    path = ctx.acceptance_dir / m4.TEARDOWN_FILE
+    before = path.read_bytes() if path.exists() else None
+    assert m4._c18_late(ctx.args, ctx) == 2
+    assert k.runner.calls == [] and bill.reads == bill.volume_reads == 0
+    assert (path.read_bytes() if path.exists() else None) == before
+
+
+@pytest.mark.parametrize("name", c18m.LATE_FIELDS)
+def test_a_report_without_a_late_field_is_refused(tmp_path: Path, name: str) -> None:
+    for i, bad in enumerate((None, {"x": 1})):
+        doc = pending_doc()
+        late = doc["items"][0]["numbers"]["late_needed"]
+        if bad is None:
+            del late[name]
+        else:
+            late[name] = bad
+        refused(*late_ctx(tmp_path / str(i), doc))
+        with pytest.raises(c18m.LateRefused, match=name):
+            c18m.late_need(doc)
+
+
+def test_reports_that_take_no_late_reread_are_refused(tmp_path: Path) -> None:
+    passed, other, no_c18 = pending_doc(), pending_doc(), pending_doc()
+    passed["items"][0]["status"] = "PASS"
+    other["driver"] = "another"
+    no_c18["items"] = []
+    for i, doc in enumerate((passed, pending_doc("8b"), other, no_c18, None)):
+        refused(*late_ctx(tmp_path / str(i), doc))
+    ctx, k, bill = late_ctx(tmp_path / "json", pending_doc())
+    ctx.args.json = str(tmp_path / m4.TEARDOWN_FILE)  # never the teardown's own report
+    refused(ctx, k, bill)
+
+
+def test_the_whole_teardown_ends_with_the_late_reread(tmp_path: Path) -> None:
+    """The money step, the teardown in mode m3 and `c18-late` on its real report."""
+    ctx, k, _ = m3_after_money(tmp_path)
+    ctx.report.items.append(run_c18(ctx, k))
+    (ctx.acceptance_dir / m4.TEARDOWN_FILE).write_text(
+        json.dumps(ctx.report.to_json(), default=str)
+    )
+    late = ctx.report.items[0].numbers["late_needed"]
+    bill = FakeBilling(k, balance=late["balance_usd"])
+    bill.records = [record("pod1", T0, gpu=late["billed_usd"])]
+    assert run_late(ctx)[:2] == (4, PENDING)
+    k.clock.sleep(25 * 3600)
+    assert run_late(ctx)[:2] == (0, "PASS")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the one-driver lock is fcntl's (Linux)")
-def test_cmd_c18_look_rewrites_the_report(tmp_path: Path) -> None:
-    from devstack_m4_driver_kit import FakeClock, box_args
-
-    args = box_args(tmp_path, command="c18-look", phase="8b", kind="look")
-    acc = Path(args.acceptance_dir)
-    acc.mkdir(parents=True)
-    (acc / "m4-8b.json").write_text(json.dumps(pending_doc()))
-    clock = FakeClock(start=at(50000))
-    path = acc / "manual" / "8b-c18-look.json"
-
-    def operator(t: float) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(LOOK))
-        clock.on_sleep.remove(operator)
-
-    clock.on_sleep.append(operator)
-    args.json = str(acc / "m4-c18-look-8b.json")
-    assert m4.cmd_c18_look(args, clock) == 0
-    doc = json.loads((acc / "m4-8b.json").read_text())
-    assert c18m.c18_item(doc)["status"] == "PASS" and doc["passed"] is True
-    assert json.loads((acc / "m4-c18-look-8b.json").read_text())["outcome"] == "pass"
-    assert m4.cmd_c18_look(args, clock) == 2  # nothing PENDING any more
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="the one-driver lock is fcntl's (Linux)")
-def test_cmd_c18_look_takes_the_late_reread(tmp_path: Path) -> None:
-    from devstack_m4_driver_kit import FakeClock, box_args
-
-    args = box_args(tmp_path, command="c18-look", phase="teardown", kind="late")
-    acc = Path(args.acceptance_dir)
-    acc.mkdir(parents=True)
-    (acc / "m4-teardown.json").write_text(json.dumps(pending_doc("teardown")))
-    clock = FakeClock(start=LATE_NOW)
-    path = acc / "manual" / "teardown-c18-late.json"
-
-    def operator(t: float) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(LATE))
-        clock.on_sleep.remove(operator)
-
-    clock.on_sleep.append(operator)
-    assert m4.cmd_c18_look(args, clock) == 4  # the look has not passed yet
-    doc = json.loads((acc / "m4-teardown.json").read_text())
-    assert c18m.c18_item(doc)["numbers"]["late_reads"][-1]["outcome"] == "pass"
+def test_cmd_c18_late_runs_under_the_one_driver_lock(tmp_path: Path) -> None:
+    ctx, _, bill = late_ctx(tmp_path, pending_doc())
+    with m4.session_lock(ctx.acceptance_dir):
+        assert m4.cmd_c18_late(ctx.args, ctx) == 1
+    assert bill.reads == 0
+    assert m4.cmd_c18_late(ctx.args, ctx) == 0
+    assert m4.cmd_c18_late(ctx.args, ctx) == 2  # nothing PENDING any more
 
 
 # ---------------------------------------------------------------------------- PENDING downstream
@@ -1169,59 +1375,21 @@ def test_run_item_records_pending(tmp_path: Path) -> None:
     ctx, _ = make_ctx(tmp_path)
 
     def item(c: SessionCtx, res: ItemResult) -> None:
-        raise Pending("waits for the look")
+        raise Pending("waits for the late re-read")
 
     assert m4.run_item(ctx, "c18", item).status == PENDING
 
 
 def test_reports_with_a_pending_c18_open_nothing(tmp_path: Path) -> None:
-    doc = {**pending_doc(), "release": "a" * 40, "session": {}}
+    doc = {**pending_doc("8b"), "release": "a" * 40, "session": {}}
     fails, incomplete = m4.report_items_problems(doc, "8b")
-    assert fails == [] and any("c18 PENDING" in i and "c18-look" in i for i in incomplete)
+    assert fails == [] and any("c18 PENDING (its verdict was never given" in i for i in incomplete)
+    fails, incomplete = m4.report_items_problems(pending_doc(), "teardown")
+    assert fails == [] and len(incomplete) == 1
+    assert "c18 PENDING" in incomplete[0] and "`loom-m4-acceptance c18-late`" in incomplete[0]
     got = m4.check_before_70b(doc, "a" * 40, M4Start(started_at=T0))
     assert any("incomplete" in g and "c18 PENDING" in g for g in got), got
     assert not any("rerun the session" in g for g in got)
-
-
-def test_loom_deploy_passes_c18_look_through() -> None:
-    got = deploy.m4_args(["c18-look", "--phase", "teardown"])
-    assert got.command == "c18-look" and got.report() == "m4-c18-look-teardown.json"
-    assert deploy.m4_args(["c18-look", "--phase=8b"]).report() == "m4-c18-look-8b.json"
-    late = deploy.m4_args(["c18-look", "--phase", "teardown", "--kind", "late"])
-    assert late.kind == "late" and late.report() == "m4-c18-look-teardown-late.json"
-    assert deploy.m4_args(["c18-look", "--phase=teardown", "--kind=late"]).kind == "late"
-    assert deploy.m4_args(["teardown-money"]).report() == "m4-teardown-money.json"
-    for bad in (
-        ["c18-look"],
-        ["c18-look", "--phase", "rehearse"],
-        ["c18-look", "--phase", "8b", "--only", "c1"],
-        ["c18-look", "--phase", "8b", "--kind", "late"],
-        ["c18-look", "--phase", "teardown", "--kind", "later"],
-        ["teardown", "--kind", "late"],
-    ):
-        with pytest.raises(deploy.Refused):
-            deploy.m4_args(bad)
-
-
-@pytest.mark.parametrize(
-    ("command", "phase", "mode", "runs"),
-    [
-        ("teardown-money", None, "m4-8b", True),
-        ("teardown-money", None, "m4-70b", True),
-        ("teardown-money", None, "m3", False),  # no RunPod key there
-        ("teardown-money", None, None, False),
-        ("teardown", None, "m4-70b", True),  # it checks the mode itself (exit 1)
-        ("teardown", None, "m3", True),
-        ("c18-look", "teardown", "m3", True),
-        ("rehearse", None, "m4-8b", False),
-        ("run", "8b", "m4-70b", False),
-        ("run", "70b", "m4-70b", True),
-    ],
-)
-def test_loom_deploys_mode_gate(
-    command: str, phase: str | None, mode: str | None, runs: bool
-) -> None:
-    assert (deploy.m4_mode_refusal(command, phase, mode) is None) is runs
 
 
 # ---------------------------------------------------------------------------- C0
@@ -1283,6 +1451,15 @@ def test_c0_without_a_baseline_reads_once_and_records_it(tmp_path: Path) -> None
     assert PRICE_8B and bill.reads == 1
 
 
+def test_c0_never_takes_a_balance_whose_bill_failed(tmp_path: Path) -> None:
+    ctx, _, bill = c0_ctx(tmp_path, M4Start())
+    bill.bill_error = "RunpodApiError: test"
+    with pytest.raises(AcceptanceError, match=r"not read cleanly.*RunpodApiError: test"):
+        c18m.c0_balance(ctx, ItemResult("c0", "c0"), None)
+    with pytest.raises(AcceptanceError, match="not settled"):  # no spend since the baseline
+        c18m.c0_balance(ctx, ItemResult("c0", "c0"), (D("30"), T0))
+
+
 def test_c0_without_a_baseline_refuses_an_answer_with_a_problem(tmp_path: Path) -> None:
     ctx, _, bill = c0_ctx(tmp_path, M4Start())
     bill.raw = lambda t: answer("30", [record("pod1", T0, gpu="1")], count=2)
@@ -1299,7 +1476,7 @@ def test_c18_takes_c0s_unchecked_first_baseline_and_its_identity_checks_it(
     ctx.results["c0"].numbers["balance_read"] = {"settled": None, "basis": c18m.NO_BASELINE}
     bill_of(ctx, k, bill, billed=spend_of(ctx))
     res = run_c18(ctx, k)
-    assert res.status == PENDING, res.notes
+    assert res.status == "PASS", res.notes
     assert any("C18's identity is that check" in n for n in res.notes)
     ctx2, k2, bill2 = session(tmp_path / "wrong")
     ctx2.results["c0"].numbers["balance_read"] = {"settled": None, "basis": c18m.NO_BASELINE}

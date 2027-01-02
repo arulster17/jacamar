@@ -360,8 +360,9 @@ experiment files.
 ## Phase 1 control plane (M3)
 
 The production stack on one EC2 box and RDS (design: [phase1-m3-spec.md](phase1-m3-spec.md)
-§4-§6; operation: [runbook-platform.md](runbook-platform.md)). The backend is still the
-mock; no RunPod credential is on the box.
+§4-§6; operation: [runbook-platform.md](runbook-platform.md)). In serving mode m3 the
+backend is the mock and no container holds a RunPod key, with one exception ("Secrets as
+files" below). In the M4 modes the pool manager holds its own.
 
 - **Exposure.** Only 80 and 443 are open (security group), both to Caddy. Caddy routes
   three host names: the apex to the web app, `api.<domain>` to the gateway's `/v1/*` only,
@@ -395,7 +396,13 @@ mock; no RunPod credential is on the box.
   back (with their env-held settings, without their rendered files) and the services that
   need a secret file fail to start until `loom-deploy apply` re-renders `/run/loom`.
   The instance role cannot read the serving RunPod key (explicit deny); `loom-deploy`
-  never names it.
+  never names it. That is the reaper's copy (`serving-runpod-key`). The pool manager's own
+  key (`poolmgr-runpod-key`) is in its container in the M4 modes only, with one exception:
+  for `c18-late` in mode m3, `loom-deploy` writes it to a file in the manager's secrets
+  folder (tmpfs, 0400) for as long as that one command runs, and deletes it after: about a
+  minute (an estimate), and up to about 9 minutes when RunPod is slow (the driver's two reads
+  may take 3 and 5.5 minutes). In that time the manager's container, mock pods included, can
+  read it. After a hard kill it stays until the next `loom-deploy` command or a reboot.
 - **Database.** Every service connects to RDS as the runtime login `loom_app` (not a
   superuser, owns no table) with `sslmode=verify-full` and the pinned RDS CA bundle;
   `loom-deploy` refuses to render any other URL. Only the one-shot `migrate` container has

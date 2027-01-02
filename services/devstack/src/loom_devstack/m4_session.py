@@ -546,10 +546,9 @@ class NotRun(Exception):
     incomplete (`M4Report.passed` false, exit 4, §3, §7)."""
 
 
-# §4 C18, §9 Q16 and Q17 (the user's D7 and D8, 2026-12-09): an item whose own checks all
-# passed but whose verdict waits for a step made later (C18's console look at the billing
-# page, made once the page lists the hours RunPod billed; for the teardown also the late
-# re-read a day later; `loom-m4-acceptance c18-look`). Never a pass: the report is
+# §4 C18, §9 Q17: an item whose own checks all passed but whose verdict waits for a step made
+# later (the teardown's C18: the late re-read of the balance and the volume lists, at least
+# 25 h after the last pod; `loom-m4-acceptance c18-late`). Never a pass: the report is
 # incomplete (exit 4) until that step writes PASS or FAIL.
 PENDING = "PENDING"
 
@@ -570,7 +569,7 @@ class Pending(Exception):
 INCONCLUSIVE = "INCONCLUSIVE"
 # The session's and the verdict script's exit code for it. Who needs it: the operator's kit
 # (its report check) and the operator, to tell an INCONCLUSIVE session from one that failed
-# (1) or is incomplete (4, a NOT RUN or C18 waiting for its look). Where it comes from: the
+# (1) or is incomplete (4, a NOT RUN or C18 waiting for its late re-read). Where it comes from: the
 # first code neither the driver nor the verdict script used (they use 0 to 4; the kit's
 # report check uses 5 for a D stop), the operator's choice, a B3 constant (it changes no
 # verdict: the item status does).
@@ -1759,7 +1758,7 @@ class M4Report(Report):
 
     @property
     def pending(self) -> list[str]:
-        """Items whose verdict waits for a later step (`PENDING`: C18's console look)."""
+        """Items whose verdict waits for a later step (`PENDING`: the teardown's C18)."""
         return [i.item for i in self.items if i.status == PENDING]
 
     @property
@@ -1888,7 +1887,7 @@ class M4Report(Report):
     def judged(cls, doc: dict[str, Any]) -> M4Report:
         """A written report's phase, items, stop, stopping and session read back, for its
         verdict (`passed`, `complete`, `not_run`, `pending`, `inconclusive`, `missing`,
-        `not_run_stop`, `d_stop_problems`, `exit_code`): `c18-look` rewrites a report and
+        `not_run_stop`, `d_stop_problems`, `exit_code`): `c18-late` rewrites a report and
         recomputes these from its items, never from the stored values."""
         r = cls(str(doc.get("phase")), str(doc.get("model")))
         r.items = [
