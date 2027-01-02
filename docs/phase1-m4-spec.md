@@ -83,33 +83,35 @@ CSVs in the image, and P13's `loom-m4-requests` (PR #38). With PR #39 (branch
 `m4-driver`): P12's driver, `loom-m4-acceptance` (§7), and its local rehearsal on the dev
 stack (`rehearse --local`, passed 2026-12-01; CI runs it on its own stack, as leg
 `m4-rehearsal` of job `acceptance-suite`, whose verdict is job `acceptance`).
-P1 as written (M3 Stage B) is not met: recorded done on 2026-12-03, it was reopened by the
-corrections of 2026-12-05 (B7, B20 and m3-a partly) and 2026-12-06 (B4 FAIL: the RDS
+P1 as written (M3 Stage B) was not met then: recorded done on 2026-12-03, it was reopened by
+the corrections of 2026-12-05 (B7, B20 and m3-a partly) and 2026-12-06 (B4 FAIL: the RDS
 master user secret was readable by `loom-admin`;
 [phase1-m3-acceptance.md](phase1-m3-acceptance.md)); m3-a passed on 2026-12-06 (P1a's,
 P1b's and H2's ALARM mails arrived), and so did B4 after its fix (PR #81's resource
 policy, applied with the user's yes; all 15 secrets refuse both of the user's profiles,
-30 of 30), so B7 and B20 remain. On 2026-12-07 the user changed P1 for B7 only: "why
+30 of 30), so B7 and B20 remained. On 2026-12-07 the user changed P1 for B7 only: "why
 though. can we continue dev assumign b7 behaves? i dont want to wait weeks for this" (P1
 as amended by the user: the B1-B26 items must pass, except B7, which may stay partly; the
 scope, as the operator told it back to the user the same day, and no wider: M4 may run
 before B7 passes; B7 stays recorded as partly until the B7 session actually measures it;
 B20 is still required before the paid M4 runs; if B7's measurement later shows a problem,
 it is fixed in billing, and M4's results don't change; [PLAN.md](PLAN.md), Decisions, "P1
-and B7 (2026-12-07)"). B7's status and what closes it: its row in
-[phase1-m3-acceptance.md](phase1-m3-acceptance.md), with no early pass. B20 passed on
+and B7 (2026-12-07)"). B7's row in
+[phase1-m3-acceptance.md](phase1-m3-acceptance.md) has the evidence. B20 passed on
 2026-12-08 (release 24324b4, mode m3: the rollover under load with both halves read over
 the whole window, both positive controls found, and every recreate window's failures
-recorded with step and cause), so P1 as amended by the user on 2026-12-07 is met (B7 stays
-partly, which that change allows); each later M4 session also needed M4's other
-prerequisites and, since the 9cf1e8d session failed C10 and C11, the rule for re-runs after
-a FAIL (§3 stop rules; CLAUDE.md, "Re-runs after a FAIL"). Done since:
-P5 (the serving account: funded with $50 by the user, 2026-12-04, §9 Q8; auto-pay and
-auto-reload off, confirmed by the user 2026-12-04), P16 (the RunPod REST v2 migration,
-added 2026-12-03: merged as PR #53; v2 paths exercised one by one, no end-to-end smoke
-pass yet; the US-pinned runpod-smoke-fp8 on the M4 release closes it, held to the original
-bar; both reapers' dry-run invokes passed on `/v2`). The M4 release is `main` 076e3db, the
-merge of PR #67,
+recorded with step and cause), so P1 as amended by the user on 2026-12-07 is met (B7 stayed
+partly then, which that change allows; it passed on 2027-01-02 with the resend-limit
+measurement of 2027-01-01/02, its row in
+[phase1-m3-acceptance.md](phase1-m3-acceptance.md)); each later M4
+session also needed M4's other prerequisites and, since the 9cf1e8d session failed C10 and
+C11, the rule for re-runs after a FAIL (§3 stop rules; CLAUDE.md, "Re-runs after a FAIL").
+Done since: P5 (the serving account: funded with $50 by the user, 2026-12-04, §9 Q8;
+auto-pay and auto-reload off, confirmed by the user 2026-12-04), P16 (the RunPod REST v2
+migration, added 2026-12-03: merged as PR #53; v2 paths exercised one by one, no
+end-to-end smoke pass yet; the US-pinned runpod-smoke-fp8 on the M4 release closes it,
+held to the original bar; both reapers' dry-run invokes passed on `/v2`). The M4 release
+is `main` 076e3db, the merge of PR #67,
 with PRs #61-#67 (P16). Not done: the `images` dispatch that builds 076e3db and the apply,
 both under P14's yes; the box rehearsal (§3 step 1), the FP8 smoke (§3 step 3) and both
 sessions. M4 runs after
@@ -169,7 +171,7 @@ all of them hold (C0 checks the ones it can see).
 
 | # | Prerequisite | Where it is tracked |
 |---|---|---|
-| P1 | M3 Stage B done: the box up on a release of `main`, B1-B26 passed; as amended by the user on 2026-12-07 ("why though. can we continue dev assumign b7 behaves? i dont want to wait weeks for this"): the B1-B26 items must pass, except B7, which may stay partly | Met as amended (2026-12-08), not as written (B7 partly): recorded done 2026-12-03, corrected 2026-12-05 (B7, B20, m3-a partly) and 2026-12-06 (B4 FAIL: the RDS master user secret was readable by `loom-admin`); m3-a passed on 2026-12-06, and B4 the same day after its fix (PR #81, applied; all 15 secrets refuse both of the user's profiles, 30 of 30), so B7 and B20 (partly) remained; B20 passed on 2026-12-08 (release 24324b4, mode m3). Under P1 as amended (2026-12-07; the scope, as the operator told it back to the user, and no wider: M4 may run before B7 passes; B7 stays recorded as partly until the B7 session actually measures it; B20 is still required before the paid M4 runs; if B7's measurement later shows a problem, it is fixed in billing, and M4's results don't change): B7's status and what closes it are in its row, with no early pass; with B20's pass P1 as amended is met; the next M4 session (then) also still needs M4's other prerequisites and, since the 9cf1e8d session failed C10 and C11, the rule for re-runs after a FAIL; [phase1-m3-acceptance.md](phase1-m3-acceptance.md), Stage B table; [PLAN.md](PLAN.md), Decisions, "P1 and B7 (2026-12-07)" |
+| P1 | M3 Stage B done: the box up on a release of `main`, B1-B26 passed; as amended by the user on 2026-12-07 ("why though. can we continue dev assumign b7 behaves? i dont want to wait weeks for this"): the B1-B26 items must pass, except B7, which may stay partly | Met as amended (2026-12-08), not as written (B7 partly then; B7 passed on 2027-01-02 with the resend-limit measurement of 2027-01-01/02, its row in [phase1-m3-acceptance.md](phase1-m3-acceptance.md)): recorded done 2026-12-03, corrected 2026-12-05 (B7, B20, m3-a partly) and 2026-12-06 (B4 FAIL: the RDS master user secret was readable by `loom-admin`); m3-a passed on 2026-12-06, and B4 the same day after its fix (PR #81, applied; all 15 secrets refuse both of the user's profiles, 30 of 30), so B7 and B20 (partly) remained; B20 passed on 2026-12-08 (release 24324b4, mode m3). Under P1 as amended (2026-12-07; the scope, as the operator told it back to the user, and no wider: M4 may run before B7 passes; B7 stays recorded as partly until the B7 session actually measures it; B20 is still required before the paid M4 runs; if B7's measurement later shows a problem, it is fixed in billing, and M4's results don't change): B7's row has the evidence; with B20's pass P1 as amended is met; the next M4 session (then) also still needs M4's other prerequisites and, since the 9cf1e8d session failed C10 and C11, the rule for re-runs after a FAIL; [phase1-m3-acceptance.md](phase1-m3-acceptance.md), Stage B table; [PLAN.md](PLAN.md), Decisions, "P1 and B7 (2026-12-07)" |
 | P2 | M4-1, the pod CA rollover | Done (PR #27); plan §13, "M4 prerequisites from M3" |
 | P3 | `openssh-client` in the poolmgr image (`OpenSshExec` runs `ssh`, `cli.py:209`) | Done (PR #30; `services/poolmgr/Dockerfile:17`) |
 | P4 | The gateway-to-pod RTT metric in the gateway's Prometheus endpoint | Done (PR #31; `loom_gateway_upstream_rtt_seconds`, `loom_gateway/metrics.py:129-130`) |

@@ -13,10 +13,10 @@ webhooks and the pod PKI ([phase1-m3-spec.md](phase1-m3-spec.md); plan §13 in
   acceptance passed B10-B19 apart from m3-a (one full box run at release 7b07406, plus m3-h
   from the laptop at 2b2c7fd and again at 7b07406); B25 and B26 earlier the same day at
   2b2c7fd; B23 across both (roll and apply at 2b2c7fd, last resend at 7b07406). B1, B2, B5
-  and B6 passed. One item is **partly** (corrected 2026-12-05 under the user's rule of
-  that day, "i am very against having explained misses if the test is not good": a row
-  whose pass rule names a check that was not made is not a pass); its row says what
-  closes it:
+  and B6 passed. One item was **partly** until 2027-01-02 (corrected 2026-12-05 under the
+  user's rule of that day, "i am very against having explained misses if the test is not
+  good": a row whose pass rule names a check that was not made is not a pass); its row has
+  the evidence:
   - B7: the sandbox's retry schedule was measured on 2026-12-07 for one failing delivery
     (3 attempts, then Stripe's "All delivery attempts have failed"). Its row had two close
     items. (2), a second failing delivery, timed the same way, also gets exactly 3
@@ -24,9 +24,10 @@ webhooks and the pod PKI ([phase1-m3-spec.md](phase1-m3-spec.md); plan §13 in
     reaching the gateway in the 24 h after its 3rd attempt, was measured on 2026-12-21/22
     (3 attempts, all 401, at 2026-12-21T09:00:01.927Z, 09:00:18.314Z and 10:00:03.802Z;
     each "All delivery attempts have failed" in Stripe's dashboard; no later attempt in
-    our gateway log up to 24 h 3 min after the 3rd). The one close item left is not
-    measured yet: (1) Stripe's resend limit (one resend a day, still running; 23 resends
-    accepted by 2026-12-22, no refusal seen).
+    our gateway log up to 24 h 3 min after the 3rd). The other, (1), Stripe's resend limit,
+    was measured on 2027-01-01/02 (36 resends of one event accepted, the last at event age
+    29 d 21 h 11 min; the next one, at 30 d 0 h 10 min, refused by Stripe), and B7's row is
+    a pass since then.
 
   B20 was partly from 2026-12-05 (its run of 2026-12-02 at 7b07406: the proxy half was
   read only up to each gate, because each recreated manager deleted its pods' `proxy.log`;
@@ -63,25 +64,27 @@ webhooks and the pod PKI ([phase1-m3-spec.md](phase1-m3-spec.md); plan §13 in
   24324b4)"); that is not part of B4's pass rule.
 
   So M4's prerequisite P1 ("B1-B26 passed", `docs/phase1-m4-spec.md` §2) as written is not
-  met while B7 is partly. On 2026-12-07 the user changed P1 for B7 only ("why though.
-  can we continue dev assumign b7 behaves? i dont want to wait weeks for this";
-  `docs/PLAN.md`, Decisions, "P1 and B7 (2026-12-07)"; the scope, as the operator told it
-  back to the user the same day, and no wider: M4 may run before B7 passes; B7 stays
+  met while B7 is partly (B7 was partly until 2027-01-02; it passed with close item (1)'s
+  measurement of 2027-01-01/02, its row). On 2026-12-07 the user changed P1 for B7 only
+  ("why though. can we continue dev assumign b7 behaves? i dont want to wait weeks for
+  this"; `docs/PLAN.md`, Decisions, "P1 and B7 (2026-12-07)"; the scope, as the operator
+  told it back to the user the same day, and no wider: M4 may run before B7 passes; B7 stays
   recorded as partly until the B7 session actually measures it; B20 is still required
   before the paid M4 runs; if B7's measurement later shows a problem, it is fixed in
-  billing, and M4's results don't change). B7's status and what closes it: its row below,
-  with no early pass. B20 passed on 2026-12-08 (release 24324b4, mode m3), so P1 as
-  amended by the user on 2026-12-07 is met (B7 stays partly, which that change allows);
-  the next M4 session also still needs M4's other prerequisites and, since the 9cf1e8d
-  session failed C10 and C11, the rule for re-runs after a FAIL (CLAUDE.md, "Re-runs after
-  a FAIL"). On 2026-12-03 B3 passed (SES DKIM verified), and B24 passed: its magic-link
-  sign-in to a verified recipient, with the mail's sender and link checked (its Google
-  half passed on 2026-12-02), and so did the cost check (spec §14 corrected to the
-  measured log volume and metric count: about $68 a month, $68.04) and B21 (the optional
-  RDS point-in-time restore drill, runbook-platform §11). B22 is keep: the site stays up.
-  Not a B item: SES production access was requested by the user in the SES console and
-  granted on 2026-12-03 (transactional; 50,000 mails a day, 14 a second), so sign-in mail
-  now reaches any address, not only verified ones. The table at the end has each result.
+  billing, and M4's results don't change). B7's row below has the evidence.
+  B20 passed on 2026-12-08 (release 24324b4, mode m3), so P1 as
+  amended by the user on 2026-12-07 is met (B7 stayed partly then, which that change
+  allows; it passed on 2027-01-02, its row); the next M4 session also still needs
+  M4's other prerequisites and, since the 9cf1e8d session failed C10 and C11, the rule for
+  re-runs after a FAIL (CLAUDE.md, "Re-runs after a FAIL"). On 2026-12-03 B3 passed (SES
+  DKIM verified), and B24 passed: its magic-link sign-in to a verified recipient, with the
+  mail's sender and link checked (its Google half passed on 2026-12-02), and so did the
+  cost check (spec §14 corrected to the measured log volume and metric count: about $68 a
+  month, $68.04) and B21 (the optional RDS point-in-time restore drill, runbook-platform
+  §11). B22 is keep: the site stays up. Not a B item: SES production access was requested
+  by the user in the SES console and granted on 2026-12-03 (transactional; 50,000 mails a
+  day, 14 a second), so sign-in mail now reaches any address, not only verified ones. The
+  table at the end has each result.
 
 This note records the Stage A results and holds the places for Stage B. After this note,
 the final verification at the branch head (2a2c23e) passed and every CI job on PR #15
@@ -337,7 +340,7 @@ and CA folders were deleted; PR #51 (these results) was merged 2026-12-03 00:28:
 | B4 | `loom-deploy secrets init`; every secret has a value, none readable by the user's principal | pass (2026-12-06; FAIL earlier the same day; corrected from pass to open on 2026-12-05) | `secrets init` generated 8 (internal-token, app-db-password, auth, redis, pod-ca, poolmgr-client, grafana, poolmgr-ssh). Stripe put by the user at hidden prompts; SES SMTP put from a new `loom-ses-smtp` key piped into the release's derivation (never printed). On 2026-12-02 four had no value yet, by design: `pod-ca-next` and `serving-runpod-key` (M3), `poolmgr-runpod-key` and `poolmgr-lease-writer` (M4); by 2026-12-06 each has one (below). Google put later the same day: the user made a Google Cloud project (External consent screen in Testing, a Web client with redirect URI `https://jacamar.dev/api/auth/callback/google`), and `google_id` and `google_secret` were merged into `loom/platform/auth` on the box in an interactive SSM session (runbook-platform.md §4 step 2); its keys are now `auth_secret`, `google_id`, `google_secret`. A full apply of 2b2c7fd at 20:35:07-20:35:33Z recreated only `web`; `/signin` shows "Continue with Google" and `/api/auth/providers` lists `nodemailer` and `google`. B24 passed (B24 row): its Google half on 2026-12-02, its magic link on 2026-12-03, once SES was verified. **History.** Recorded pass on 2026-12-02; corrected 2026-12-05: the row said pass without the check that the user's principal cannot read the secrets, which spec B4 requires. **The check** (runbook-platform.md §4), with each of the operator's profiles (`loom-admin`, `loom-readonly`): positive controls first, `aws sts get-caller-identity` (the expected principal) and `aws secretsmanager list-secrets` (all 14 secrets of `infra/aws/platform/secrets.tf`); then for each secret, `describe-secret` lists an `AWSCURRENT` version in `VersionIdsToStages` (B4's "every secret has a value"; `pod-ca-next` holding `{}` counts), and `get-secret-value --query ARN --output text` fails with `AccessDeniedException`. Only that error counts: any other answer (`ResourceNotFoundException`, an expired token, a region error) does not count for that secret. A read that is wrongly allowed still sends the value to the client (`--query` trims only the printout), so only error codes are recorded. **FAIL, measured 2026-12-06 at 19:42:22Z** (main at 49f9acc, box release 9cf1e8d; read-only calls, no value printed or kept): with each profile the positive controls passed, and each of the 14 listed exactly one `AWSCURRENT` version and refused `get-secret-value` with `AccessDeniedException` (28 of 28). The platform also has a 15th secret that `secrets.tf` did not cover: the RDS-managed master user secret (`rds!db-...`; spec §5.2's rds row; §14 counts it, "plus the master secret RDS manages"). It had no resource policy (`get-resource-policy` with `loom-readonly` returned none): `loom-readonly` got `AccessDeniedException`, but **`loom-admin`'s `get-secret-value` succeeded** (only the ARN query ran; the value was neither printed nor kept). So B4 failed: the user's admin principal could read the database master secret. **Fix:** PR #81 (`aws_secretsmanager_secret_policy.rds_master` in `secrets.tf`, the same kind of policy as the 14), merged 2026-12-06, applied about 21:28Z with the user's yes from main at 8e01d60 (Terraform 1.16.7; the plan with `loom-readonly` showed 1 to add, 0 to change, 0 to destroy; `loom-admin` applied the saved plan). **PASS, re-check 2026-12-06T21:29:52Z** (box release 9cf1e8d), with each of `loom-admin` and `loom-readonly`: `sts get-caller-identity` gave the expected principal; for all 15 secrets (the 14 of `secrets.tf` and the master secret, its ARN from `aws rds describe-db-instances --db-instance-identifier loom-platform --query 'DBInstances[0].MasterUserSecret.SecretArn'`), `describe-secret` listed exactly one `AWSCURRENT` version and `get-secret-value --query ARN` failed with `AccessDeniedException`: 15 of 15 per profile, 30 of 30 in all. `get-resource-policy` on the master secret (`loom-readonly`) shows the Sids `OnlyTheReaderRoleReads` and `TheReaderRole`. `list-secrets` with `loom-readonly` at 2026-12-07T04:30:49Z lists the same 15 platform secrets (14 `loom/platform/*`, one `rds!db-...`). The earlier FAIL stays recorded; the pass is the re-check after the product fix. Outside B4's pass rule: the instance role's own read of the master secret (`loom-deploy`'s migrate) is next exercised at the next deploy. Outside B4 (not platform secrets), seen 2026-12-06: the bench's `loom/hf-token` is readable by `loom-admin`; `loom/runpod-reaper-api-key` is not | a79c1ba; Google: 2b2c7fd; check: 49f9acc (box 9cf1e8d); re-check: main 8e01d60 applied (box 9cf1e8d) | automated: Claude; Stripe and Google manual: user; PR #81's apply: the user's yes |
 | B5 | Images built by the workflow, pushed by digest | pass (2026-12-02) | Run 46895626148 after two failed runs (OIDC subject, #44; bundle check, #46): six images by digest, release files and manifest in the releases bucket (the second failed run had pushed six images tagged a112961 that no release uses). Release 2: run 46948038730 at 2b2c7fd (main, CI green), success in 5m23s; its manifest (`releases/<sha>.json`) uploaded 19:14:30Z. Against a79c1ba: billing, caddy, gateway, migrate, poolmgr and web new; redis, prometheus and grafana unchanged; 12 migrations in both; `compose.prod.yml` identical (sha256). Release 3: run 46982678434 at 7b07406 (main after #50, every CI check green), 22:13:11-22:18:17Z, success | a79c1ba; 2b2c7fd; 7b07406 | automated: workflow dispatched by Claude with the user's yes (a79c1ba), by the user (2b2c7fd, 7b07406) |
 | B6 | First deploy, every service healthy in production mode | pass (2026-12-02) | Staging certificates first (Let's Encrypt staging on all three names), then production (Let's Encrypt YE1/YE2). `loom_app` created, 8 services healthy in order; `LOOM_ENV` absent; `https://jacamar.dev/signin` title "Sign in · Jacamar", trusted certificate. 12 migrations as `loom_owner` (the deploy's migrate step). CloudWatch agent running with the release's config plus #47's `cluster_name`, installed on the box outside a79c1ba (redeploying a79c1ba's agent config would undo it; the next release ships it); 27 `Loom/Platform` metrics, every series §6.9 names. P3, G3, S5 and H1 (after #48) OK; P1b in ALARM with actions off, as in M3 (the reaper is disabled). Release 2 (2b2c7fd): full apply 19:31:49-19:34:05Z, exit 0, services updated in order billing, gateway, poolmgr, web, caddy, prometheus, grafana; 0 new migrations; redis left running from a79c1ba (its `redis.conf` is bind-mounted from `releases/a79c1ba`, so that directory stays); `LOOM_ENV` absent; metrics ports 9100-9102 answer 200. Agent config then reinstalled from `releases/2b2c7fd` (`cloudwatch-agent.json`, `cloudwatch-prometheus.yml`) at 19:34:47Z: running and configured, `cluster_name` present, the only change from the hand config the dropped `up` declaration, so the agent config now comes from the release. Ten minutes on: only P1b in ALARM, no alarm state change since the deploy, 27 metrics, every dimension set receiving about one datapoint a minute. Release 3 (7b07406): full apply about 22:25-22:27:49Z, exit 0 (the gateway container started 22:26:44Z and ran unchanged through B20); `loom-deploy status`: release 7b07406, previous 2b2c7fd | a79c1ba; 2b2c7fd; 7b07406 | automated: Claude (Run Command); 7b07406's apply: the user (SSM session) |
-| B7 | Stripe sandbox: restricted key, `expires_at`, retry schedule and resend limit recorded | partly (2026-12-02; retry schedule measured 2026-12-07 for one failing delivery; close item (2), a second failing delivery, measured 2026-12-21/22; still open: its close item (1), the resend limit) | Sandbox "Jacamar": restricted key with Checkout Sessions write only; webhook `https://hooks.jacamar.dev/stripe/webhook`, snapshot payloads, API version 2026-11-18.endive, the five §8.2 events. Session: Workbench > Logs, `POST /v1/checkout/sessions` of m3-s's $5 checkout (made by billing with the restricted key; credited by `evt_1UiMEmREZMRHwbNMokXQzEUz` at 22:52:55Z): request `expires_at` 1796254814 (23:40:14Z), response `created` 1796251214 (22:40:14Z), exactly +3600 s; request `adaptive_pricing.enabled` = `false` (as the code sets them, `services/billing/src/loom_billing/stripe_api.py:124,126`, `SESSION_TTL_S = 3600` at `:32`). Retry schedule, first seen in both m3-s runs (2026-12-02): the first delivery got 502 (billing stopped), and Stripe retried by itself about 14-16 s later (on our side, Caddy's 502 lines: 21:05:06.204Z → 21:05:20.599Z, 14.4 s; 22:42:57.016Z → 22:43:13.338Z, 16.3 s); the dashboard then showed "next retry in 50 minutes" and "51 minutes", which is Stripe's stated plan, not a timed attempt (the operator's resend credited the event first). **Retry schedule measured 2026-12-07** (see "B7 in detail" below the table): one failing delivery to a temporary sandbox endpoint (`we_1UjtkaREZMRHwbNMWh8iMofA`, `https://api.jacamar.dev/v1/completions`, subscribed only to `product.created`; event `evt_1UjtkgREZMRHwbNMdANfndRt`, created 04:42:14Z) got 3 attempts, the first delivery and 2 automatic retries, each answered 401 `invalid_api_key` and timed by the gateway's own `rejected` line: 04:42:14.881Z, 04:42:31.486Z (+16.605 s), 05:42:37.651Z (+1 h 0 min 6.165 s). Each matched an attempt in Stripe's dashboard to the second; the dashboard listed exactly those 3, each "401 ERR" with "Delivery status: Failed, All delivery attempts have failed" and no next retry; no 4th attempt reached the gateway in the 17 h 35 min from 05:42:37Z to the endpoint's deletion (23:17:35.552-23:17:36.044Z). The 60-minute second retry and m3-s's stated 50-51 minutes are recorded side by side, not reconciled. **Close item (2) measured 2026-12-21/22** (see "B7 in detail: close item (2)" below the table), with the owner's yes of 2026-12-21: a second failing delivery, timed the same way, to a temporary sandbox endpoint (`we_1Up2RdREZMRHwbNMZnS5OlcI`, `https://api.jacamar.dev/v1/completions`, subscribed only to `product.created`; event `evt_1Up2RpREZMRHwbNMwSZBPiTf`, created 2026-12-21T09:00:01Z) got exactly 3 attempts, each answered 401 `invalid_api_key` and timed by the gateway's own `rejected` line: 2026-12-21T09:00:01.927Z, 09:00:18.314Z (+16.387 s), 10:00:03.802Z (+59 min 45.488 s). Stripe's dashboard (the operator's read, in the owner's Chrome with the owner's permission of 2026-12-21; page "Updated today 10:13:11 AM UTC") listed exactly those 3, each "401 ERR" with "Delivery status: Failed, All delivery attempts have failed", each matched to our log to the second. No later `rejected` line on `completions` reached the gateway up to the read that ended 2026-12-22T10:03:06Z, 24 h 3 min after the 3rd attempt (a read of the `rejected` lines on every endpoint from 2026-12-21T08:55Z to 2026-12-22T10:05Z found only this session's probe before the endpoint existed and the 3 attempts); no gateway start or shutdown line is in the log over the window (control: the start line at 2026-12-21T07:59:15.116Z, before it). The endpoint was deleted at 2026-12-22T10:02:23Z; the only endpoint left is the real one, unchanged. The quiet window on `api.jacamar.dev` was set by the owner's words (no deploy, no gateway recreate, no mode switch, no rehearsal, no keyless requests); the gateway log shows no restart in it, and no `rejected` line other than the session's probe and the 3 attempts. Resend limit so far (read 2026-12-22): 23 resends of `evt_1UiKf3REZMRHwbNM5UW2x4fC` (created 2026-12-02T21:01:57Z) to the real endpoint, from #1 at 2026-12-07T04:15:25.9Z (age 4 d 7 h 13 min) to #23 at 2026-12-22T04:21:05.856Z (age 19 d 7 h 19 min): each accepted (the event came back, `pending_webhooks` 1, no error), and billing's log has `duplicate` for each of #1 to #23 (#1 at 04:15:26.616Z; #23 at 2026-12-22T04:21:06.381Z); no refusal seen. Not measured: the resend limit, no refusal seen yet (spec B7 requires it in the runbook; §8.5 and §8.10 rely on it); the attempt times at the first temporary endpoint, `https://hooks.jacamar.dev/b7-retry-test` (no log of ours records them, and its dashboard list was not read); live mode's retry schedule and resend limit (B7 is a sandbox item); in close item (2)'s run, no watcher read every 120 s (the record of the 24 h is the gateway log itself) and Stripe's dashboard was not read again at the end of the 24 h (the 24 h rests on our log); whether every failing delivery in the sandbox stops after 3 attempts (two were timed, and both did). Of these, only the first is a close item; the others are recorded as not measured. To close: (1) the resend limit, by resending one of the sandbox's oldest events to the real endpoint (billing answers `duplicate`, harmless) at a fixed interval and recording the event's age at the last accepted resend and at the first refused one; Stripe's refusal must be seen (its documentation is not a measurement); running since 2026-12-07, one resend a day, every 3 h near ages 15 d and 30 d, then written into `docs/runbook-stripe.md`. Its progress: since 2026-12-16 the resends are sent by a GitHub workflow in the operator's private repository, started by its schedule, by a dispatch by hand (#11) or by cloud scheduled tasks; window 1 (2026-12-17T12:00Z to 12-18T06:00Z, every 3 h) is done (resends #12 to #19); window 2 is planned for 2027-01-01T12:00Z to 01-02T06:00Z; the loop's last daily due time, as written today, is 2027-01-10T04:15Z. The owner's answer of 2026-12-21 in the question form, the option chosen: "Extend to age 60 d (Recommended)" (one resend a day until 2027-01-31 if no refusal is seen, then stop; 60 d is the operator's proposal, not a number from Stripe); the extension is not built yet (the operator's plan: build it only if 2027-01-03 passes with no refusal). The row's earlier close item (2), now measured (above) and no longer a close item, was: a second failing delivery, timed the same way, also gets exactly 3 attempts and Stripe's "All delivery attempts have failed", with no later attempt reaching the gateway in the 24 h after its 3rd attempt ("the same way": a temporary sandbox endpoint on a path whose non-2xx answer our own log times, during a quiet window, with the user's yes, deleted afterwards). This (2) was set on 2026-12-07, after the measurement above, in place of the row's earlier (2), "watching one failing delivery until Stripe stops retrying and recording every attempt's time", which that measurement made once; it is stricter, so that one delivery is not taken for the sandbox's schedule. Corrected 2026-12-05 from "pass" (dd38be4 had moved it there from "partly ... resend limit still to do"): the row passed while a measurement its pass rule names was missing | 2b2c7fd (first m3-s); 7b07406 (session, second m3-s); 2026-12-07 and 2026-12-21/22: the Stripe sandbox, timed by the live box's gateway | manual: user (sandbox, Workbench logs); 2026-12-07: Claude (the B7 session: Stripe CLI writes in the sandbox, the gateway log reads), the user (the yes for the `api.` endpoint, the dashboard read); 2026-12-21/22: Claude (the B7 session on the Mac: Stripe CLI writes in the sandbox, the gateway log reads, the dashboard read as the operator's read), the owner (the yes, the permission for the dashboard read, the quiet window) |
+| B7 | Stripe sandbox: restricted key, `expires_at`, retry schedule and resend limit recorded | pass (2026-12-02; retry schedule measured 2026-12-07 for one failing delivery; close item (2), a second failing delivery, measured 2026-12-21/22; close item (1), the resend limit, measured 2027-01-01/02) | Sandbox "Jacamar": restricted key with Checkout Sessions write only; webhook `https://hooks.jacamar.dev/stripe/webhook`, snapshot payloads, API version 2026-11-18.endive, the five §8.2 events. Session: Workbench > Logs, `POST /v1/checkout/sessions` of m3-s's $5 checkout (made by billing with the restricted key; credited by `evt_1UiMEmREZMRHwbNMokXQzEUz` at 22:52:55Z): request `expires_at` 1796254814 (23:40:14Z), response `created` 1796251214 (22:40:14Z), exactly +3600 s; request `adaptive_pricing.enabled` = `false` (as the code sets them, `services/billing/src/loom_billing/stripe_api.py:124,126`, `SESSION_TTL_S = 3600` at `:32`). Retry schedule, first seen in both m3-s runs (2026-12-02): the first delivery got 502 (billing stopped), and Stripe retried by itself about 14-16 s later (on our side, Caddy's 502 lines: 21:05:06.204Z → 21:05:20.599Z, 14.4 s; 22:42:57.016Z → 22:43:13.338Z, 16.3 s); the dashboard then showed "next retry in 50 minutes" and "51 minutes", which is Stripe's stated plan, not a timed attempt (the operator's resend credited the event first). **Retry schedule measured 2026-12-07** (see "B7 in detail" below the table): one failing delivery to a temporary sandbox endpoint (`we_1UjtkaREZMRHwbNMWh8iMofA`, `https://api.jacamar.dev/v1/completions`, subscribed only to `product.created`; event `evt_1UjtkgREZMRHwbNMdANfndRt`, created 04:42:14Z) got 3 attempts, the first delivery and 2 automatic retries, each answered 401 `invalid_api_key` and timed by the gateway's own `rejected` line: 04:42:14.881Z, 04:42:31.486Z (+16.605 s), 05:42:37.651Z (+1 h 0 min 6.165 s). Each matched an attempt in Stripe's dashboard to the second; the dashboard listed exactly those 3, each "401 ERR" with "Delivery status: Failed, All delivery attempts have failed" and no next retry; no 4th attempt reached the gateway in the 17 h 35 min from 05:42:37Z to the endpoint's deletion (23:17:35.552-23:17:36.044Z). The 60-minute second retry and m3-s's stated 50-51 minutes are recorded side by side, not reconciled. **Close item (2) measured 2026-12-21/22** (see "B7 in detail: close item (2)" below the table), with the owner's yes of 2026-12-21: a second failing delivery, timed the same way, to a temporary sandbox endpoint (`we_1Up2RdREZMRHwbNMZnS5OlcI`, `https://api.jacamar.dev/v1/completions`, subscribed only to `product.created`; event `evt_1Up2RpREZMRHwbNMwSZBPiTf`, created 2026-12-21T09:00:01Z) got exactly 3 attempts, each answered 401 `invalid_api_key` and timed by the gateway's own `rejected` line: 2026-12-21T09:00:01.927Z, 09:00:18.314Z (+16.387 s), 10:00:03.802Z (+59 min 45.488 s). Stripe's dashboard (the operator's read, in the owner's Chrome with the owner's permission of 2026-12-21; page "Updated today 10:13:11 AM UTC") listed exactly those 3, each "401 ERR" with "Delivery status: Failed, All delivery attempts have failed", each matched to our log to the second. No later `rejected` line on `completions` reached the gateway up to the read that ended 2026-12-22T10:03:06Z, 24 h 3 min after the 3rd attempt (a read of the `rejected` lines on every endpoint from 2026-12-21T08:55Z to 2026-12-22T10:05Z found only this session's probe before the endpoint existed and the 3 attempts); no gateway start or shutdown line is in the log over the window (control: the start line at 2026-12-21T07:59:15.116Z, before it). The endpoint was deleted at 2026-12-22T10:02:23Z; the only endpoint left is the real one, unchanged. The quiet window on `api.jacamar.dev` was set by the owner's words (no deploy, no gateway recreate, no mode switch, no rehearsal, no keyless requests); the gateway log shows no restart in it, and no `rejected` line other than the session's probe and the 3 attempts. **Close item (1) measured 2027-01-01/02** (see "B7 in detail: close item (1), the resend limit" below the table): `evt_1UiKf3REZMRHwbNM5UW2x4fC` (`checkout.session.completed`, created 2026-12-02T21:01:57Z) was resent to the real endpoint with `stripe events resend` from 2026-12-07 on, about once a day and about every 3 h near ages 15 d and 30 d (the real times are in that section). Resends #1 to #36 were accepted (the event came back, `pending_webhooks` 1, no error), from #1 at 2026-12-07T04:15:25.9Z (age 4 d 7 h 13 min) to #36 at 2027-01-01T18:13:02.984Z (age 29 d 21 h 11 min), and billing's log has `duplicate` for each of #1 to #36 (#1 at 04:15:26.616Z; #36 at 2027-01-01T18:13:03.515Z). Resend #37, 2027-01-01T21:12:55.145Z, age 30 d 0 h 10 min, was refused by Stripe: type `invalid_request_error`, code `resource_missing`, message "Event 'evt_1UiKf3REZMRHwbNM5UW2x4fC' is no longer available because it's aged out of our retention policy. See https://docs.stripe.com/event-destinations#event-retention for more information." A retrieve of the event just before #37 answered `resource_missing` too, and one at 2027-01-02T00:18:49Z gave the same error and message. So for this event the limit lies between the ages 29 d 21 h 11 min and 30 d 0 h 10 min, two resends 2 h 59 min 52 s apart. With the owner's yes of 2027-01-02, a second event that had never been resent, `evt_3UiM9QREZMRHwbNM1fTJjywr` (`charge.refunded`, created 2026-12-02T22:39:55Z), was resent once at 2027-01-02T00:23:52.116Z, age 30 d 1 h 43 min: refused with the same error, so the refusal does not come from how often an event was resent. Neither refused resend reached billing (its log, read up to 2027-01-02T00:26:19Z). Stripe's dashboard (the operator's read at about 2027-01-02T02:00Z, with the owner's yes) still showed the first event in full, with a Resend control; one click on it, with the owner's yes, at age 30 d 5 h 5 min, answered "We were unable to resend the event. Please try again later.", with no new delivery attempt on the page after a reload and no line in billing's log. The second event's page showed "Events older than 30 days have limited data." and offered no Resend control (the whole read is under "Stripe's dashboard" in that section). What the dashboard look did not settle: its message names no cause, it was one click, and no accepted dashboard resend is on record at any age, so the dashboard's own limit is still open, with no figure on record. Spec B7's sentence names both ways ("how long an event can still be resent (dashboard and `stripe events resend`) are recorded in the runbook"); what it asks for was the owner's to say, and the owner decided it on 2027-01-02, typed, exact: "im good with 1 tbh". Option 1, in the operator's words, exact: '"Knowing the limit is enough." Both go to the same Stripe event, the command showed the limit is 30 days, and the button also failed after 30 days. B7 passes now.' ("the command" is `stripe events resend`, "the button" the dashboard's Resend.) This pass rests on that decision ("Spec B7's sentence, and the owner's decision (2027-01-02)" in that section; `docs/PLAN.md`, Decisions, "B7 and spec B7's sentence (2027-01-02)"). The limit is written into `docs/runbook-stripe.md` ("Facts the steps rely on"). What B7's close items do not cover is listed in that section too. The row's close item (1), now measured (above) and no longer a close item, was: the resend limit, by resending one of the sandbox's oldest events to the real endpoint (billing answers `duplicate`, harmless) at a fixed interval and recording the event's age at the last accepted resend and at the first refused one; Stripe's refusal must be seen (its documentation is not a measurement); running since 2026-12-07, one resend a day, every 3 h near ages 15 d and 30 d, then written into `docs/runbook-stripe.md`. The row's earlier close item (2), now measured (above) and no longer a close item, was: a second failing delivery, timed the same way, also gets exactly 3 attempts and Stripe's "All delivery attempts have failed", with no later attempt reaching the gateway in the 24 h after its 3rd attempt ("the same way": a temporary sandbox endpoint on a path whose non-2xx answer our own log times, during a quiet window, with the user's yes, deleted afterwards). This (2) was set on 2026-12-07, after the measurement above, in place of the row's earlier (2), "watching one failing delivery until Stripe stops retrying and recording every attempt's time", which that measurement made once; it is stricter, so that one delivery is not taken for the sandbox's schedule. Corrected 2026-12-05 from "pass" to open (dd38be4 had moved it to "pass" while the resend limit was still owed): the row had passed without a measurement its pass rule names; it stayed open until close items (1) and (2) were both measured (that correction's own sentence is kept word for word in the same section) | 2b2c7fd (first m3-s); 7b07406 (session, second m3-s); 2026-12-07 and 2026-12-21/22: the Stripe sandbox, timed by the live box's gateway; 2027-01-01/02: the Stripe sandbox, with the live box's billing log | manual: user (sandbox, Workbench logs); 2026-12-07: Claude (the B7 session: Stripe CLI writes in the sandbox, the gateway log reads), the user (the yes for the `api.` endpoint, the dashboard read); 2026-12-21/22: Claude (the B7 session on the Mac: Stripe CLI writes in the sandbox, the gateway log reads, the dashboard read as the operator's read), the owner (the yes, the permission for the dashboard read, the quiet window); resends #11 to #37: a GitHub workflow in the operator's private repository; 2027-01-01/02: Claude (the B7 session on the PC: Stripe CLI reads and one resend in the sandbox, read-only reads of billing's log, the dashboard read and one Resend click as the operator's, in the owner's Chrome), the owner (the yes for the second event's resend, for the dashboard read and for the one click, and the decision on spec B7's sentence) |
 | B10-B19: m3-0 | M1's flow through the public URLs | pass (2026-12-02) | Warm-up 29.2 s (qwen3-8b), 28.8 s (llama-3.3-70b-instruct-fp8); signup credit $5; 6 requests; engine and database tokens equal (8B prompt 84, completion 63; 70B prompt 62, completion 48); cost 117 micro-dollars, balance after 4,999,883; ledger posted after 60.1 s; the web app shows "$0.000117 used, balance $5.00". 122.8 s. Also passed in the first run (2b2c7fd) | 7b07406 | automated |
 | B10-B19: m3-b | Revoked key refused within 5 s | pass (2026-12-02) | Revoked key refused 0.149 s after the revoke click (0.01 s after the revoke response; the revoke request took 0.139 s); 76 polls, all 401; suspended org refused after 0.102 s. Failed in the first run (2b2c7fd): a refusal cut off behind Caddy, the gateway bug fixed in #50 | 7b07406 | automated |
 | B10-B19: m3-d | Gateway added overhead p50 under 10 ms; Caddy + TLS hop reported | pass (2026-12-02) | 400 pairs: direct p50 11.696 ms, through the gateway 17.99 ms, overhead p50 6.294 ms (p90 7.981 ms; paired difference p50 6.228 ms); in the gateway, pre-dispatch mean 1.531 ms and settle mean 1.327 ms; Caddy + TLS hop p50 0.983 ms (reported, not gated); public `/v1/models` p50 1.818 ms | 7b07406 | automated |
@@ -441,7 +444,7 @@ created 04:15:39Z; test customer `cus_VlQBe2qVHK2wwM` (left in place) made
 measured: no log of ours records them, and the dashboard was read for the `api.` endpoint
 only. Deleted at 23:17:37.110-.583Z (`deleted: true`, after the mode check).
 
-**Resend limit, (1), still running.** The event resent is `evt_1UiKf3REZMRHwbNM5UW2x4fC`
+**Resend limit, (1), as of 2026-12-07.** The event resent is `evt_1UiKf3REZMRHwbNM5UW2x4fC`
 (`checkout.session.completed`, created 2026-12-02T21:01:57Z, credited then; the oldest
 subscribed event created after the real endpoint), to the real endpoint
 `we_1UiChxREZMRHwbNMx2Ufut6g`. Before this session the user had resent it during B23 (B23
@@ -450,7 +453,7 @@ with `pending_webhooks` 1, no error); billing `duplicate` at 04:15:26.616Z. The 
 resends it about once a day (and every 3 h around ages 15 d and 30 d: 2026-12-17T12:00Z to
 12-18T06:00Z, and 2027-01-01T12:00Z to 01-02T06:00Z), recording each actual time; the
 limit is recorded only from an observed refusal. Its progress up to 2026-12-22 is in the
-next section.
+next section; it was measured on 2027-01-01/02 (the section after that).
 
 **Not measured** (as of 2026-12-07): the resend limit (no refusal yet); whether a second
 failing delivery, timed the same way, also gets exactly 3 attempts and Stripe's "All
@@ -458,8 +461,8 @@ delivery attempts have failed", with no later attempt reaching the gateway in th
 after its 3rd attempt (one failing delivery was timed); the attempt times at the `hooks.`
 test endpoint; live mode's retry schedule and resend limit (B7 is a sandbox item). B7
 stays partly until its row's close items (1) and (2) are measured. Since then, close item
-(2) was measured on 2026-12-21/22 (the next section); B7 stays partly until (1) is
-measured.
+(2) was measured on 2026-12-21/22 (the next section), and close item (1) on
+2027-01-01/02 (the section after that), so B7's row is a pass since 2027-01-02.
 
 ### B7 in detail: close item (2), the second failing delivery (2026-12-21/22, Stripe sandbox)
 
@@ -570,7 +573,7 @@ attempt times and live mode, as before; whether every failing delivery in the sa
 stops after 3 attempts (two were timed, and both did). None of these is a close item.
 Close item (2) is measured.
 
-**Resend limit, (1), still running (read 2026-12-22).** 23 resends of
+**Resend limit, (1), as of 2026-12-22.** 23 resends of
 `evt_1UiKf3REZMRHwbNM5UW2x4fC` to the real endpoint, from #1 at 2026-12-07T04:15:25.9Z (age
 4 d 7 h 13 min) to #23 at 2026-12-22T04:21:05.856Z (age 19 d 7 h 19 min), each accepted
 (the event object came back, `livemode` false from #2 on as recorded, `pending_webhooks` 1,
@@ -584,8 +587,213 @@ started by its schedule, by a dispatch by hand (#11) or by cloud scheduled tasks
 2027-01-10T04:15Z. The owner's answer of 2026-12-21 in the question form, the option
 chosen: "Extend to age 60 d (Recommended)": one resend a day until 2027-01-31 if no refusal
 is seen, then stop; 60 d is the operator's proposal, not a number from Stripe. It is not
-built yet (the operator's plan: build it only if 2027-01-03 passes with no refusal). B7
-stays partly until (1) is measured.
+built yet (the operator's plan: build it only if 2027-01-03 passes with no refusal).
+Since then: (1) was measured on 2027-01-01/02 (the next section). The extension was never
+built, because Stripe refused the resend of 2027-01-01.
+
+### B7 in detail: close item (1), the resend limit (2026-12-07 to 2027-01-02, Stripe sandbox)
+
+All times UTC. Stripe's documentation is not a measurement here: only what was seen is
+recorded. Close item (1), as the row had it: "the resend limit, by resending one of the
+sandbox's oldest events to the real endpoint (billing answers `duplicate`, harmless) at a
+fixed interval and recording the event's age at the last accepted resend and at the first
+refused one; Stripe's refusal must be seen (its documentation is not a measurement);
+running since 2026-12-07, one resend a day, every 3 h near ages 15 d and 30 d, then written
+into `docs/runbook-stripe.md`". Spec B7 requires the limit in the runbook, and spec §8.5
+and §8.10 rely on it.
+
+**What was resent, and by whom.** `evt_1UiKf3REZMRHwbNM5UW2x4fC`
+(`checkout.session.completed`, created 2026-12-02T21:01:57Z) to the real endpoint
+`we_1UiChxREZMRHwbNMx2Ufut6g`, each time with `stripe events resend`. Resends #1 to #10 were
+sent from the operator's PC (#1 by the B7 session, #2 to #10 by its resend script, run on a
+timer); #11 to #37 by the GitHub workflow in the operator's private repository. The count
+starts with the B7 session's first resend; the user's resends of the same event on
+2026-12-02 (B23's row) are not in it.
+
+**The real times.** Every UTC day from 2026-12-07 to 2027-01-01 has at least one resend.
+Outside the two 3-hour windows, consecutive resends were 21 h 56 min to 27 h 32 min apart.
+The two longest gaps are #1 to #2 (27 h 31 min 41 s) and #10 to #11 (26 h 3 min 50 s; #11
+was the workflow's first, started by hand); no other gap is over 24 h 0 min 15 s. Near age
+15 d: #12 to #19, 2026-12-17T12:12:59.049Z to 2026-12-18T06:12:58.212Z, at most
+3 h 7 min 18 s apart (#18 is the daily resend inside the window). Near age 30 d: #34 to
+#37, 2027-01-01T12:12:48.284Z to 21:12:55.145Z, at most 3 h 0 min 12 s apart; the window was
+planned to 2027-01-02T06:00Z and ended with the refusal. The steps into the windows were
+5 h 41 min (#11 to #12) and 7 h 52 min (#33 to #34).
+
+**The resends.** #1 to #23 are in the sections above: each accepted, each `duplicate` in
+billing's log. From #24 on ("accepted": the event object came back, `livemode` false,
+`pending_webhooks` 1, no error; billing's lines for #24 to #36 were read at
+2027-01-02T00:19:23Z):
+
+| Resend | Sent | Event age | Stripe's answer | Billing's log |
+|---|---|---|---|---|
+| #24 | 2026-12-23T04:20:49.094Z | 20 d 7 h 18 min | accepted | `duplicate` at 2026-12-23T04:20:49.652Z |
+| #25 | 2026-12-24T04:20:52.674Z | 21 d 7 h 18 min | accepted | `duplicate` at 2026-12-24T04:20:53.224Z |
+| #26 | 2026-12-25T04:20:49.752Z | 22 d 7 h 18 min | accepted | `duplicate` at 2026-12-25T04:20:50.251Z |
+| #27 | 2026-12-26T04:20:57.954Z | 23 d 7 h 19 min | accepted | `duplicate` at 2026-12-26T04:20:58.472Z |
+| #28 | 2026-12-27T04:21:07.831Z | 24 d 7 h 19 min | accepted | `duplicate` at 2026-12-27T04:21:08.278Z |
+| #29 | 2026-12-28T04:21:03.468Z | 25 d 7 h 19 min | accepted | `duplicate` at 2026-12-28T04:21:04.004Z |
+| #30 | 2026-12-29T04:20:48.532Z | 26 d 7 h 18 min | accepted | `duplicate` at 2026-12-29T04:20:49.078Z |
+| #31 | 2026-12-30T04:20:52.781Z | 27 d 7 h 18 min | accepted | `duplicate` at 2026-12-30T04:20:53.346Z |
+| #32 | 2026-12-31T04:21:07.212Z | 28 d 7 h 19 min | accepted | `duplicate` at 2026-12-31T04:21:07.757Z |
+| #33 | 2027-01-01T04:21:04.569Z | 29 d 7 h 19 min | accepted | `duplicate` at 2027-01-01T04:21:05.144Z |
+| #34 | 2027-01-01T12:12:48.284Z | 29 d 15 h 10 min | accepted | `duplicate` at 2027-01-01T12:12:48.727Z |
+| #35 | 2027-01-01T15:13:00.655Z | 29 d 18 h 11 min | accepted | `duplicate` at 2027-01-01T15:13:01.125Z |
+| #36 | 2027-01-01T18:13:02.984Z | 29 d 21 h 11 min | accepted | `duplicate` at 2027-01-01T18:13:03.515Z |
+| #37 | 2027-01-01T21:12:55.145Z | 30 d 0 h 10 min | **refused**, `resource_missing` | no line (it never reached billing) |
+
+**The refusal.** Resend #37, 2027-01-01T21:12:55.145Z (answer by 21:12:55.359Z), event age
+30 d 0 h 10 min. Stripe's answer, exact: type `invalid_request_error`, code
+`resource_missing`, message "Event 'evt_1UiKf3REZMRHwbNM5UW2x4fC' is no longer available
+because it's aged out of our retention policy. See
+https://docs.stripe.com/event-destinations#event-retention for more information." The
+workflow's own retrieve of the event just before the resend also answered
+`resource_missing`. A retrieve from the PC at 2027-01-02T00:18:49Z gave the same type, code
+and message, and no event object.
+
+**The bound.** The last accepted resend is #36, 2027-01-01T18:13:02.984Z, event age
+29 d 21 h 11 min; the first refused one is #37, age 30 d 0 h 10 min. They are
+2 h 59 min 52 s apart. The event's age was exactly 30 d at 2027-01-01T21:01:57Z (computed
+from `created`), inside the bound.
+
+**A second event, never resent before.** This was to tell an age limit from a limit on how
+often one event can be resent. `evt_3UiM9QREZMRHwbNM1fTJjywr` (`charge.refunded`, created
+2026-12-02T22:39:55Z) was retrieved at 2027-01-02T00:19:10Z, age 30 d 1 h 39 min: the same
+error with its own id. The owner was then asked in the question form, with those facts, and
+chose "Resend once (Recommended)". A second retrieve at 00:23:51Z again answered
+`resource_missing`, and the one resend, to the same endpoint, was sent at 00:23:52.116Z, age
+30 d 1 h 43 min: refused, type `invalid_request_error`, code `resource_missing`, the same
+message with its own id. So the refusal does not come from how often an event was resent.
+The plan had been to check first in billing's log that billing had handled this event once.
+That check could not be made: the log keeps 30 days, and a search at 00:19:33Z found 0
+lines for it.
+
+**Billing's log.** It has no line for the first event after #36's
+(2027-01-01T18:13:03.515Z; reads of 2027-01-02T00:19:23Z, 00:24:01Z and 00:26:19Z), and none
+for the second event since 2027-01-01T18:14:00Z (reads of 00:24:01Z and 00:26:19Z, the last
+2 min 27 s after its resend). So neither refused resend reached billing.
+
+**Sandbox mode.** Before the calls of 2027-01-02 (Stripe CLI 1.56.0 on the PC), a read of
+the real endpoint at 00:18:44Z, and again at 00:23:51Z before the resend, printed the banner
+"Running in Jacamar sandbox · sandbox (acct_1UiAxDREZMRHwbNM)" and returned `livemode`
+false; every call after it printed the same banner. The workflow's script checks before each
+resend that its key is a test-mode key and that the endpoint reads back with `livemode`
+false. `--live` and `--api-key` were never passed.
+
+**Stripe's dashboard: the operator's read and one click.** Made on 2027-01-02 in the owner's
+Chrome, signed in by the owner. The owner's two yeses, in the question form, the options
+chosen: "Yes, read both (Recommended)" (read only, no Resend click) and, after that read,
+"Click Resend once (Recommended)". The pages were in the dashboard's Workbench > Events;
+every page showed the banner "You're testing in a sandbox", the account "Jacamar sandbox"
+and a `/test/` address. The read was at about 02:00Z (the last page read ended 02:02Z).
+
+- The first event, `evt_1UiKf3REZMRHwbNM5UW2x4fC`, for which the API had answered "aged
+  out" since 2027-01-01T21:12:55Z, was still shown in full: listed under Dec 2, 2026,
+  9:01:57 PM, with its type, Event ID, "Source: Automatic" and the whole event data, and no
+  note about limited data. Its "Origin date" read "Dec 18, 2026, 3:12:49 AM UTC", which is
+  not the event's `created`; that is recorded as shown and not explained. It is the same
+  second as resend #17 (2026-12-18T03:12:49Z); why the page shows that time is not known.
+  Under "Deliveries to webhook endpoints" ("Attempts to send this event to your webhook
+  endpoints in the past 15 days.") the newest row was "200 OK",
+  `https://hooks.jacamar.dev/stripe/webhook`, Jan 1, 2027, 6:13:03 PM (resend #36), with a
+  Resend control beside it. The rows under it were earlier resends, each "200 OK",
+  "Delivered", "Retried manually", back to at least Dec 18, 2026, 4:21:02 AM. There was
+  no row for the refused resend #37.
+- The second event, `evt_3UiM9QREZMRHwbNM1fTJjywr`, refused through the API at 00:23:52Z:
+  the page showed the note "Events older than 30 days have limited data.", "Event data"
+  tagged "Limited data", "Origin date Dec 2, 2026, 10:39:55 PM UTC" and "Source:
+  Dashboard", with no deliveries section and no Resend control.
+- The click: Resend, once, on the first event's newest delivery row, between 02:07:28Z and
+  02:07:41Z, event age 30 d 5 h 5 min. The page showed in that row: "We were unable to
+  resend the event. Please try again later." After a reload the newest delivery row was
+  still Jan 1, 2027, 6:13:03 PM: no new attempt. Billing's log had 0 lines of any kind after
+  2027-01-01T18:14:00Z in reads at 02:07:41Z, 02:07:59Z and 02:08:33Z. A screenshot of the
+  message is kept in the operator's private repository. It was not tried again.
+
+What this shows: the dashboard did not resend the first event at age 30 d 5 h 5 min. What it
+does not show: the cause (the message names none, and does not say that the event is too
+old), or the age at the dashboard's last accepted resend (how the user's three resends of
+2026-12-02, B23's row, were sent, from the dashboard or with the CLI, is not in the record).
+The second event had no delivery in the past 15 days, and its page offered no Resend control
+at age about 30 d 3 h; a younger event with no delivery in the past 15 days (16 to 29 days
+old) was not looked at.
+
+**What the refusal is.** Through Stripe's API (the Stripe CLI), the event can no longer be
+read or resent at that age: a retrieve and a resend get the same answer. A separate resend
+limit for an event that can still be read through the API was not seen. The dashboard still
+showed the first event in full (see "Stripe's dashboard" above).
+
+**After.** The workflow stopped by itself at the refusal and was turned off at
+2027-01-02T00:20Z. The extension to age 60 d (the owner's answer of 2026-12-21, above) was
+never built and is not needed.
+
+**Inside spec B7's sentence, not measured, and not needed for the pass under the owner's
+decision of 2027-01-02 (the operator's reading):** (the decision is below)
+
+- on Stripe's dashboard, the age at its last accepted resend (how the resends of 2026-12-02
+  were sent is not in the record);
+- whether the dashboard's message comes from the event's age (it names no cause, and the
+  click was made once);
+- whether the dashboard offers a Resend control for an event younger than 30 days with no
+  delivery in the past 15 days.
+
+**Outside B7's close items, and not measured:**
+
+- where inside the 2 h 59 min 52 s between #36 and #37 the limit lies;
+- the age at which the second event stopped being available (it was first tried at
+  30 d 1 h 39 min);
+- whether an event that can still be read through the API is ever refused a resend;
+- the limit for other events and other event types;
+- live mode's retry schedule and resend limit (B7 is a sandbox item);
+- the attempt times at the first temporary endpoint,
+  `https://hooks.jacamar.dev/b7-retry-test` (no log of ours records them, and its dashboard
+  list was not read);
+- in close item (2)'s run, no watcher read every 120 s (the record of the 24 h is the
+  gateway log itself) and Stripe's dashboard was not read again at the end of the 24 h (the
+  24 h rests on our log);
+- whether every failing delivery in the sandbox stops after 3 attempts (two were timed, and
+  both did).
+
+**The row's correction of 2026-12-05**, its sentence word for word as the row had it until
+2027-01-02: Corrected 2026-12-05 from "pass" (dd38be4 had moved it there from "partly ...
+resend limit still to do"): the row passed while a measurement its pass rule names was
+missing.
+
+Every check close item (1) names was made: the resends at the pace above, the event's age at
+the last accepted and at the first refused one, and Stripe's refusal seen. The limit is
+written in [runbook-stripe.md](runbook-stripe.md), "Facts the steps rely on" and "Missed
+deliveries and resend".
+
+**Spec B7's sentence, and the owner's decision (2027-01-02).** The fresh review's view was
+that, against spec B7's sentence "how long an event can still be resent (dashboard and
+`stripe events resend`) are recorded in the runbook", the row could not say pass on the
+dashboard result alone (one click at 30 d 5 h 5 min that did not resend; its message names
+no cause; no accepted dashboard resend on record at any age), and that what the sentence
+asks for is the owner's to say. The operator put it to the owner as two options, in the
+operator's words, exact ("the command" is `stripe events resend`; "the button" is the
+dashboard's Resend):
+
+1. "Knowing the limit is enough." Both go to the same Stripe event, the command showed the
+  limit is 30 days, and the button also failed after 30 days. B7 passes now.
+2. "The button must be tested as thoroughly as the command." That means seeing the button
+  work on a younger event and then fail later. B7 stays open about another month (my
+  estimate).
+
+and, with them, exact: 'The only thing option 2 would catch is the button having a
+different limit than the command, for example working for 45 days or only 15. Nothing seen
+so far points to that, but one failed click cannot rule it out.' The owner's answer, typed
+in chat at about 02:18Z, exact: "im good with 1 tbh".
+
+The operator's reading, not the owner's words: spec B7's sentence asks for Stripe's resend
+limit, and its parenthesis names the two ways an operator resends; the limit measured with
+`stripe events resend` meets it; the dashboard's own limit stays not measured beyond the
+one click. What this reading cannot catch: a dashboard limit different from the API's.
+
+So, against that sentence, what is recorded: with `stripe events resend`, the bound above;
+on the dashboard, one Resend click at event age 30 d 5 h 5 min, which did not resend the
+event. Both are written in the runbook. What is missing for the dashboard: the age at its
+last accepted resend is not on record, and the message of the one click names no cause.
+The row's pass rests on the owner's decision above.
 
 ### B20 in detail (2026-12-08, release 24324b4)
 
