@@ -9,7 +9,10 @@
 - A PR may join a batch when, on its own final commit, CI is green and a fresh review has no finding open. It need not be up to date with `main`.
 - Its base branch must be `main` (not another PR's branch, whose own commits would come along unreviewed), and it must not be a draft.
 - It must already have every yes it needs on its own: a batch changes how PRs are merged, never who must approve them, and grants no permission to merge.
-- A PR leaves the batch when its head moves after that green CI and review. It needs CI and a fresh review on its new head first. One exception: a move that holds only a wording-nit fix (`CLAUDE.md`, "Merging into `main`") needs CI green on the new head and no new review, and the batch PR lists the new head.
+- A PR leaves the batch when its head moves after that green CI and review. It needs CI and a fresh review on its new head first. Three exceptions (`CLAUDE.md`, "Merging into `main`"), each with CI green on the new head, which the batch PR lists:
+  - a move that holds only wording-nit fixes needs no new review;
+  - a move that holds only fixes of findings, not all of them wording nits, needs each fix that is not a wording nit checked once by a reviewer that did not write it. A problem found by that check is a new finding;
+  - a move that only takes in the newest `main`, with no conflict and no other change, needs no new review when the new `main` changed none of the files the PR changes. When it changed some of them, a reviewer that did not write the PR checks those files only (a check of the overlap, not a new full review). A problem found by that check is a finding.
 - A PR also leaves the batch when a later review of its listed head has a finding open, even before any fix is pushed.
 
 ### Step 2. The batch branch
@@ -19,7 +22,7 @@
 
 ### Step 3. The batch PR
 
-- One PR for the batch lists every PR in it, each with the full SHA of the head commit that had the green CI and the fresh review (or, for a wording-nit fix under step 1, the new head that had green CI).
+- One PR for the batch lists every PR in it, each with the full SHA of the head commit that had the green CI and the fresh review (or, under step 1's exceptions, the new head that had green CI and, where step 1 asks for it, the check of the fix or of the overlap).
 - Full CI runs on it, and branch protection requires it to be up to date with `main`. If `main` moves first, the batch branch is made again from the new `origin/main` by step 2 (never updated with a merge of `main`), and CI runs again.
 
 ### Step 4. The pre-merge check
@@ -32,7 +35,7 @@ The pre-merge check runs after CI is green on the batch head and immediately bef
 - (d) Each merge's tree is what a clean merge of its two parents gives: `git merge-tree --write-tree <merge>^1 <merge>^2` exits 0 and prints the same tree id as `git rev-parse '<merge>^{tree}'` (`--write-tree` needs git 2.38 or later).
 - (e) Each member PR is open, not a draft, based on `main`, and its head on GitHub is still its listed SHA: `gh pr view <n> --json headRefOid,state,baseRefName,isDraft --template '{{.headRefOid}} {{.state}} {{.baseRefName}} {{.isDraft}}'` prints `<listed SHA> OPEN main false` (the same in Git Bash and PowerShell 5.1). A member that fails this (a new push after a finding, a force-push, a close, a draft, another base) leaves the batch (step 1), and the batch is built again by step 2.
 - (f) No review finding is open on any member's listed SHA. This one is a judgement, not a command's output: the operator states it in the batch PR member by member. A member with a finding open, with no green CI run on its listed SHA, or without a yes it needs, leaves the batch (step 1), and the batch is built again by step 2. The statement names, for each member:
-  - the review that cleared that SHA and any later review of it. For a listed SHA that only fixed a wording nit after its review: the review that cleared the SHA before the fix, and the nit and its fix;
+  - the review that cleared that SHA and any later review of it. For a listed SHA that only fixed findings after its review: the review of the SHA before the fix, each finding and its fix, and, for each finding that is not a wording nit, the check of that fix. For a listed SHA that only took in the newest `main` after its review: the review of the SHA before that, and either that the new `main` changed none of the files the PR changes, or the check of those it changed;
   - the CI run that was green on that SHA (steps 1 and 3);
   - whether the member needs the owner's own yes (the list in `CLAUDE.md`, "Merging into `main`") and, if it does, that yes with its date (step 1).
 

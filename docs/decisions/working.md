@@ -2,6 +2,40 @@
 
 Merging, reviews, machines, the order of work, and where text goes. Older decisions on this topic are still in [PLAN.md](../PLAN.md), "Decisions so far". The form of an entry is in the [README](README.md).
 
+## 2027-01-01: A reviewed PR that only takes in the newest `main` needs no new full review
+
+- **State:** in force.
+- **Owner's words** (typed, answer 2 of a message with three, whole): "2) ok i agree with middle". The question: when a reviewed PR only takes in the newest `main`, with no conflict and no other change, is green CI enough, or is a new review needed?
+- **The operator's wording:** the middle way, and so the rule's text. If the new `main` changed none of the files the PR changes, green CI is enough. If it changed some of them, a reviewer checks only that overlap.
+- **Why** (the operator's wording): CI tests the two changes together. A file that both changed is where a clean merge can most easily hide a clash.
+- **Rule lives in:** `CLAUDE.md`, "Merging into `main`", the bullet on wording nits; [docs/rules/batch-merges.md](../rules/batch-merges.md), steps 1, 3 and 4 (f).
+- **Replaces:** for this case only, the batch rule's demand for a whole fresh review of the new head (`docs/PLAN.md`, row "Batch merges and the `acceptance` split (2026-12-09)"). For a PR outside a batch, no rule named this case.
+
+## 2027-01-01: The RunPod REST v2 status line moves from `CLAUDE.md` to the status page
+
+- **State:** in force.
+- **Owner's words** (typed, answer 9 of a message with three, whole): "9) yeah move it". The question: can the line that says RunPod REST v2 has no end-to-end smoke pass yet leave `CLAUDE.md`?
+- **Why** (the operator's wording): it is a status, not a rule. Three other docs hold the same words, and the record test checks them there.
+- **Rule lives in:** [docs/status.md](../status.md), "Other open items"; `V2_RECORDS` in `services/devstack/tests/test_devstack_records_honest.py`, which now names the status page in place of `CLAUDE.md`.
+- **Replaces:** nothing. The status itself does not change.
+
+## 2027-01-01: One check of the fix is enough for a PR in a batch too
+
+- **State:** in force.
+- **Owner's words** (typed, answer 1 of a longer message, whole): "1) ok only check fix". The question: when a PR in a batch gets a fix for a real finding after its review, is one check of that fix enough, by a reviewer who did not write it, or is a whole new review needed?
+- **Why** (the operator's wording, shown with the question): one rule for all PRs.
+- **Rule lives in:** [docs/rules/batch-merges.md](../rules/batch-merges.md), steps 1, 3 and 4 (f); `CLAUDE.md`, "Merging into `main`", the bullet on wording nits. CI must still be green on the new head.
+- **Replaces:** for this case only, the batch rule's demand for a whole fresh review of the new head (`docs/PLAN.md`, row "Batch merges and the `acceptance` split (2026-12-09)").
+
+## 2027-01-01: A change to a rule in `CLAUDE.md` or `docs/rules/` needs the owner's own yes
+
+- **State:** in force.
+- **Owner's words** (typed, answer 3 of a longer message, whole): "3) i agree with ur pick". The pick: any change to a rule there needs the owner's own yes, but not a change to a command, a file name or a description of a CI job.
+- **The operator's wording:** the pick's text, and so the rule's.
+- **Why** (the operator's wording, shown with the pick): a worker can apply this without looking up whose rule it is.
+- **Rule lives in:** `CLAUDE.md`, "Merging into `main`", the list of PRs that need the owner's own yes.
+- **Replaces:** for `CLAUDE.md` only, the test whether an entry quotes or interprets the owner (`docs/PLAN.md`, row "Merging into `main` (2026-12-09)"). That test still holds for the records of decisions.
+
 ## 2027-01-01: Owner decisions live in `docs/decisions/`, in six topic files
 
 - **State:** in force. The older rows of `docs/PLAN.md` have not been moved yet.

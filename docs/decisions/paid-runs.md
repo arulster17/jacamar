@@ -2,6 +2,14 @@
 
 What a paid run may spend, and when one may start, stop or start again. The smoke run before a paid 70B belongs here too. Older decisions on this topic, today's caps and guards included, are still in section 9 of the [M4 spec](../phase1-m4-spec.md) and in [PLAN.md](../PLAN.md), "Decisions so far". The form of an entry is in the [README](README.md).
 
+## 2027-01-01: The M5 acceptance window keeps its $35 standing approval
+
+- **State:** in force. The cap is not built into a serving file yet.
+- **Owner's words** (typed, answer 5 of a longer message, whole): "5) sure it stays". The question: does the $35 standing approval for the M5 test window stay?
+- **Why** (the operator's wording, shown with the question): no record ends it.
+- **Rule lives in:** `CLAUDE.md`, "Spending money: ask first". The window may start without asking while its total, retries included, stays within $35 and the pool manager's guard or `bench plan` enforces that.
+- **Replaces:** the same approval as given on 2026-11-30 (`docs/PLAN.md`, row "Remaining Phase 1 order (2026-11-30)": the M5 cap of $35, and the standing approval within it). It stays as it was: no new amount and no new condition.
+
 ## 2027-01-01: A paid session that measured nothing may start again without asking
 
 - **State:** in force, but section 3 of the M4 spec still gives the older stop rules and amounts.

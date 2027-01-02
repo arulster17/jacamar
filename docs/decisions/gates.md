@@ -2,6 +2,22 @@
 
 What counts as a pass or a fail, for every check except C10 ([c10.md](c10.md)), and the rules that bind all checks. Older decisions on this topic are still in section 9 of the [M4 spec](../phase1-m4-spec.md) and in [PLAN.md](../PLAN.md), "Decisions so far". The form of an entry is in the [README](README.md).
 
+## 2027-01-01: "Re-runs after a FAIL" is the owner's rule for M3 and the bench too
+
+- **State:** in force. Whether it binds M5 is decided at M5.
+- **Owner's words** (typed, answer 8 of a message with three, whole): "8) surei agree. so lets keep that rule". The question: is "Re-runs after a FAIL" the right rule outside M4 and the new work? The operator had suggested that it is the owner's rule for the benchmark lab and M3 too, and that M5 is decided at M5.
+- **Why:** no reason on record.
+- **Rule lives in:** `CLAUDE.md`, "Acceptance gates: no explained misses", bullet "Re-runs after a FAIL".
+- **Replaces:** for gates outside M4 and the new work, the operator's reading of 2026-12-05 (`docs/PLAN.md`, row "Gate rule and audit answers (2026-12-05)", item (6)). For M4 the owner confirmed the rule on 2026-12-11, and for the new work on 2026-12-20 (M4 spec section 9, items 25 and 32).
+
+## 2027-01-01: A PASS session is kept for a later release only on two more conditions
+
+- **State:** in force.
+- **Owner's words** (typed, answer 6 of a longer message, whole): "6) ok sure keep both conditions". The two conditions: every item of the session is PASS, and every release in between meets the rule too.
+- **Why** (the operator's wording, shown with the question): without them, a session with a failed item could be kept.
+- **Rule lives in:** `CLAUDE.md`, "M4 process rules", bullet "Kept PASS sessions"; the longer reading is in M4 spec section 9, item 30.
+- **Replaces:** nothing. It adds to the owner's rule B8 (2026-12-14; M4 spec section 9, item 30). Until now the two conditions were only the operator's reading.
+
 ## 2027-01-01: C18 is to pass on the API checks alone, once built
 
 - **State:** decided, not built yet. Until the PR that changes C18 merges, the reads of RunPod's billing page and volumes page stay part of the rule.
