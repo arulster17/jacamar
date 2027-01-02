@@ -33,14 +33,31 @@ Facts the steps rely on:
   09:00:01.927, 09:00:18.314 (+16.4 s) and 10:00:03.802 UTC (+59 min 45 s), each 401; the
   dashboard, read at about 10:13 UTC, listed exactly those 3, each "All delivery attempts
   have failed", and no later attempt reached the gateway in the 24 h 3 min after the 3rd
-  (our log; the dashboard was not read again then). Not measured: how long Stripe still
-  lets an event be resent (dashboard or `stripe events resend`; one resend a day is
-  running, 23 accepted by 2026-12-22, no refusal seen), the attempt times at the first
-  (`hooks.`) test endpoint, and live mode's schedule. B7 stays partly until the first,
-  the B7 row's "To close" item (1), is measured (its item (2), the second failing
-  delivery, is measured); the last two are recorded as not measured and are not close
-  items (`docs/phase1-m3-acceptance.md`, B7 row and "B7 in detail").
+  (our log; the dashboard was not read again then). Not measured: the attempt times at the
+  first (`hooks.`) test endpoint, and live mode's schedule
+  (`docs/phase1-m3-acceptance.md`, B7 row and "B7 in detail").
   Each retry and each resend is signed afresh.
+- **How long an event can still be resent (sandbox): accepted at event age
+  29 d 21 h 11 min, refused at 30 d 0 h 10 min**, counted from the event's `created`.
+  Measured in B7 with `stripe events resend`, 2026-12-07 to 2027-01-02: 36 resends of one
+  event were accepted, and the next was refused with `resource_missing`: "Event
+  'evt_1UiKf3REZMRHwbNM5UW2x4fC' is no longer available because it's aged out of our
+  retention policy. See https://docs.stripe.com/event-destinations#event-retention for more
+  information." A retrieve of the event answered the same. A second event, never resent
+  before, was refused the same way at age 30 d 1 h 43 min. So for these two events the
+  refusal does not come from how often an event was resent (one had 36 accepted resends, the
+  other none); Stripe's error text names the event's age ("aged out of our retention
+  policy").
+  On the dashboard (sandbox, 2027-01-02) the first event, which the API called aged out, was
+  still shown with a Resend control; the one click on it, at event age 30 d 5 h 5 min,
+  answered "We were unable to resend the event. Please try again later.", with no new
+  delivery. The second event showed "Events older than 30 days have limited data." and no
+  Resend control.
+  Not measured: live mode's resend limit; the age at the dashboard's last accepted resend;
+  whether the dashboard's message comes from the event's age (it names no cause; tried
+  once); whether the dashboard offers Resend for an event younger than 30 days with no
+  delivery in the past 15 days (`docs/phase1-m3-acceptance.md`, B7 row and "B7 in detail:
+  close item (1)").
 - A Checkout Session expires 1 hour after it is created: billing sends `expires_at` = now +
   3600 s and `adaptive_pricing.enabled` = false
   (`services/billing/src/loom_billing/stripe_api.py:32`, `:124-126`). B7 checked both in
@@ -67,9 +84,10 @@ After any of S2a, S2b, S2c, S5, S1a (a handler failure), H1, H2 or H3 (the table
    `loom-billing stripe-event list --unapplied` shows nothing new.
 
 An event past Stripe's resend limit is lost to Loom (spec §8.10); say so in the incident
-note. Not covered by any alarm (T26): the endpoint disabled or edited in Stripe, a fault only
-on Stripe's side, an expired or invalid certificate: found in the dashboard or by a customer,
-then resent.
+note. In the sandbox a resend was accepted 29 d 21 h 11 min after the event's `created` and
+refused at 30 d 0 h 10 min ("Facts the steps rely on"). Not covered by any alarm (T26): the
+endpoint disabled or edited in Stripe, a fault only on Stripe's side, an expired or invalid
+certificate: found in the dashboard or by a customer, then resent.
 
 ### By alarm
 

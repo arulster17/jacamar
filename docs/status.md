@@ -32,9 +32,10 @@ How the lab measures, and what it found: [benchmark-lab.md](benchmark-lab.md#how
 
 ### The AWS deployment at jacamar.dev (M3)
 
-- Live; its live acceptance checks ran from 2026-12-02 to 2026-12-08 ([record](phase1-m3-acceptance.md)).
-- They have all passed but one: the Stripe retry-and-resend check, which is partly done.
+- Live; its live acceptance checks ran from 2026-12-02 to 2026-12-08, and the Stripe retry-and-resend check to 2027-01-02, when it passed ([record](phase1-m3-acceptance.md)).
 - Some passed only after a recorded failure and a fix, among them the secrets check.
+- Stripe webhook retries (Stripe sandbox): measured for two failing deliveries (2026-12-07 and 2026-12-21/22: 3 attempts each, and Stripe marked each "All delivery attempts have failed").
+- Stripe resend limit (Stripe sandbox), measured with the Stripe CLI on 2027-01-01/02: a resend was accepted at event age 29 d 21 h 11 min and refused at 30 d 0 h 10 min; a second event, never resent before, was refused too. The dashboard's own limit is not measured (one Resend click at event age 30 d 5 h 5 min did not resend the event), and neither is live mode's ([record](phase1-m3-acceptance.md)).
 - On mock pods the gateway added a median of 6.294 ms.
 
 ## Not done
@@ -104,7 +105,6 @@ Of the five, the f6ed82b miss is the one that bears on the pod-hop allowance bel
 
 ### Other open items
 
-- Stripe webhook retries: partly done. The retry schedule is measured for two failing deliveries (2026-12-07 and 2026-12-21/22: 3 attempts each, and Stripe marked each "All delivery attempts have failed"); the resend limit is not measured yet ([record](phase1-m3-acceptance.md)).
 - The RunPod client that the lab and the pool manager share moved to RunPod's REST API v2 after the old API went away.
 - The lab's paid smoke run has not yet passed end to end on v2, and some v2 checks have never been seen live ([spec](runpod-v2-migration-spec.md), §9).
 - Re-running the headline findings by id: not possible. The database of the first 41 experiments was lost, and the reports' `bench reproduce` lines name runs from it; their config hashes and image digests stay in [reports/](../reports/) ([bench/budget.yaml](../bench/budget.yaml)).
